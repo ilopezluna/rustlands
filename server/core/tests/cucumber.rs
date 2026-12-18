@@ -302,6 +302,56 @@ async fn retaliated(w: &mut GameWorld, word: String) {
     assert_eq!(s.retaliations, 1);
 }
 
+#[when("the riflemen strike the raiders four times without killing them")]
+async fn four_strikes(w: &mut GameWorld) {
+    for _ in 0..4 {
+        w.battle
+            .as_mut()
+            .unwrap()
+            .strike("riflemen", rustlands_core::battle::Hex { col: 1, row: 5 })
+            .expect("each of the four strikes must land");
+    }
+}
+
+#[when("every stack has acted and the round rolls over")]
+async fn round_rolls(w: &mut GameWorld) {
+    let battle = w.battle.as_mut().unwrap();
+    for _ in 0..battle.stacks.len() {
+        battle.advance();
+    }
+}
+
+#[then(regex = r#"it is round (\d+)"#)]
+async fn round_is(w: &mut GameWorld, round: u32) {
+    assert_eq!(w.battle.as_ref().unwrap().round, round);
+}
+
+#[when("the battle is quick-resolved")]
+async fn quick_resolve(w: &mut GameWorld) {
+    let battle = w.battle.as_mut().unwrap();
+    battle.autoplay();
+}
+
+#[then("the attacker side wins the battle")]
+async fn attacker_wins(w: &mut GameWorld) {
+    assert_eq!(w.battle.as_ref().unwrap().winner, Some(0));
+}
+
+#[then("the defender side wins the battle")]
+async fn defender_wins(w: &mut GameWorld) {
+    assert_eq!(w.battle.as_ref().unwrap().winner, Some(1));
+}
+
+#[then(regex = r#"the (\w+?) are gone from the board"#)]
+async fn kind_gone(w: &mut GameWorld, word: String) {
+    let kind = rustlands_core::battle::unit_kind(&word).kind;
+    let battle = w.battle.as_ref().unwrap();
+    assert!(!battle
+        .stacks
+        .iter()
+        .any(|s| s.unit.kind == kind && s.count > 0));
+}
+
 #[then(regex = r#""(\w+?)" have not retaliated this round"#)]
 async fn not_retaliated(w: &mut GameWorld, word: String) {
     let battle = w.battle.as_ref().unwrap();

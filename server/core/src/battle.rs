@@ -110,6 +110,8 @@ pub struct BattleStack {
 pub struct Battle {
     pub stacks: Vec<BattleStack>,
     queue: Vec<usize>,
+    pub round: u32,
+    pub winner: Option<u8>, // side
 }
 
 impl Battle {
@@ -143,6 +145,8 @@ impl Battle {
         Self {
             stacks,
             queue: order,
+            round: 1,
+            winner: None,
         }
     }
 
@@ -316,6 +320,189 @@ impl Battle {
                 .unwrap();
             actor.pool -= actor.pool.min(a_hit);
             actor.count = actor.pool.div_ceil(actor.unit.hp as u64) as u16;
+        }
+        Ok(())
+    }
+
+    /// Rebuilds the queue from the alive stacks (speed desc, attacker first on ties).
+    fn rebuild_queue(&mut self) {
+        self.queue = (0..self.stacks.len())
+            .filter(|&i| self.stacks[i].count > 0)
+            .collect();
+        self.queue
+            .sort_by_key(|&i| std::cmp::Reverse(self.stacks[i].unit.speed));
+    }
+
+    /// Passes to the next acting stack; rolls a new round when the queue empties.
+    pub fn advance(&mut self) {
+        self.queue.remove(0);
+        if self.queue.is_empty() {
+            self.round += 1;
+            for s in &mut self.stacks {
+                s.retaliations = 0;
+                s.defending = false;
+            }
+            self.rebuild_queue();
+        }
+    }
+
+    fn alive_side(&self, side: u8) -> bool {
+        self.stacks.iter().any(|s| s.side == side && s.count > 0)
+    }
+
+    fn check_winner(&mut self) {
+        if self.winner.is_none() {
+            let (a, d) = (self.alive_side(0), self.alive_side(1));
+            if !a || !d {
+                self.winner = Some(if a { 0 } else { 1 });
+            }
+        }
+    }
+
+    /// Greedy deterministic auto-play until one side is wiped out (quick resolve).
+    pub fn autoplay(&mut self) {
+        for _ in 0..1000 {
+            self.check_winner();
+            if self.winner.is_some() {
+                return;
+            }
+            if self.queue.is_empty() {
+                self.rebuild_queue();
+            }
+            self.greedy_turn();
+            self.check_winner();
+            self.advance();
+        }
+        // Stalemate guard: resolve by total remaining hit points.
+        let pool = |side: u8| {
+            self.stacks
+                .iter()
+                .filter(|s| s.side == side)
+                .map(|s| s.pool)
+                .sum::<u64>()
+        };
+        self.winner = Some(if pool(0) >= pool(1) { 0 } else { 1 });
+    }
+
+    /// One greedy action for the current acting stack.
+    fn greedy_turn(&mut self) {
+        let idx = self.queue[0];
+        let enemies: Vec<usize> = (0..self.stacks.len())
+            .filter(|&i| self.stacks[i].count > 0 && self.stacks[i].side != self.stacks[idx].side)
+            .collect();
+        if enemies.is_empty() {
+            return;
+        }
+        let a_pos = self.stacks[idx].pos;
+        let unit = self.stacks[idx].unit;
+        let target = *enemies
+            .iter()
+            .min_by_key(|&&i| {
+                (
+                    hex_distance(a_pos, self.stacks[i].pos),
+                    self.stacks[i].pool,
+                    i,
+                )
+            })
+            .unwrap();
+        let t_pos = self.stacks[target].pos;
+        let dist = hex_distance(a_pos, t_pos);
+        if unit.ranged && dist > 1 {
+            let _ = self.shoot_at(idx, t_pos);
+            return;
+        }
+        if dist == 1 {
+            let _ = self.strike_at(idx, t_pos);
+            return;
+        }
+        for step_target in hex_neighbors(t_pos) {
+            if self.walk_at(idx, step_target).is_ok() {
+                break;
+            }
+        }
+        if self.winner.is_none() && hex_distance(self.stacks[idx].pos, t_pos) == 1 {
+            let _ = self.strike_at(idx, t_pos);
+        }
+    }
+
+    fn strike_at(&mut self, actor_idx: usize, target: Hex) -> Result<(), BattleReject> {
+        if self.winner.is_some() {
+            return Err(BattleReject::NoStack);
+        }
+        let a_pos = self.stacks[actor_idx].pos;
+        let a_stats = self.stacks[actor_idx].unit;
+        let d_idx = self
+            .stacks
+            .iter()
+            .position(|s| s.pos == target && s.count > 0)
+            .ok_or(BattleReject::NoStackAt)?;
+        if hex_distance(a_pos, target) != 1 {
+            return Err(BattleReject::NotAdjacent);
+        }
+        let coeff = |diff: i32| (100 + 5 * diff).max(10) as u64;
+        let defense_eff =
+            self.stacks[d_idx].unit.defense + if self.stacks[d_idx].defending { 3 } else { 0 };
+        let actor_count = u64::from(self.stacks[actor_idx].count);
+        let d_hit = actor_count
+            * u64::from(a_stats.damage)
+            * coeff(a_stats.attack as i32 - defense_eff as i32)
+            / 100;
+        let defender = &mut self.stacks[d_idx];
+        defender.pool -= defender.pool.min(d_hit);
+        defender.count = defender.pool.div_ceil(defender.unit.hp as u64) as u16;
+        // One retaliation per round from the defender, while it still stands.
+        if defender.pool > 0 && defender.retaliations == 0 {
+            defender.retaliations += 1;
+            let alive = defender.pool.div_ceil(defender.unit.hp as u64);
+            let a_hit = alive
+                * defender.unit.damage as u64
+                * coeff(defender.unit.attack as i32 - a_stats.defense as i32)
+                / 100;
+            let actor = &mut self.stacks[actor_idx];
+            actor.pool -= actor.pool.min(a_hit);
+            actor.count = actor.pool.div_ceil(actor.unit.hp as u64) as u16;
+        }
+        Ok(())
+    }
+
+    fn shoot_at(&mut self, actor_idx: usize, target: Hex) -> Result<(), BattleReject> {
+        let a_stats = self.stacks[actor_idx].unit;
+        let a_count = self.stacks[actor_idx].count;
+        let d_idx = self
+            .stacks
+            .iter()
+            .position(|s| s.pos == target && s.count > 0)
+            .ok_or(BattleReject::NoStackAt)?;
+        let coeff = |diff: i32| (100 + 5 * diff).max(10) as u64;
+        let d_hit = a_count as u64
+            * a_stats.damage as u64
+            * coeff(a_stats.attack as i32 - self.stacks[d_idx].unit.defense as i32)
+            / 100;
+        let defender = &mut self.stacks[d_idx];
+        defender.pool -= defender.pool.min(d_hit);
+        defender.count = defender.pool.div_ceil(defender.unit.hp as u64) as u16;
+        Ok(())
+    }
+
+    fn walk_at(&mut self, actor_idx: usize, dest: Hex) -> Result<(), BattleReject> {
+        let (from, speed) = {
+            let s = &self.stacks[actor_idx];
+            (s.pos, s.unit.speed)
+        };
+        let blocked: Vec<Hex> = self
+            .stacks
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| *i != actor_idx && s.count > 0)
+            .map(|(_, s)| s.pos)
+            .collect();
+        let path = hex_path(from, dest, &blocked).ok_or(BattleReject::NoPath)?;
+        if path.len() as u16 > speed {
+            return Err(BattleReject::TooFar);
+        }
+        let s = &mut self.stacks[actor_idx];
+        for step in path {
+            s.pos = step;
         }
         Ok(())
     }
