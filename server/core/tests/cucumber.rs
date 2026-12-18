@@ -1,5 +1,5 @@
 use cucumber::{given, then, when, World};
-use rustlands_core::game::{Event, Intent, Match, Pos};
+use rustlands_core::game::{Event, Intent, Match, Pos, Resource};
 
 #[derive(Debug, Default, World)]
 pub struct GameWorld {
@@ -30,7 +30,7 @@ async fn hero_at(w: &mut GameWorld, name: String, x: u8, y: u8, mp: u16) {
     set_hero(w, &name, x, y, mp);
 }
 
-#[when(regex = r#""([^"]+?)" (?:tries to )?moves? to \((\d+),(\d+)\)"#)]
+#[when(regex = r#""([^"]+?)" (?:tries to )?moves? (?:onto|to) \((\d+),(\d+)\)"#)]
 async fn move_to(w: &mut GameWorld, name: String, x: u8, y: u8) {
     let result = w.game.as_mut().unwrap().apply(Intent::Move {
         hero: name,
@@ -66,6 +66,45 @@ async fn mp_left(w: &mut GameWorld, name: String, mp: u16) {
 #[then("the move is rejected")]
 async fn rejected(w: &mut GameWorld) {
     assert!(w.last.as_ref().unwrap().is_err());
+}
+
+#[given(regex = r#"player (\d+) has 0 of each resource"#)]
+async fn player_starts_flat(_w: &mut GameWorld, player: u8) {
+    // Match::new_two_players() starts every stock at zero; nothing to reset.
+    let _ = player;
+}
+
+fn resource_word(word: &str) -> Resource {
+    match word {
+        "scrap" => Resource::Scrap,
+        "cells" => Resource::Cells,
+        _ => Resource::Components,
+    }
+}
+
+#[given(regex = r#"an? (scrap|cells|components) pile of (\d+) on \((\d+),(\d+)\)"#)]
+async fn add_pile(w: &mut GameWorld, word: String, amount: u16, x: u8, y: u8) {
+    w.game
+        .as_mut()
+        .unwrap()
+        .place_pile(resource_word(&word), amount, Pos { x, y });
+}
+
+#[then("the pile is gone")]
+async fn one_pile_gone(w: &mut GameWorld) {
+    assert!(w.game.as_ref().unwrap().piles.is_empty());
+}
+
+#[then("both piles are gone")]
+async fn two_piles_gone(w: &mut GameWorld) {
+    assert!(w.game.as_ref().unwrap().piles.is_empty());
+}
+
+#[then(regex = r#"player (\d+) stock for "(\w+)" is (\d+)"#)]
+async fn stock(w: &mut GameWorld, player: u8, word: String, amount: u16) {
+    let game = w.game.as_ref().unwrap();
+    let p = game.players.iter().find(|p| p.id == player).unwrap();
+    assert_eq!(p.stock(resource_word(&word)), amount);
 }
 
 #[tokio::main]
