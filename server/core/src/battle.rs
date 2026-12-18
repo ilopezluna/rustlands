@@ -69,10 +69,14 @@ pub fn hex_distance(a: Hex, b: Hex) -> u16 {
     ((x1 - x2).abs().max((y1 - y2).abs()).max((z1 - z2).abs())) as u16
 }
 
-/// BFS over passable hexes (blocked ones are impassable).
+/// BFS over passable hexes (blocked ones are impassable, including destinations —
+/// two stacks never share a hex; approach via neighbors instead).
 pub fn hex_path(from: Hex, to: Hex, blocked: &[Hex]) -> Option<Vec<Hex>> {
     if from == to {
         return Some(vec![]);
+    }
+    if blocked.contains(&to) {
+        return None;
     }
     let mut prev: HashMap<Hex, Option<Hex>> = HashMap::new();
     let mut queue = VecDeque::new();
@@ -83,11 +87,10 @@ pub fn hex_path(from: Hex, to: Hex, blocked: &[Hex]) -> Option<Vec<Hex>> {
             break;
         }
         for n in hex_neighbors(p) {
-            if n != to && blocked.contains(&n) {
-                continue; // only the destination may sit next to a blocker
+            if blocked.contains(&n) {
+                continue;
             }
-            if !prev.contains_key(&n) && !blocked.contains(&n) {
-                prev.insert(n, Some(p));
+            if prev.insert(n, Some(p)).is_none() {
                 queue.push_back(n);
             }
         }
@@ -494,8 +497,19 @@ impl Battle {
         }
     }
 
-    /// Walks up to `speed` steps along the path toward `dest` (partial approach).
+    /// Walks up to `speed` steps along the path toward `dest`; when `dest` itself
+    /// is blocked (a foe's hex) the nearest reachable approach is used.
     fn walk_toward(&mut self, actor_idx: usize, dest: Hex) -> bool {
+        if self.walk_steps(actor_idx, dest) {
+            return true;
+        }
+        hex_neighbors(dest)
+            .into_iter()
+            .any(|n| self.walk_steps(actor_idx, n))
+    }
+
+    /// Walks up to `speed` steps along the path toward `dest` (partial approach).
+    fn walk_steps(&mut self, actor_idx: usize, dest: Hex) -> bool {
         let (from, speed) = {
             let s = &self.stacks[actor_idx];
             (s.pos, s.unit.speed)
