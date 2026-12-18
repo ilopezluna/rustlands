@@ -1,5 +1,5 @@
 # Rust
-/target/
+target/
 
 # Node / TS client
 node_modules/
