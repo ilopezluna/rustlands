@@ -72,7 +72,7 @@ pub enum Intent {
     EndTurn,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Event {
     HeroMoved {
         hero: String,
@@ -143,6 +143,86 @@ pub struct Match {
     current: usize,
     pub day: u32,
     pub winner: Option<u8>,
+}
+
+/// Serializable projection of a match, personalized per receiving player (`you`).
+/// The transport computes countdowns from `turn_seconds`; wall time stays out of the core.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MatchView {
+    pub match_id: String,
+    pub you: u8,
+    pub day: u32,
+    pub current_player: u8,
+    pub turn_seconds: u16,
+    pub winner: Option<u8>,
+    pub players: Vec<PlayerView>,
+    pub piles: Vec<PileView>,
+    pub neutrals: Vec<NeutralView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayerView {
+    pub id: u8,
+    pub alive: bool,
+    pub scrap: u16,
+    pub cells: u16,
+    pub components: u16,
+    pub hero: Option<HeroView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeroView {
+    pub name: String,
+    pub pos: Pos,
+    pub movement_points: u16,
+    pub army_count: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PileView {
+    pub pos: Pos,
+    pub resource: Resource,
+    pub amount: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NeutralView {
+    pub pos: Pos,
+    pub count: u16,
+}
+
+impl MatchView {
+    /// Fixture for serde tests.
+    pub fn test_fixture(you: u8, turn_seconds: u16, current_player: u8) -> Self {
+        Self {
+            match_id: "m1".into(),
+            you,
+            day: 1,
+            current_player,
+            turn_seconds,
+            winner: None,
+            players: vec![
+                PlayerView {
+                    id: 1,
+                    alive: true,
+                    scrap: 0,
+                    cells: 0,
+                    components: 0,
+                    hero: None,
+                },
+                PlayerView {
+                    id: 2,
+                    alive: true,
+                    scrap: 0,
+                    cells: 0,
+                    components: 0,
+                    hero: None,
+                },
+            ],
+            piles: vec![],
+            neutrals: vec![],
+        }
+    }
 }
 
 impl Match {
@@ -230,6 +310,52 @@ impl Match {
         match intent {
             Intent::Move { hero, dest } => self.apply_move(&hero, dest),
             Intent::EndTurn => self.apply_end_turn(),
+        }
+    }
+
+    /// Serializable snapshot of the match for the player identified by `you`.
+    pub fn view_for(&self, match_id: &str, turn_seconds: u16, you: u8) -> MatchView {
+        MatchView {
+            match_id: match_id.to_string(),
+            you,
+            day: self.day,
+            current_player: self.current_player(),
+            turn_seconds,
+            winner: self.winner,
+            players: self
+                .players
+                .iter()
+                .map(|p| PlayerView {
+                    id: p.id,
+                    alive: p.alive,
+                    scrap: p.scrap,
+                    cells: p.cells,
+                    components: p.components,
+                    hero: p.hero.as_ref().map(|h| HeroView {
+                        name: h.name.clone(),
+                        pos: h.pos,
+                        movement_points: h.movement_points,
+                        army_count: h.army_count,
+                    }),
+                })
+                .collect(),
+            piles: self
+                .piles
+                .iter()
+                .map(|p| PileView {
+                    pos: p.pos,
+                    resource: p.resource,
+                    amount: p.amount,
+                })
+                .collect(),
+            neutrals: self
+                .neutrals
+                .iter()
+                .map(|n| NeutralView {
+                    pos: n.pos,
+                    count: n.count,
+                })
+                .collect(),
         }
     }
 

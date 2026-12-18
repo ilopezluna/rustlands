@@ -2,48 +2,193 @@ use std::time::Duration;
 
 use cucumber::{given, then, when, World};
 use futures_util::{SinkExt, StreamExt};
+use rustlands_core::game::MatchView;
 use rustlands_core::{Envelope, Payload};
 use rustlands_server::build_router;
+use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
+
+/// A synthetic WebSocket player speaking the versioned envelope protocol.
+#[derive(Debug)]
+pub struct Party {
+    out: mpsc::UnboundedSender<Message>,
+    inbox: tokio::sync::Mutex<mpsc::UnboundedReceiver<Message>>,
+}
+
+impl Party {
+    async fn connect(url: &str) -> Self {
+        let (socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        let (mut sink, mut stream) = socket.split();
+        let (out, mut out_rx) = mpsc::unbounded_channel::<Message>();
+        let (in_tx, in_rx) = mpsc::unbounded_channel::<Message>();
+        tokio::spawn(async move {
+            while let Some(msg) = out_rx.recv().await {
+                if sink.send(msg).await.is_err() {
+                    break;
+                }
+            }
+        });
+        tokio::spawn(async move {
+            while let Some(Ok(msg)) = stream.next().await {
+                let _ = in_tx.send(msg);
+            }
+        });
+        Self {
+            out,
+            inbox: tokio::sync::Mutex::new(in_rx),
+        }
+    }
+
+    async fn send(&self, payload: &Payload) {
+        let env = Envelope {
+            protocol: 1,
+            payload: payload.clone(),
+        };
+        self.out
+            .send(Message::text(serde_json::to_string(&env).unwrap()))
+            .unwrap();
+    }
+
+    /// Next protocol envelope within `timeout`, or None.
+    async fn recv(&self, timeout: Duration) -> Option<Payload> {
+        self.recv_where(timeout, |_| true).await
+    }
+
+    /// Next protocol envelope within `timeout` that satisfies `predicate`, or None.
+    async fn recv_where(
+        &self,
+        timeout: Duration,
+        predicate: impl Fn(&Payload) -> bool,
+    ) -> Option<Payload> {
+        let mut inbox = self.inbox.lock().await;
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return None;
+            }
+            match tokio::time::timeout(remaining, inbox.recv()).await {
+                Ok(Some(Message::Text(text))) => {
+                    if let Ok(env) = serde_json::from_str::<Envelope>(&text) {
+                        if predicate(&env.payload) {
+                            return Some(env.payload);
+                        }
+                    }
+                    // non-matching or non-protocol text: keep waiting
+                }
+                Ok(Some(_)) => continue,
+                Ok(None) => return None,
+                Err(_) => return None,
+            }
+        }
+    }
+}
 
 #[derive(Debug, Default, World)]
 pub struct WSWorld {
-    addr: Option<String>,
-    reply: Option<String>,
+    ws_url: Option<String>,
+    creator: Option<Party>,
+    joiner: Option<Party>,
+    views: Vec<MatchView>,
 }
 
+async fn connect_party(w: &mut WSWorld) -> Party {
+    Party::connect(w.ws_url.as_ref().unwrap()).await
+}
+
+/// smoke.feature
 #[given("a running server")]
 async fn running_server(w: &mut WSWorld) {
+    if w.ws_url.is_some() {
+        return;
+    }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap().to_string();
+    let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, build_router()).await });
-    w.addr = Some(addr);
+    w.ws_url = Some(format!("ws://{addr}/ws"));
 }
 
 #[when("a client sends a ping over WebSocket")]
-async fn client_pings(w: &mut WSWorld) {
-    let (mut tx, mut rx) =
-        tokio_tungstenite::connect_async(format!("ws://{}/ws", w.addr.clone().unwrap()))
-            .await
-            .unwrap()
-            .0
-            .split();
-    tx.send(Message::text(r#"{"protocol":1,"type":"ping"}"#))
-        .await
-        .unwrap();
-    let reply = tokio::time::timeout(Duration::from_secs(2), rx.next())
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    w.reply = Some(reply.to_text().unwrap().to_string());
+async fn ping(w: &mut WSWorld) {
+    let party = connect_party(w).await;
+    party.send(&Payload::Ping).await;
+    match party.recv(Duration::from_secs(2)).await {
+        Some(Payload::Pong) => {}
+        other => panic!("expected Pong, got {other:?}"),
+    }
 }
 
 #[then("the client receives a pong")]
-async fn receives_pong(w: &mut WSWorld) {
-    let env: Envelope = serde_json::from_str(w.reply.as_ref().unwrap()).unwrap();
-    assert_eq!(env.protocol, 1);
-    assert_eq!(env.payload, Payload::Pong);
+async fn pong(w: &mut WSWorld) {
+    let _ = w; // asserted in the When step
+}
+
+/// expiry.feature
+#[given(regex = r#"a live match with a (\d+)-second per-turn timer"#)]
+async fn live_match(w: &mut WSWorld, turn_seconds: u16) {
+    running_server(w).await;
+    let creator = connect_party(w).await;
+    creator.send(&Payload::Create { turn_seconds }).await;
+    match creator.recv(Duration::from_secs(2)).await {
+        Some(Payload::Created { match_id, .. }) => {
+            let joiner = connect_party(w).await;
+            joiner.send(&Payload::Join { match_id }).await;
+            match joiner.recv(Duration::from_secs(2)).await {
+                Some(Payload::Joined { .. }) => {}
+                other => panic!("expected Joined, got {other:?}"),
+            }
+            w.creator = Some(creator);
+            w.joiner = Some(joiner);
+        }
+        other => panic!("expected Created, got {other:?}"),
+    }
+}
+
+#[when("the timer for player 1 expires")]
+async fn wait_expiry(w: &mut WSWorld) {
+    // Sleep past the first forced EndTurn (deadline ≈ turn, sweep every 250ms) but well
+    // before the second sweep resets the turn — the stale-move margin keeps this >1s.
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    let mut views = vec![];
+    if let Some(creator) = &w.creator {
+        while let Some(payload) = creator.recv_where(Duration::from_millis(600), |p| matches!(p, Payload::Snapshot { .. })).await {
+            if let Payload::Snapshot { view, .. } = payload {
+                views.push(view);
+            }
+        }
+    }
+    w.views = views;
+    if w.views.is_empty() {
+        panic!("no snapshot arrived after expiry");
+    }
+}
+
+#[then("no more move intents from player 1 are accepted")]
+async fn stale_intent_rejected(w: &mut WSWorld) {
+    let creator = w.creator.as_ref().unwrap();
+    creator
+        .send(&Payload::Move {
+            dest: rustlands_core::game::Pos { x: 0, y: 1 },
+        })
+        .await;
+    match creator
+        .recv_where(Duration::from_secs(2), |p| {
+            matches!(p, Payload::Error { .. })
+        })
+        .await
+    {
+        Some(Payload::Error { .. }) => {}
+        other => panic!("expected Error for a stale intent, got {other:?}"),
+    }
+}
+
+#[then(regex = r#"player (\d+) becomes the current player"#)]
+async fn current_player_is(w: &mut WSWorld, player: u8) {
+    assert!(
+        w.views.iter().any(|v| v.current_player == player),
+        "no snapshot shows player {player} as current; got {:?}",
+        w.views
+    );
 }
 
 #[tokio::main]
