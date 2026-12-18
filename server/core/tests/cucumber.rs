@@ -5,6 +5,7 @@ use rustlands_core::game::{Event, Intent, Match, Pos, Resource};
 pub struct GameWorld {
     pub game: Option<Match>,
     pub last: Option<Result<Vec<Event>, rustlands_core::game::Reject>>,
+    pub battle: Option<rustlands_core::battle::Battle>,
 }
 
 fn set_hero(w: &mut GameWorld, name: &str, x: u8, y: u8, mp: u16) {
@@ -214,6 +215,37 @@ async fn mp_reset(w: &mut GameWorld) {
             );
         }
     }
+}
+
+// ---- battle.feature steps (M2) ----
+
+#[given(regex = r#"a battle with attacker stacks "([^"]+?)" and defender stacks "([^"]+?)""#)]
+async fn new_battle(w: &mut GameWorld, attacker: String, defender: String) {
+    w.battle = Some(rustlands_core::battle::Battle::new(
+        rustlands_core::battle::parse_army(&attacker),
+        rustlands_core::battle::parse_army(&defender),
+    ));
+}
+
+#[then(regex = r#""(\w+?)" stand in column (\d+)"#)]
+async fn deployed_column(w: &mut GameWorld, word: String, col: u8) {
+    let battle = w.battle.as_ref().unwrap();
+    let kind = rustlands_core::battle::unit_kind(&word).kind;
+    assert!(battle
+        .stacks
+        .iter()
+        .any(|s| s.unit.kind == kind && s.pos.col == col));
+}
+
+#[then(regex = r#"the acting order of round 1 is "([^"]+?)""#)]
+async fn round_order(w: &mut GameWorld, expected: String) {
+    let battle = w.battle.as_ref().unwrap();
+    let order: Vec<String> = battle
+        .round1_order()
+        .iter()
+        .map(|s| format!("{} {}", s.count, s.unit.kind))
+        .collect();
+    assert_eq!(order.join(", "), expected);
 }
 
 #[tokio::main]

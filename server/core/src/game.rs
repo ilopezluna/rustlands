@@ -28,20 +28,49 @@ pub struct Unit {
     pub defense: u8,
     /// Average hit points dealt per unit each round (M1 simplification).
     pub damage: u16,
+    /// Hexes this unit may walk on the battle board each of its turns (M2).
+    pub speed: u16,
+    /// Ranged units shoot from any distance without retaliation (M2).
+    pub ranged: bool,
+    pub kind: &'static str,
 }
 
-/// M1 armies: the player stack is always riflemen, every neutral stack is raiders.
+/// M1/M2 units: riflemen (player), archers (ranged), raiders + wolves (neutrals).
 pub const RIFLEMAN: Unit = Unit {
     hp: 10,
     attack: 3,
     defense: 3,
     damage: 2,
+    speed: 4,
+    ranged: false,
+    kind: "riflemen",
+};
+pub const ARCHER: Unit = Unit {
+    hp: 8,
+    attack: 3,
+    defense: 2,
+    damage: 2,
+    speed: 3,
+    ranged: true,
+    kind: "archers",
 };
 pub const RAIDER: Unit = Unit {
     hp: 10,
     attack: 2,
     defense: 2,
     damage: 1,
+    speed: 4,
+    ranged: false,
+    kind: "raiders",
+};
+pub const WOLF: Unit = Unit {
+    hp: 10,
+    attack: 2,
+    defense: 1,
+    damage: 1,
+    speed: 5,
+    ranged: false,
+    kind: "wolves",
 };
 
 #[derive(Debug, Clone)]
