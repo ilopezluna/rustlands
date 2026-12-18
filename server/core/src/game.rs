@@ -69,6 +69,7 @@ pub struct NeutralStack {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Intent {
     Move { hero: String, dest: Pos },
+    EndTurn,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -94,6 +95,10 @@ pub enum Event {
         hero: String,
     },
     PlayerEliminated {
+        player: u8,
+    },
+    MovementReset,
+    TurnStarted {
         player: u8,
     },
     GameOver {
@@ -136,6 +141,7 @@ pub struct Match {
     pub neutrals: Vec<NeutralStack>,
     pub piles: Vec<Pile>,
     current: usize,
+    pub day: u32,
     pub winner: Option<u8>,
 }
 
@@ -179,6 +185,7 @@ impl Match {
             neutrals: vec![],
             piles: vec![],
             current: 0,
+            day: 1,
             winner: None,
         }
     }
@@ -222,6 +229,7 @@ impl Match {
         }
         match intent {
             Intent::Move { hero, dest } => self.apply_move(&hero, dest),
+            Intent::EndTurn => self.apply_end_turn(),
         }
     }
 
@@ -307,6 +315,40 @@ impl Match {
             hero: name.to_string(),
             walked: steps,
             mp_left,
+        });
+        Ok(events)
+    }
+
+    /// Turn order skips eliminated players; when the turn wraps around to the
+    /// first alive player (a full cycle), a new day starts and movement resets.
+    fn apply_end_turn(&mut self) -> Result<Vec<Event>, Reject> {
+        let old = self.current;
+        let n = self.players.len();
+        let mut idx = old;
+        let mut wrapped = false;
+        for i in 1..=n {
+            let cand = (old + i) % n;
+            if !self.players[cand].alive {
+                continue;
+            }
+            // Full cycle back (including a lone survivor looping to itself) is a new day.
+            wrapped = cand <= old;
+            idx = cand;
+            break;
+        }
+        let mut events = vec![];
+        if wrapped {
+            self.day += 1;
+            for p in &mut self.players {
+                if let Some(h) = &mut p.hero {
+                    h.movement_points = DAILY_MOVEMENT_POINTS;
+                }
+            }
+            events.push(Event::MovementReset);
+        }
+        self.current = idx;
+        events.push(Event::TurnStarted {
+            player: self.players[idx].id,
         });
         Ok(events)
     }

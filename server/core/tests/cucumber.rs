@@ -154,6 +154,68 @@ async fn eliminated(w: &mut GameWorld, player: u8) {
     assert!(!p.alive);
 }
 
+#[given(regex = r#"it is player (\d+)'s turn"#)]
+async fn current_turn(w: &mut GameWorld, player: u8) {
+    // Advance turn order (no movement intents) until the named player is current.
+    for _ in 0..w.game.as_ref().unwrap().players.len() {
+        if w.game.as_ref().unwrap().current_player() == player {
+            return;
+        }
+        w.game
+            .as_mut()
+            .unwrap()
+            .apply(Intent::EndTurn)
+            .expect("advancing to the target player must not fail");
+    }
+    panic!("player {player} can never become current");
+}
+
+#[given(regex = r#"player (\d+) is eliminated"#)]
+async fn given_eliminated(w: &mut GameWorld, player: u8) {
+    let p = w
+        .game
+        .as_mut()
+        .unwrap()
+        .players
+        .iter_mut()
+        .find(|p| p.id == player)
+        .unwrap();
+    p.alive = false;
+    p.hero = None;
+}
+
+#[when(regex = r#"player (\d+) ends their turn"#)]
+async fn end_turn(w: &mut GameWorld, player: u8) {
+    let _ = player; // only the current player's intents reach the core
+    w.last = w.game.as_mut().unwrap().apply(Intent::EndTurn).into();
+}
+
+#[then(regex = r#"player (\d+) becomes the current player(?: again)?"#)]
+async fn current_player_is(w: &mut GameWorld, player: u8) {
+    assert_eq!(w.game.as_ref().unwrap().current_player(), player);
+}
+
+#[given("both heroes spent their movement points")]
+async fn heroes_spent(w: &mut GameWorld) {
+    for p in &mut w.game.as_mut().unwrap().players {
+        if let Some(h) = &mut p.hero {
+            h.movement_points = 0;
+        }
+    }
+}
+
+#[then("every hero's movement points are reset")]
+async fn mp_reset(w: &mut GameWorld) {
+    for p in w.game.as_ref().unwrap().players.iter() {
+        if let Some(h) = &p.hero {
+            assert_eq!(
+                h.movement_points,
+                rustlands_core::game::DAILY_MOVEMENT_POINTS
+            );
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     GameWorld::cucumber()
