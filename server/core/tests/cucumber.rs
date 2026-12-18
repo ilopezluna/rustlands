@@ -107,6 +107,53 @@ async fn stock(w: &mut GameWorld, player: u8, word: String, amount: u16) {
     assert_eq!(p.stock(resource_word(&word)), amount);
 }
 
+#[given(regex = r#"hero "([^"]+?)" of player (\d+) with (\d+) riflemen"#)]
+async fn hero_army(w: &mut GameWorld, name: String, player: u8, count: u16) {
+    let game = w.game.as_mut().unwrap();
+    let hero = game.hero_mut(&name);
+    assert_eq!(hero.owner, player, "M1 heroes map 1:1 to their owner");
+    hero.army_count = count;
+}
+
+#[given(regex = r#"a neutral stack of (\d+) raiders on \((\d+),(\d+)\)"#)]
+async fn add_neutral(w: &mut GameWorld, count: u16, x: u8, y: u8) {
+    w.game.as_mut().unwrap().place_neutral(count, Pos { x, y });
+}
+
+#[then("combat resolves automatically")]
+async fn combat_happened(w: &mut GameWorld) {
+    let events = w.last.as_ref().unwrap().as_ref().unwrap();
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Event::CombatResolved { .. })));
+}
+
+#[then(regex = r#""([^"]+?)" wins with at least one rifleman"#)]
+async fn winner_survivors(w: &mut GameWorld, name: String) {
+    let game = w.game.as_ref().unwrap();
+    let hero = game.hero(&name);
+    assert!(hero.army_count >= 1);
+}
+
+#[then("the raider stack is gone")]
+async fn raiders_gone(w: &mut GameWorld) {
+    assert!(w.game.as_ref().unwrap().neutrals.is_empty());
+}
+
+#[then(regex = r#"player (\d+) loses the hero"#)]
+async fn hero_lost(w: &mut GameWorld, player: u8) {
+    let game = w.game.as_ref().unwrap();
+    let p = game.players.iter().find(|p| p.id == player).unwrap();
+    assert!(p.hero.is_none());
+}
+
+#[then(regex = r#"player (\d+) is eliminated"#)]
+async fn eliminated(w: &mut GameWorld, player: u8) {
+    let game = w.game.as_ref().unwrap();
+    let p = game.players.iter().find(|p| p.id == player).unwrap();
+    assert!(!p.alive);
+}
+
 #[tokio::main]
 async fn main() {
     GameWorld::cucumber()

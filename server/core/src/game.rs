@@ -1,6 +1,6 @@
-//! The M1 slice rules, built tracer-bullet by tracer-bullet.
-//! Currently: 16x16 map, one hero per player, orthogonal movement, resource pickup.
-//! Combat and turn cycles land with their failing tests (next commits).
+//! The M1 slice rules: 16x16 map, one hero per player, orthogonal movement,
+//! resource pickup, auto-resolved deterministic combat.
+//! Turn cycles land with their failing tests (next tracer bullet).
 
 use serde::{Deserialize, Serialize};
 
@@ -21,12 +21,36 @@ pub enum Resource {
     Components,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unit {
+    pub hp: u16,
+    pub attack: u8,
+    pub defense: u8,
+    /// Average hit points dealt per unit each round (M1 simplification).
+    pub damage: u16,
+}
+
+/// M1 armies: the player stack is always riflemen, every neutral stack is raiders.
+pub const RIFLEMAN: Unit = Unit {
+    hp: 10,
+    attack: 3,
+    defense: 3,
+    damage: 2,
+};
+pub const RAIDER: Unit = Unit {
+    hp: 10,
+    attack: 2,
+    defense: 2,
+    damage: 1,
+};
+
 #[derive(Debug, Clone)]
 pub struct Hero {
     pub name: String,
     pub owner: u8,
     pub pos: Pos,
     pub movement_points: u16,
+    pub army_count: u16,
 }
 
 #[derive(Debug, Clone)]
@@ -34,6 +58,12 @@ pub struct Pile {
     pub pos: Pos,
     pub resource: Resource,
     pub amount: u16,
+}
+
+#[derive(Debug, Clone)]
+pub struct NeutralStack {
+    pub pos: Pos,
+    pub count: u16,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +84,21 @@ pub enum Event {
         amount: u16,
         at: Pos,
     },
+    CombatResolved {
+        at: Pos,
+        attacker_won: bool,
+        attacker_survivors: u16,
+        neutral_survivors: u16,
+    },
+    HeroLost {
+        hero: String,
+    },
+    PlayerEliminated {
+        player: u8,
+    },
+    GameOver {
+        winner: u8,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +107,7 @@ pub enum Reject {
     NotYourTurn,
     NoPath,
     NotEnoughMovement,
+    GameOver,
 }
 
 #[derive(Debug)]
@@ -87,19 +133,22 @@ impl Player {
 #[derive(Debug)]
 pub struct Match {
     pub players: Vec<Player>,
+    pub neutrals: Vec<NeutralStack>,
     pub piles: Vec<Pile>,
     current: usize,
+    pub winner: Option<u8>,
 }
 
 impl Match {
     /// Two-player start: "Ash" (player 1) top-left, "Bolt" (player 2) bottom-right,
-    /// fresh daily movement points, no piles. Tests place extras explicitly.
+    /// fresh daily movement points, no piles or neutrals. Tests place extras explicitly.
     pub fn new_two_players() -> Self {
         let hero = |name: &str, owner: u8, pos: Pos| Hero {
             name: name.to_string(),
             owner,
             pos,
             movement_points: DAILY_MOVEMENT_POINTS,
+            army_count: 10,
         };
         Self {
             players: vec![
@@ -127,8 +176,10 @@ impl Match {
                     )),
                 },
             ],
+            neutrals: vec![],
             piles: vec![],
             current: 0,
+            winner: None,
         }
     }
 
@@ -161,14 +212,21 @@ impl Match {
         });
     }
 
+    pub fn place_neutral(&mut self, count: u16, pos: Pos) {
+        self.neutrals.push(NeutralStack { pos, count });
+    }
+
     pub fn apply(&mut self, intent: Intent) -> Result<Vec<Event>, Reject> {
+        if self.winner.is_some() {
+            return Err(Reject::GameOver);
+        }
         match intent {
             Intent::Move { hero, dest } => self.apply_move(&hero, dest),
         }
     }
 
     fn apply_move(&mut self, name: &str, dest: Pos) -> Result<Vec<Event>, Reject> {
-        let (owner, from, mp) = {
+        let (owner, from, mp, army) = {
             let h = self
                 .players
                 .iter()
@@ -178,7 +236,7 @@ impl Match {
             if h.owner != self.current_player() {
                 return Err(Reject::NotYourTurn);
             }
-            (h.owner, h.pos, h.movement_points)
+            (h.owner, h.pos, h.movement_points, h.army_count)
         };
         let mut blocked = vec![];
         for p in &self.players {
@@ -196,6 +254,33 @@ impl Match {
         let mut events = vec![];
         let mut steps: Vec<Pos> = vec![];
         for to in path {
+            if let Some(i) = self.neutrals.iter().position(|n| n.pos == to) {
+                // Stepping onto a neutral stack starts and auto-resolves the fight.
+                let stack = self.neutrals.remove(i);
+                let (won, attacker_survivors, neutral_survivors) =
+                    resolve_combat(RIFLEMAN, army, RAIDER, stack.count);
+                events.push(Event::CombatResolved {
+                    at: stack.pos,
+                    attacker_won: won,
+                    attacker_survivors,
+                    neutral_survivors,
+                });
+                if won {
+                    let h = self.hero_mut(name);
+                    h.army_count = attacker_survivors;
+                    h.pos = stack.pos;
+                    steps.push(stack.pos);
+                    break;
+                }
+                // Lost: the hero dies where it stands; there is no HeroMoved to report.
+                let p = self.players.iter_mut().find(|p| p.id == owner).unwrap();
+                p.hero = None;
+                events.push(Event::HeroLost {
+                    hero: name.to_string(),
+                });
+                events.extend(self.eliminate(owner));
+                return Ok(events);
+            }
             if let Some(i) = self.piles.iter().position(|pl| pl.pos == to) {
                 // Walking over a pile picks it up and keeps the hero moving the full path.
                 let pile = self.piles.remove(i);
@@ -225,6 +310,59 @@ impl Match {
         });
         Ok(events)
     }
+
+    fn eliminate(&mut self, player_id: u8) -> Vec<Event> {
+        let p = self.players.iter_mut().find(|p| p.id == player_id).unwrap();
+        p.alive = false;
+        let mut events = vec![Event::PlayerEliminated { player: player_id }];
+        let alive: Vec<u8> = self
+            .players
+            .iter()
+            .filter(|p| p.alive)
+            .map(|p| p.id)
+            .collect();
+        if alive.len() == 1 {
+            let winner = alive[0];
+            self.winner = Some(winner);
+            events.push(Event::GameOver { winner });
+        }
+        events
+    }
+}
+
+/// Deterministic, sequential rounds: the attacker strikes first, so a last simultaneous
+/// blow resolves in the attacker's favor ("ties favor the attacker", issue #5).
+/// Damage per round = alive unit count × per-unit damage × (100 + 5 × [attack − defense]) / 100, floored.
+fn resolve_combat(
+    attacker: Unit,
+    atk_count: u16,
+    defender: Unit,
+    def_count: u16,
+) -> (bool, u16, u16) {
+    let coeff = |diff: i32| (100 + 5 * diff).max(10) as u64;
+    let mut a_pool = atk_count as u64 * attacker.hp as u64;
+    let mut d_pool = def_count as u64 * defender.hp as u64;
+    while a_pool > 0 && d_pool > 0 {
+        let d_hit = a_pool.div_ceil(attacker.hp as u64)
+            * attacker.damage as u64
+            * coeff(attacker.attack as i32 - defender.defense as i32)
+            / 100;
+        d_pool -= d_pool.min(d_hit);
+        if d_pool == 0 {
+            break;
+        }
+        let a_hit = d_pool.div_ceil(defender.hp as u64)
+            * defender.damage as u64
+            * coeff(defender.attack as i32 - attacker.defense as i32)
+            / 100;
+        a_pool -= a_pool.min(a_hit);
+    }
+    let attacker_won = d_pool == 0 && a_pool > 0;
+    (
+        attacker_won,
+        a_pool.div_ceil(attacker.hp as u64) as u16,
+        d_pool.div_ceil(defender.hp as u64) as u16,
+    )
 }
 
 /// BFS over orthogonal steps on the MAP_SIZE grid; blocked tiles are impassable.
