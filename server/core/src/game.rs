@@ -73,6 +73,7 @@ pub enum Intent {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
 pub enum Event {
     HeroMoved {
         hero: String,

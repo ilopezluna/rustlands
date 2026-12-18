@@ -151,7 +151,12 @@ async fn wait_expiry(w: &mut WSWorld) {
     tokio::time::sleep(Duration::from_millis(3000)).await;
     let mut views = vec![];
     if let Some(creator) = &w.creator {
-        while let Some(payload) = creator.recv_where(Duration::from_millis(600), |p| matches!(p, Payload::Snapshot { .. })).await {
+        while let Some(payload) = creator
+            .recv_where(Duration::from_millis(600), |p| {
+                matches!(p, Payload::Snapshot { .. })
+            })
+            .await
+        {
             if let Payload::Snapshot { view, .. } = payload {
                 views.push(view);
             }

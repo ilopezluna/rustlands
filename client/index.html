@@ -4,11 +4,23 @@
     <title>rustlands</title>
     <style>
       body { margin: 0; background: #111; color: #ccc; font-family: monospace; }
+      #hud { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #333; }
+      #hud button { font: inherit; background: #243; color: #ccc; border: 1px solid #465; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+      #hud input { width: 220px; font: inherit; background: #1a1a1a; color: #ccc; border: 1px solid #444; border-radius: 6px; padding: 4px 8px; }
+      #turninfo { flex: 1; }
+      #log { padding: 4px 12px; max-height: 120px; overflow: auto; font-size: 12px; color: #9c9; white-space: pre-wrap; }
     </style>
   </head>
   <body>
+    <div id="hud">
+      <button id="createBtn" title="Open a match and wait for player 2">New match</button>
+      <input id="matchId" placeholder="match id to join" />
+      <button id="joinBtn">Join</button>
+      <button id="endBtn" title="Pass your turn to the next player">End turn</button>
+      <span id="turninfo">ws: connecting…</span>
+    </div>
     <div id="game"></div>
-    <div id="ws-status">ws: connecting…</div>
+    <div id="log">rustlands M1 — pick New match or Join</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
