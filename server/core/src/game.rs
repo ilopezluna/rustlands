@@ -304,6 +304,18 @@ impl Match {
         self.neutrals.push(NeutralStack { pos, count });
     }
 
+    /// Standard deterministic encounter seeding for live matches; tests that need
+    /// precise boards keep using `new_two_players()` + explicit placement.
+    pub fn seed_standard(&mut self) {
+        self.place_pile(Resource::Cells, 50, Pos { x: 5, y: 5 });
+        self.place_pile(Resource::Cells, 50, Pos { x: 10, y: 10 });
+        self.place_pile(Resource::Scrap, 30, Pos { x: 4, y: 10 });
+        self.place_pile(Resource::Components, 20, Pos { x: 11, y: 4 });
+        self.place_neutral(6, Pos { x: 8, y: 8 });
+        self.place_neutral(4, Pos { x: 5, y: 2 });
+        self.place_neutral(4, Pos { x: 10, y: 13 });
+    }
+
     pub fn apply(&mut self, intent: Intent) -> Result<Vec<Event>, Reject> {
         if self.winner.is_some() {
             return Err(Reject::GameOver);
@@ -361,6 +373,9 @@ impl Match {
     }
 
     fn apply_move(&mut self, name: &str, dest: Pos) -> Result<Vec<Event>, Reject> {
+        if dest.x >= MAP_SIZE || dest.y >= MAP_SIZE {
+            return Err(Reject::NoPath);
+        }
         let (owner, from, mp, army) = {
             let h = self
                 .players
@@ -408,6 +423,13 @@ impl Match {
                     break;
                 }
                 // Lost: the hero dies where it stands; there is no HeroMoved to report.
+                // Winning defenders keep the tile (with their survivors).
+                if neutral_survivors > 0 {
+                    self.neutrals.push(NeutralStack {
+                        pos: stack.pos,
+                        count: neutral_survivors,
+                    });
+                }
                 let p = self.players.iter_mut().find(|p| p.id == owner).unwrap();
                 p.hero = None;
                 events.push(Event::HeroLost {
@@ -421,9 +443,9 @@ impl Match {
                 let pile = self.piles.remove(i);
                 let p = self.players.iter_mut().find(|p| p.id == owner).unwrap();
                 match pile.resource {
-                    Resource::Scrap => p.scrap += pile.amount,
-                    Resource::Cells => p.cells += pile.amount,
-                    Resource::Components => p.components += pile.amount,
+                    Resource::Scrap => p.scrap = p.scrap.saturating_add(pile.amount),
+                    Resource::Cells => p.cells = p.cells.saturating_add(pile.amount),
+                    Resource::Components => p.components = p.components.saturating_add(pile.amount),
                 }
                 events.push(Event::PickedUp {
                     owner,

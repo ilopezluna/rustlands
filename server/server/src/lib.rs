@@ -63,9 +63,9 @@ async fn sweeper(registry: Registry) {
             .collect();
         for id in due {
             let lm = matches.get_mut(&id).unwrap();
-            if lm.game.apply(Intent::EndTurn).is_ok() {
-                lm.deadline = Instant::now() + Duration::from_secs(lm.turn_seconds as u64);
-                broadcast(lm, vec![]);
+            if let Ok(events) = lm.game.apply(Intent::EndTurn) {
+                lm.deadline = Instant::now() + Duration::from_secs(lm.turn_seconds.max(1) as u64);
+                broadcast(lm, events);
             }
         }
     }
@@ -118,7 +118,12 @@ async fn handle_conn(socket: WebSocket, registry: Registry) {
     // One reader loop for the whole connection: pings answer inline, the first
     // Create/Join attaches the player, and from then on it forwards intents.
     let mut me: Option<(String, u8)> = None;
-    while let Some(Ok(Message::Text(text))) = stream.next().await {
+    while let Some(msg) = stream.next().await {
+        let text = match msg {
+            Ok(Message::Text(text)) => text,
+            Ok(_) => continue, // control frames never drive the game
+            Err(_) => break,
+        };
         let env = match serde_json::from_str::<Envelope>(&text) {
             Ok(env) => env,
             Err(_) => {
@@ -126,6 +131,10 @@ async fn handle_conn(socket: WebSocket, registry: Registry) {
                 continue;
             }
         };
+        if env.protocol != 1 {
+            send(&tx, error("unsupported protocol version"));
+            continue;
+        }
         match env.payload {
             Payload::Ping => send(&tx, envelope(Payload::Pong)),
             Payload::Create { turn_seconds } => {
@@ -134,14 +143,18 @@ async fn handle_conn(socket: WebSocket, registry: Registry) {
                     continue;
                 }
                 let id = uuid::Uuid::new_v4().to_string();
-                let lm = LiveMatch {
+                let mut lm = LiveMatch {
                     id: id.clone(),
                     game: Match::new_two_players(),
                     turn_seconds,
                     deadline: Instant::now() + Duration::from_secs(turn_seconds.max(1) as u64),
                     conns: HashMap::from([(1, tx.clone())]),
                 };
+                lm.game.seed_standard();
                 let view = lm.game.view_for(&id, turn_seconds, 1);
+                // Insert before the reply leaves: a joiner arriving right after
+                // reading the id can never miss the match.
+                registry.lock().unwrap().insert(id.clone(), lm);
                 send(
                     &tx,
                     envelope(Payload::Created {
@@ -150,7 +163,6 @@ async fn handle_conn(socket: WebSocket, registry: Registry) {
                         view,
                     }),
                 );
-                registry.lock().unwrap().insert(id.clone(), lm);
                 me = Some((id, 1));
             }
             Payload::Join { match_id } => {
@@ -224,6 +236,13 @@ fn handle_intent(
 ) -> Option<Envelope> {
     let mut matches = registry.lock().unwrap();
     let lm = matches.get_mut(match_id)?;
+    // Close the race between the deadline and the next sweeper pass.
+    if lm.game.winner.is_none() && Instant::now() >= lm.deadline {
+        if let Ok(events) = lm.game.apply(Intent::EndTurn) {
+            lm.deadline = Instant::now() + Duration::from_secs(lm.turn_seconds.max(1) as u64);
+            broadcast(lm, events);
+        }
+    }
     if lm.game.current_player() != my_player {
         return Some(error("not your turn"));
     }
@@ -242,9 +261,14 @@ fn handle_intent(
     } else {
         Intent::EndTurn
     };
+    let is_end_turn = matches!(intent, Intent::EndTurn);
     match lm.game.apply(intent) {
         Ok(events) => {
-            lm.deadline = Instant::now() + Duration::from_secs(lm.turn_seconds as u64);
+            // A fresh clock belongs to the turn's owner: only starting a new turn
+            // re-arms the deadline; moving within a turn must not extend it.
+            if is_end_turn {
+                lm.deadline = Instant::now() + Duration::from_secs(lm.turn_seconds.max(1) as u64);
+            }
             broadcast(lm, events);
         }
         Err(reject) => return Some(error(&format!("{reject:?}"))),

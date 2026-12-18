@@ -6,6 +6,7 @@ Feature: Simple combat on encounter
     When "Ash" moves onto (1,0)
     Then combat resolves automatically
     And "Ash" wins with at least one rifleman
+    And "Ash" is at (1,0)
     And the raider stack is gone
 
   Scenario: Hero dies to a stronger stack
