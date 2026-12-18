@@ -486,14 +486,35 @@ impl Battle {
             let _ = self.strike_at(idx, t_pos);
             return;
         }
-        for step_target in hex_neighbors(t_pos) {
-            if self.walk_at(idx, step_target).is_ok() {
-                break;
-            }
-        }
-        if self.winner.is_none() && hex_distance(self.stacks[idx].pos, t_pos) == 1 {
+        if self.walk_toward(idx, t_pos)
+            && self.winner.is_none()
+            && hex_distance(self.stacks[idx].pos, t_pos) == 1
+        {
             let _ = self.strike_at(idx, t_pos);
         }
+    }
+
+    /// Walks up to `speed` steps along the path toward `dest` (partial approach).
+    fn walk_toward(&mut self, actor_idx: usize, dest: Hex) -> bool {
+        let (from, speed) = {
+            let s = &self.stacks[actor_idx];
+            (s.pos, s.unit.speed)
+        };
+        let blocked: Vec<Hex> = self
+            .stacks
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| *i != actor_idx && s.count > 0)
+            .map(|(_, s)| s.pos)
+            .collect();
+        let Some(path) = hex_path(from, dest, &blocked) else {
+            return false;
+        };
+        let steps = (speed as usize).min(path.len());
+        if steps == 0 {
+            return false;
+        }
+        self.walk_at(actor_idx, path[steps - 1]).is_ok()
     }
 }
 
