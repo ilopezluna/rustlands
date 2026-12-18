@@ -1,5 +1,7 @@
 //! Pure, deterministic game logic for rustlands. Zero I/O — transport lives in other crates.
 
+pub mod game;
+
 use serde::{Deserialize, Serialize};
 
 /// Wire envelope: every message is `{ "protocol": 1, "type": "ping", ... }`.

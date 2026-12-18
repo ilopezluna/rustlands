@@ -1,0 +1,76 @@
+use cucumber::{given, then, when, World};
+use rustlands_core::game::{Event, Intent, Match, Pos};
+
+#[derive(Debug, Default, World)]
+pub struct GameWorld {
+    pub game: Option<Match>,
+    pub last: Option<Result<Vec<Event>, rustlands_core::game::Reject>>,
+}
+
+fn set_hero(w: &mut GameWorld, name: &str, x: u8, y: u8, mp: u16) {
+    let hero = w.game.as_mut().unwrap().hero_mut(name);
+    hero.pos = Pos { x, y };
+    hero.movement_points = mp;
+}
+
+#[given("a 16x16 square-tile map")]
+async fn new_map(w: &mut GameWorld) {
+    w.game = Some(Match::new_two_players());
+}
+
+#[given(
+    regex = r#"hero "([^"]+?)" of player (\d+) at \((\d+),(\d+)\) with (\d+) movement points?"#
+)]
+async fn hero_at_player(w: &mut GameWorld, name: String, _player: u8, x: u8, y: u8, mp: u16) {
+    set_hero(w, &name, x, y, mp);
+}
+
+#[given(regex = r#"hero "([^"]+?)" at \((\d+),(\d+)\) with (\d+) movement points?"#)]
+async fn hero_at(w: &mut GameWorld, name: String, x: u8, y: u8, mp: u16) {
+    set_hero(w, &name, x, y, mp);
+}
+
+#[when(regex = r#""([^"]+?)" (?:tries to )?moves? to \((\d+),(\d+)\)"#)]
+async fn move_to(w: &mut GameWorld, name: String, x: u8, y: u8) {
+    let result = w.game.as_mut().unwrap().apply(Intent::Move {
+        hero: name,
+        dest: Pos { x, y },
+    });
+    w.last = Some(result);
+}
+
+#[then(regex = r#""([^"]+?)" walks \((\d+),(\d+)\) then \((\d+),(\d+)\)"#)]
+async fn walked(w: &mut GameWorld, _name: String, x1: u8, y1: u8, x2: u8, y2: u8) {
+    let events = w.last.as_ref().unwrap().as_ref().unwrap();
+    let moved = events.iter().find_map(|e| match e {
+        Event::HeroMoved { walked, .. } => Some(walked),
+        _ => None,
+    });
+    assert_eq!(
+        moved,
+        Some(&vec![Pos { x: x1, y: y1 }, Pos { x: x2, y: y2 }])
+    );
+}
+
+#[then(regex = r#""([^"]+?)" is (?:still )?at \((\d+),(\d+)\)"#)]
+async fn is_at(w: &mut GameWorld, name: String, x: u8, y: u8) {
+    let hero = w.game.as_ref().unwrap().hero(&name);
+    assert_eq!((hero.pos.x, hero.pos.y), (x, y));
+}
+
+#[then(regex = r#""([^"]+?)" has (\d+) movement points? left"#)]
+async fn mp_left(w: &mut GameWorld, name: String, mp: u16) {
+    assert_eq!(w.game.as_ref().unwrap().hero(&name).movement_points, mp);
+}
+
+#[then("the move is rejected")]
+async fn rejected(w: &mut GameWorld) {
+    assert!(w.last.as_ref().unwrap().is_err());
+}
+
+#[tokio::main]
+async fn main() {
+    GameWorld::cucumber()
+        .run_and_exit(concat!(env!("CARGO_MANIFEST_DIR"), "/features"))
+        .await;
+}
