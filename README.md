@@ -1,0 +1,47 @@
+# rustlands
+
+Post-apocalyptic, turn-based strategy in the browser, inspired by *Heroes of Might and Magic III*. No campaigns, no single-player story: **multiplayer is the whole game** — humans vs humans, humans vs AI. Open source, small increments, tests first.
+
+**Status: pre-code.** Specs are being written with the product owner; the first milestone (M0) is about to start.
+
+## Pillars (the constraints)
+
+1. **Playable in a web browser** — 2D, Heroes-3-style tiles and sprites, modest animations.
+2. **Post-apocalyptic setting** — factions, units, buildings and maps themed accordingly.
+3. **Multiplayer only** — no campaigns. PvP and humans vs "computers".
+4. **Iterative & incremental** — vertical slices; every slice ships something playable.
+5. **Open source.**
+6. **Rust server** — authoritative and deterministic.
+7. **BDD specs with [cucumber-rs](https://github.com/cucumber-rs/cucumber)** for the game rules.
+8. **TDD** — red/green/refactor; when a spec is ambiguous, questions are *batched* and asked once instead of blocking.
+9. **GitHub Issues** as the only issue tracker.
+
+## Architecture
+
+- **Server (Rust)** — authoritative, deterministic simulation. The single source of truth; clients never simulate rules.
+- **Client (TypeScript + Phaser)** — a thin viewer: renders state received from the server, sends player intents.
+- **Protocol** — versioned WebSocket messages (intents in, events out). Cucumber specs drive the server through *synthetic clients*, not browsers.
+- **Turn model** — asynchronous turns with a per-turn timer (think online chess, not lobby-and-wait).
+- **Art** — open assets only (OpenGameArt, itch.io…), post-apocalyptic style. See [docs/ASSETS.md](docs/ASSETS.md) for the license policy: **never** assets from commercial games, including the original HoMM3.
+
+## Working conventions
+
+- Branch + PR, **squash merge**; commits in English.
+- Milestones = slices; issues = features, with Gherkin acceptance criteria as their definition of done.
+- Ambiguities found while writing a spec are collected and asked in one batch.
+- `server/core` is a pure, dependency-free crate: game rules only, deterministic, no I/O. All transport and I/O live outside it.
+
+## Roadmap — vertical slices
+
+| Milestone | Slice | Playable outcome |
+| --------- | ----- | ---------------- |
+| **M0** | Skeleton | Cargo workspace + Phaser app + CI; WebSocket hello between both ends |
+| **M1** | MVP slice | Square-tile map, hero movement, resource pickup, simple auto-resolved combat; 2 human players, async turns with timer — **first playable** |
+| **M2** | Tactical combat | HoMM-style battle board: stacks, initiative order, melee/ranged |
+| **M3** | Towns & economy | Town screen, buildings, resource costs, unit recruitment |
+| **M4** | AI players | Rule-based bot for async play, its behavior written as Gherkin specs |
+| **M5** | Polish | Hero progression, terrain variety, open-asset art pass, balance, UX |
+
+## Why not build on an existing HoMM engine?
+
+VCMI and fheroes2 are great engines but legally require the original game's assets and are written in C++; they can't host an original post-apocalyptic IP in an open-source repo. `rustlands` is written from scratch. (Note for contributors: the author's old private prototypes `homm` / `homm3` contain original-game art and must **not** be pulled in here.)
