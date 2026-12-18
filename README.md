@@ -44,4 +44,4 @@ Post-apocalyptic, turn-based strategy in the browser, inspired by *Heroes of Mig
 
 ## Why not build on an existing HoMM engine?
 
-VCMI and fheroes2 are great engines but legally require the original game's assets and are written in C++; they can't host an original post-apocalyptic IP in an open-source repo. `rustlands` is written from scratch. (Note for contributors: the author's old private prototypes `homm` / `homm3` contain original-game art and must **not** be pulled in here.)
+VCMI and fheroes2 are great engines but legally require the original game's assets and are written in C++; they can't host an original post-apocalyptic IP in an open-source repo. `rustlands` is written from scratch.
