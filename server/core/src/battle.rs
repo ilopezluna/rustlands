@@ -89,6 +89,8 @@ pub enum BattleReject {
     NoStack,
     NoStackAt,
     NotAdjacent,
+    NotRanged,
+    MustMelee,
     TooFar,
     NoPath,
 }
@@ -101,6 +103,7 @@ pub struct BattleStack {
     pub side: u8,   // 0 attacker, 1 defender
     pub pos: Hex,
     pub retaliations: u16, // per-round counter: 0 or 1
+    pub defending: bool,   // +3 defense until its next turn
 }
 
 #[derive(Debug)]
@@ -130,6 +133,7 @@ impl Battle {
                         row: row.clamp(0, BATTLE_ROWS as i32 - 1) as u8,
                     },
                     retaliations: 0,
+                    defending: false,
                 });
             }
         }
@@ -147,6 +151,11 @@ impl Battle {
         self.queue.iter().map(|&i| &self.stacks[i]).collect()
     }
 
+    /// Current full queue view (with any wait-induced reorder).
+    pub fn current_order(&self) -> Vec<&BattleStack> {
+        self.round1_order()
+    }
+
     /// Test fixture / transport helper: teleport the first alive stack of `kind`.
     pub fn place(&mut self, kind: &str, pos: Hex) {
         if let Some(s) = self
@@ -156,6 +165,76 @@ impl Battle {
         {
             s.pos = pos;
         }
+    }
+
+    /// A ranged stack shoots any enemy stack on the board; no adjacency, no retaliation.
+    /// With an enemy adjacent, a ranged stack must melee instead.
+    pub fn shoot(&mut self, kind: &str, target: Hex) -> Result<(), BattleReject> {
+        let (a_pos, a_stats) = {
+            let a = self
+                .stacks
+                .iter()
+                .find(|s| s.unit.kind == kind && s.count > 0)
+                .ok_or(BattleReject::NoStack)?;
+            (a.pos, a.unit)
+        };
+        if !a_stats.ranged {
+            return Err(BattleReject::NotRanged);
+        }
+        let adjacent = hex_neighbors(a_pos);
+        let has_adjacent_enemy = self
+            .stacks
+            .iter()
+            .any(|s| s.count > 0 && adjacent.contains(&s.pos));
+        if has_adjacent_enemy {
+            return Err(BattleReject::MustMelee);
+        }
+        let d_idx = self
+            .stacks
+            .iter()
+            .position(|s| s.pos == target && s.count > 0)
+            .ok_or(BattleReject::NoStackAt)?;
+        let coeff = |diff: i32| (100 + 5 * diff).max(10) as u64;
+        let alive = self
+            .stacks
+            .iter()
+            .find(|s| s.unit.kind == kind && s.count > 0)
+            .unwrap()
+            .count as u64;
+        let d_hit = alive
+            * a_stats.damage as u64
+            * coeff(a_stats.attack as i32 - self.stacks[d_idx].unit.defense as i32)
+            / 100;
+        let defender = &mut self.stacks[d_idx];
+        defender.pool -= defender.pool.min(d_hit);
+        defender.count = defender.pool.div_ceil(defender.unit.hp as u64) as u16;
+        Ok(())
+    }
+
+    /// The acting stack passes: moved to the END of the current round queue (HoMM "espera").
+    pub fn wait(&mut self, kind: &str) -> Result<(), BattleReject> {
+        let idx = self
+            .queue
+            .iter()
+            .position(|&i| {
+                let s = &self.stacks[i];
+                s.unit.kind == kind && s.count > 0
+            })
+            .ok_or(BattleReject::NoStack)?;
+        let stack_idx = self.queue.remove(idx);
+        self.queue.push(stack_idx);
+        Ok(())
+    }
+
+    /// Defend: +3 defense until the stack's next turn.
+    pub fn defend(&mut self, kind: &str) -> Result<(), BattleReject> {
+        let s = self
+            .stacks
+            .iter_mut()
+            .find(|s| s.unit.kind == kind && s.count > 0)
+            .ok_or(BattleReject::NoStack)?;
+        s.defending = true;
+        Ok(())
     }
 
     /// The acting stack walks up to its speed toward `dest`.
@@ -208,6 +287,8 @@ impl Battle {
             return Err(BattleReject::NotAdjacent);
         }
         let coeff = |diff: i32| (100 + 5 * diff).max(10) as u64;
+        let defense_eff =
+            self.stacks[d_idx].unit.defense + if self.stacks[d_idx].defending { 3 } else { 0 };
         let d_hit = self
             .stacks
             .iter()
@@ -215,7 +296,7 @@ impl Battle {
             .unwrap()
             .count as u64
             * a_stats.damage as u64
-            * coeff(a_stats.attack as i32 - self.stacks[d_idx].unit.defense as i32)
+            * coeff(a_stats.attack as i32 - defense_eff as i32)
             / 100;
         let defender = &mut self.stacks[d_idx];
         defender.pool -= defender.pool.min(d_hit);

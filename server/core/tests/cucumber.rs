@@ -302,12 +302,60 @@ async fn retaliated(w: &mut GameWorld, word: String) {
     assert_eq!(s.retaliations, 1);
 }
 
+#[then(regex = r#""(\w+?)" have not retaliated this round"#)]
+async fn not_retaliated(w: &mut GameWorld, word: String) {
+    let battle = w.battle.as_ref().unwrap();
+    let kind = rustlands_core::battle::unit_kind(&word).kind;
+    let s = battle.stacks.iter().find(|s| s.unit.kind == kind).unwrap();
+    assert_eq!(s.retaliations, 0);
+}
+
 #[then(regex = r#""(\w+?)" have not retaliated again"#)]
 async fn not_retaliated_again(w: &mut GameWorld, word: String) {
     let battle = w.battle.as_ref().unwrap();
     let kind = rustlands_core::battle::unit_kind(&word).kind;
     let s = battle.stacks.iter().find(|s| s.unit.kind == kind).unwrap();
     assert_eq!(s.retaliations, 1);
+}
+
+#[when(regex = r#"the (\w+?) (?:try to )?shoot at \((\d+),(\d+)\)"#)]
+async fn shoot(w: &mut GameWorld, word: String, col: u8, row: u8) {
+    w.battle_last = Some(w.battle.as_mut().unwrap().shoot(
+        rustlands_core::battle::unit_kind(&word).kind,
+        rustlands_core::battle::Hex { col, row },
+    ));
+}
+
+#[then("the shoot is rejected")]
+async fn shoot_rejected(w: &mut GameWorld) {
+    assert!(w.battle_last.as_ref().unwrap().is_err());
+}
+
+#[when(regex = r#""(\w+?)" wait"#)]
+async fn wait_step(w: &mut GameWorld, word: String) {
+    let kind = rustlands_core::battle::unit_kind(&word).kind;
+    w.battle.as_mut().unwrap().wait(kind).unwrap();
+}
+
+#[when(regex = r#""(\w+?)" defend"#)]
+async fn defend_step(w: &mut GameWorld, word: String) {
+    let kind = rustlands_core::battle::unit_kind(&word).kind;
+    w.battle.as_mut().unwrap().defend(kind).unwrap();
+}
+
+#[then(regex = r#"the acting order becomes "([^"]+?)""#)]
+async fn order_becomes(w: &mut GameWorld, expected: String) {
+    assert_eq!(order_text(w), expected);
+}
+
+fn order_text(w: &GameWorld) -> String {
+    let battle = w.battle.as_ref().unwrap();
+    battle
+        .current_order()
+        .iter()
+        .map(|s| format!("{} {}", s.count, s.unit.kind))
+        .collect::<Vec<String>>()
+        .join(", ")
 }
 
 #[tokio::main]
