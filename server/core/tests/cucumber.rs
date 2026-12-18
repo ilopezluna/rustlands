@@ -6,6 +6,7 @@ pub struct GameWorld {
     pub game: Option<Match>,
     pub last: Option<Result<Vec<Event>, rustlands_core::game::Reject>>,
     pub battle: Option<rustlands_core::battle::Battle>,
+    pub battle_last: Option<Result<(), rustlands_core::battle::BattleReject>>,
 }
 
 fn set_hero(w: &mut GameWorld, name: &str, x: u8, y: u8, mp: u16) {
@@ -246,6 +247,67 @@ async fn round_order(w: &mut GameWorld, expected: String) {
         .map(|s| format!("{} {}", s.count, s.unit.kind))
         .collect();
     assert_eq!(order.join(", "), expected);
+}
+
+#[given(regex = r#"the (\w+?) are placed at \((\d+),(\d+)\)"#)]
+async fn place_stack(w: &mut GameWorld, word: String, col: u8, row: u8) {
+    w.battle.as_mut().unwrap().place(
+        rustlands_core::battle::unit_kind(&word).kind,
+        rustlands_core::battle::Hex { col, row },
+    );
+}
+
+#[when(regex = r#"the (\w+?) (?:try to )?walk to \((\d+),(\d+)\)"#)]
+async fn walk(w: &mut GameWorld, word: String, col: u8, row: u8) {
+    w.battle_last = Some(w.battle.as_mut().unwrap().walk(
+        rustlands_core::battle::unit_kind(&word).kind,
+        rustlands_core::battle::Hex { col, row },
+    ));
+}
+
+#[when(regex = r#"the (\w+?) strike at \((\d+),(\d+)\)(?: again)?"#)]
+async fn strike(w: &mut GameWorld, word: String, col: u8, row: u8) {
+    w.battle_last = Some(w.battle.as_mut().unwrap().strike(
+        rustlands_core::battle::unit_kind(&word).kind,
+        rustlands_core::battle::Hex { col, row },
+    ));
+}
+
+#[then("the walk is rejected")]
+async fn walk_rejected(w: &mut GameWorld) {
+    assert!(w.battle_last.as_ref().unwrap().is_err());
+}
+
+#[then(regex = r#""(\w+?)" have (\d+) units? left"#)]
+async fn units_left(w: &mut GameWorld, word: String, count: u16) {
+    let battle = w.battle.as_ref().unwrap();
+    let kind = rustlands_core::battle::unit_kind(&word).kind;
+    let s = battle.stacks.iter().find(|s| s.unit.kind == kind).unwrap();
+    assert_eq!(s.count, count);
+}
+
+#[then(regex = r#""(\w+?)" stand at \((\d+),(\d+)\)"#)]
+async fn stack_at(w: &mut GameWorld, word: String, col: u8, row: u8) {
+    let battle = w.battle.as_ref().unwrap();
+    let kind = rustlands_core::battle::unit_kind(&word).kind;
+    let s = battle.stacks.iter().find(|s| s.unit.kind == kind).unwrap();
+    assert_eq!((s.pos.col, s.pos.row), (col, row));
+}
+
+#[then(regex = r#""(\w+?)" have already retaliated this round"#)]
+async fn retaliated(w: &mut GameWorld, word: String) {
+    let battle = w.battle.as_ref().unwrap();
+    let kind = rustlands_core::battle::unit_kind(&word).kind;
+    let s = battle.stacks.iter().find(|s| s.unit.kind == kind).unwrap();
+    assert_eq!(s.retaliations, 1);
+}
+
+#[then(regex = r#""(\w+?)" have not retaliated again"#)]
+async fn not_retaliated_again(w: &mut GameWorld, word: String) {
+    let battle = w.battle.as_ref().unwrap();
+    let kind = rustlands_core::battle::unit_kind(&word).kind;
+    let s = battle.stacks.iter().find(|s| s.unit.kind == kind).unwrap();
+    assert_eq!(s.retaliations, 1);
 }
 
 #[tokio::main]

@@ -12,12 +12,95 @@ pub struct Hex {
     pub row: u8,
 }
 
+/// The even-row and odd-row neighbor orders of odd-r pointy-top hexes.
+fn hex_neighbors_unchecked(h: Hex) -> [(i32, i32); 6] {
+    if h.row.is_multiple_of(2) {
+        [(-1, 0), (1, 0), (-1, -1), (0, -1), (-1, 1), (0, 1)]
+    } else {
+        [(-1, 0), (1, 0), (0, -1), (1, -1), (0, 1), (1, 1)]
+    }
+}
+
+pub fn hex_neighbors(h: Hex) -> Vec<Hex> {
+    hex_neighbors_unchecked(h)
+        .into_iter()
+        .map(|(dc, dr)| Hex {
+            col: (h.col as i32 + dc) as u8,
+            row: (h.row as i32 + dr) as u8,
+        })
+        .filter(|n| n.col < BATTLE_COLS && n.row < BATTLE_ROWS)
+        .collect()
+}
+
+pub fn hex_distance(a: Hex, b: Hex) -> u16 {
+    let (x1, z1) = (
+        a.col as i32 - (a.row as i32 - (a.row & 1) as i32) / 2,
+        a.row as i32,
+    );
+    let (x2, z2) = (
+        b.col as i32 - (b.row as i32 - (b.row & 1) as i32) / 2,
+        b.row as i32,
+    );
+    let (y1, y2) = (-x1 - z1, -x2 - z2);
+    ((x1 - x2).abs().max((y1 - y2).abs()).max((z1 - z2).abs())) as u16
+}
+
+/// BFS over passable hexes (blocked ones are impassable).
+pub fn hex_path(from: Hex, to: Hex, blocked: &[Hex]) -> Option<Vec<Hex>> {
+    if from == to {
+        return Some(vec![]);
+    }
+    let mut prev: HashMap<Hex, Option<Hex>> = HashMap::new();
+    let mut queue = VecDeque::new();
+    prev.insert(from, None);
+    queue.push_back(from);
+    while let Some(p) = queue.pop_front() {
+        if p == to {
+            break;
+        }
+        for n in hex_neighbors(p) {
+            if n != to && blocked.contains(&n) {
+                continue; // only the destination may be occupied-adjacent
+            }
+            if !prev.contains_key(&n) && !blocked.contains(&n) {
+                prev.insert(n, Some(p));
+                queue.push_back(n);
+            }
+        }
+    }
+    if !prev.contains_key(&to) {
+        return None;
+    }
+    let mut path = vec![];
+    let mut cur = Some(to);
+    while let Some(c) = cur {
+        if c == from {
+            break;
+        }
+        path.push(c);
+        cur = prev[&c];
+    }
+    path.reverse();
+    Some(path)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BattleReject {
+    NoStack,
+    NoStackAt,
+    NotAdjacent,
+    TooFar,
+    NoPath,
+}
+
 #[derive(Debug)]
 pub struct BattleStack {
     pub unit: Unit,
-    pub count: u16,
-    pub side: u8, // 0 attacker, 1 defender
+    pub count: u16, // alive units (derived from the pool)
+    pub pool: u64,  // current total hit points
+    pub side: u8,   // 0 attacker, 1 defender
     pub pos: Hex,
+    pub retaliations: u16, // per-round counter: 0 or 1
 }
 
 #[derive(Debug)]
@@ -40,11 +123,13 @@ impl Battle {
                 stacks.push(BattleStack {
                     unit: *unit,
                     count: *count,
+                    pool: *count as u64 * unit.hp as u64,
                     side,
                     pos: Hex {
                         col,
                         row: row.clamp(0, BATTLE_ROWS as i32 - 1) as u8,
                     },
+                    retaliations: 0,
                 });
             }
         }
@@ -60,6 +145,98 @@ impl Battle {
     /// Round-1 acting order (speed desc, attacker first on ties).
     pub fn round1_order(&self) -> Vec<&BattleStack> {
         self.queue.iter().map(|&i| &self.stacks[i]).collect()
+    }
+
+    /// Test fixture / transport helper: teleport the first alive stack of `kind`.
+    pub fn place(&mut self, kind: &str, pos: Hex) {
+        if let Some(s) = self
+            .stacks
+            .iter_mut()
+            .find(|s| s.unit.kind == kind && s.count > 0)
+        {
+            s.pos = pos;
+        }
+    }
+
+    /// The acting stack walks up to its speed toward `dest`.
+    pub fn walk(&mut self, kind: &str, dest: Hex) -> Result<(), BattleReject> {
+        let (from, speed) = {
+            let s = self
+                .stacks
+                .iter()
+                .find(|s| s.unit.kind == kind && s.count > 0)
+                .ok_or(BattleReject::NoStack)?;
+            (s.pos, s.unit.speed)
+        };
+        let blocked: Vec<Hex> = self
+            .stacks
+            .iter()
+            .filter(|s| s.unit.kind != kind && s.count > 0)
+            .map(|s| s.pos)
+            .collect();
+        let path = hex_path(from, dest, &blocked).ok_or(BattleReject::NoPath)?;
+        if path.len() as u16 > speed {
+            return Err(BattleReject::TooFar);
+        }
+        let s = self
+            .stacks
+            .iter_mut()
+            .find(|s| s.unit.kind == kind && s.count > 0)
+            .unwrap();
+        for step in path {
+            s.pos = step;
+        }
+        Ok(())
+    }
+
+    /// The acting stack of `kind` melee-strikes the stack standing at `target`.
+    pub fn strike(&mut self, actor_kind: &str, target: Hex) -> Result<(), BattleReject> {
+        let (a_pos, a_stats) = {
+            let a = self
+                .stacks
+                .iter()
+                .find(|s| s.unit.kind == actor_kind && s.count > 0)
+                .ok_or(BattleReject::NoStack)?;
+            (a.pos, a.unit)
+        };
+        let d_idx = self
+            .stacks
+            .iter()
+            .position(|s| s.pos == target && s.count > 0)
+            .ok_or(BattleReject::NoStackAt)?;
+        if hex_distance(a_pos, target) != 1 {
+            return Err(BattleReject::NotAdjacent);
+        }
+        let coeff = |diff: i32| (100 + 5 * diff).max(10) as u64;
+        let d_hit = self
+            .stacks
+            .iter()
+            .find(|s| s.unit.kind == actor_kind && s.count > 0)
+            .unwrap()
+            .count as u64
+            * a_stats.damage as u64
+            * coeff(a_stats.attack as i32 - self.stacks[d_idx].unit.defense as i32)
+            / 100;
+        let defender = &mut self.stacks[d_idx];
+        defender.pool -= defender.pool.min(d_hit);
+        defender.count = defender.pool.div_ceil(defender.unit.hp as u64) as u16;
+        // One retaliation per round from the defender, while it still stands.
+        if defender.pool > 0 && defender.retaliations == 0 {
+            defender.retaliations += 1;
+            let alive = defender.pool.div_ceil(defender.unit.hp as u64);
+            let a_hit = alive
+                * defender.unit.damage as u64
+                * coeff(defender.unit.attack as i32 - a_stats.defense as i32)
+                / 100;
+            let actor = self
+                .stacks
+                .iter_mut()
+                .find(|s| s.unit.kind == actor_kind && s.count > 0)
+                .unwrap();
+            actor.pool -= actor.pool.min(a_hit);
+            actor.count = actor.pool.div_ceil(actor.unit.hp as u64) as u16;
+        }
+        Ok(())
     }
 }
 
@@ -84,3 +261,5 @@ pub fn unit_kind(name: &str) -> Unit {
         _ => crate::game::RIFLEMAN,
     }
 }
+
+use std::collections::{HashMap, VecDeque};
