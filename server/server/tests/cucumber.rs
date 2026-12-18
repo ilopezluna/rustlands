@@ -200,7 +200,7 @@ async fn current_player_is(w: &mut WSWorld, player: u8) {
 }
 
 #[when(regex = r#"player (\d+) walks onto the seeded neutral at \((\d+),(\d+)\)"#)]
-async fn walk_into_neutral(w: &mut WSWorld, col: u8, row: u8) {
+async fn walk_into_neutral(w: &mut WSWorld, _player: u8, col: u8, row: u8) {
     let creator = w.creator.as_ref().unwrap();
     creator
         .send(&Payload::Move {
@@ -209,16 +209,38 @@ async fn walk_into_neutral(w: &mut WSWorld, col: u8, row: u8) {
         .await;
     // Earlier broadcasts (join, timer) may still sit in the queue; read until the
     // snapshot that actually carries the running battle.
+    let mut seen = vec![];
     for _ in 0..5 {
-        if let Some(Payload::Snapshot { view, battle, .. }) =
-            creator.recv(Duration::from_secs(3)).await
-        {
-            if battle.is_some() {
-                w.battle_seen = true;
-                w.last_view = Some(view);
-                break;
+        match creator.recv(Duration::from_secs(3)).await {
+            Some(Payload::Snapshot {
+                view,
+                battle,
+                events,
+                ..
+            }) => {
+                if battle.is_some() {
+                    w.battle_seen = true;
+                    w.last_view = Some(view);
+                    break;
+                }
+                let hero = view
+                    .players
+                    .iter()
+                    .find(|p| p.id == 1)
+                    .and_then(|p| p.hero.clone())
+                    .map(|h| format!("{}@{},{}", h.name, h.pos.x, h.pos.y))
+                    .unwrap_or_default();
+                seen.push(format!(
+                    "snap-none hero:{hero} events:{}",
+                    serde_json::to_string(&events).unwrap_or_default()
+                ));
             }
+            Some(_) => seen.push("msg".to_string()),
+            None => seen.push("timeout".to_string()),
         }
+    }
+    if !w.battle_seen {
+        panic!("no battle view arrived; saw: {seen:?}");
     }
 }
 
@@ -235,7 +257,7 @@ async fn quick_resolve(w: &mut WSWorld) {
     let creator = w.creator.as_ref().unwrap();
     creator.send(&Payload::BattleAuto).await;
     // The aftermath broadcast detaches the battle and shows the effects.
-    loop {
+    for _ in 0..5 {
         match creator.recv(Duration::from_secs(3)).await {
             Some(Payload::Snapshot { view, battle, .. }) => {
                 if battle.is_none() {
