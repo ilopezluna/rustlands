@@ -1,0 +1,224 @@
+use cucumber::{given, then, when, World};
+use rustlands_core::game::{Event, Intent, Match, Pos, Resource};
+
+#[derive(Debug, Default, World)]
+pub struct GameWorld {
+    pub game: Option<Match>,
+    pub last: Option<Result<Vec<Event>, rustlands_core::game::Reject>>,
+}
+
+fn set_hero(w: &mut GameWorld, name: &str, x: u8, y: u8, mp: u16) {
+    let hero = w.game.as_mut().unwrap().hero_mut(name);
+    hero.pos = Pos { x, y };
+    hero.movement_points = mp;
+}
+
+#[given("a 16x16 square-tile map")]
+async fn new_map(w: &mut GameWorld) {
+    w.game = Some(Match::new_two_players());
+}
+
+#[given(
+    regex = r#"hero "([^"]+?)" of player (\d+) at \((\d+),(\d+)\) with (\d+) movement points?"#
+)]
+async fn hero_at_player(w: &mut GameWorld, name: String, _player: u8, x: u8, y: u8, mp: u16) {
+    set_hero(w, &name, x, y, mp);
+}
+
+#[given(regex = r#"hero "([^"]+?)" at \((\d+),(\d+)\) with (\d+) movement points?"#)]
+async fn hero_at(w: &mut GameWorld, name: String, x: u8, y: u8, mp: u16) {
+    set_hero(w, &name, x, y, mp);
+}
+
+#[when(regex = r#""([^"]+?)" (?:tries to )?moves? (?:onto|to) \((\d+),(\d+)\)"#)]
+async fn move_to(w: &mut GameWorld, name: String, x: u8, y: u8) {
+    let result = w.game.as_mut().unwrap().apply(Intent::Move {
+        hero: name,
+        dest: Pos { x, y },
+    });
+    w.last = Some(result);
+}
+
+#[then(regex = r#""([^"]+?)" walks \((\d+),(\d+)\) then \((\d+),(\d+)\)"#)]
+async fn walked(w: &mut GameWorld, _name: String, x1: u8, y1: u8, x2: u8, y2: u8) {
+    let events = w.last.as_ref().unwrap().as_ref().unwrap();
+    let moved = events.iter().find_map(|e| match e {
+        Event::HeroMoved { walked, .. } => Some(walked),
+        _ => None,
+    });
+    assert_eq!(
+        moved,
+        Some(&vec![Pos { x: x1, y: y1 }, Pos { x: x2, y: y2 }])
+    );
+}
+
+#[then(regex = r#""([^"]+?)" is (?:still )?at \((\d+),(\d+)\)"#)]
+async fn is_at(w: &mut GameWorld, name: String, x: u8, y: u8) {
+    let hero = w.game.as_ref().unwrap().hero(&name);
+    assert_eq!((hero.pos.x, hero.pos.y), (x, y));
+}
+
+#[then(regex = r#""([^"]+?)" has (\d+) movement points? left"#)]
+async fn mp_left(w: &mut GameWorld, name: String, mp: u16) {
+    assert_eq!(w.game.as_ref().unwrap().hero(&name).movement_points, mp);
+}
+
+#[then("the move is rejected")]
+async fn rejected(w: &mut GameWorld) {
+    assert!(w.last.as_ref().unwrap().is_err());
+}
+
+#[given(regex = r#"player (\d+) has 0 of each resource"#)]
+async fn player_starts_flat(_w: &mut GameWorld, player: u8) {
+    // Match::new_two_players() starts every stock at zero; nothing to reset.
+    let _ = player;
+}
+
+fn resource_word(word: &str) -> Resource {
+    match word {
+        "scrap" => Resource::Scrap,
+        "cells" => Resource::Cells,
+        _ => Resource::Components,
+    }
+}
+
+#[given(regex = r#"an? (scrap|cells|components) pile of (\d+) on \((\d+),(\d+)\)"#)]
+async fn add_pile(w: &mut GameWorld, word: String, amount: u16, x: u8, y: u8) {
+    w.game
+        .as_mut()
+        .unwrap()
+        .place_pile(resource_word(&word), amount, Pos { x, y });
+}
+
+#[then("the pile is gone")]
+async fn one_pile_gone(w: &mut GameWorld) {
+    assert!(w.game.as_ref().unwrap().piles.is_empty());
+}
+
+#[then("both piles are gone")]
+async fn two_piles_gone(w: &mut GameWorld) {
+    assert!(w.game.as_ref().unwrap().piles.is_empty());
+}
+
+#[then(regex = r#"player (\d+) stock for "(\w+)" is (\d+)"#)]
+async fn stock(w: &mut GameWorld, player: u8, word: String, amount: u16) {
+    let game = w.game.as_ref().unwrap();
+    let p = game.players.iter().find(|p| p.id == player).unwrap();
+    assert_eq!(p.stock(resource_word(&word)), amount);
+}
+
+#[given(regex = r#"hero "([^"]+?)" of player (\d+) with (\d+) riflemen"#)]
+async fn hero_army(w: &mut GameWorld, name: String, player: u8, count: u16) {
+    let game = w.game.as_mut().unwrap();
+    let hero = game.hero_mut(&name);
+    assert_eq!(hero.owner, player, "M1 heroes map 1:1 to their owner");
+    hero.army_count = count;
+}
+
+#[given(regex = r#"a neutral stack of (\d+) raiders on \((\d+),(\d+)\)"#)]
+async fn add_neutral(w: &mut GameWorld, count: u16, x: u8, y: u8) {
+    w.game.as_mut().unwrap().place_neutral(count, Pos { x, y });
+}
+
+#[then("combat resolves automatically")]
+async fn combat_happened(w: &mut GameWorld) {
+    let events = w.last.as_ref().unwrap().as_ref().unwrap();
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Event::CombatResolved { .. })));
+}
+
+#[then(regex = r#""([^"]+?)" wins with at least one rifleman"#)]
+async fn winner_survivors(w: &mut GameWorld, name: String) {
+    let game = w.game.as_ref().unwrap();
+    let hero = game.hero(&name);
+    assert!(hero.army_count >= 1);
+}
+
+#[then("the raider stack is gone")]
+async fn raiders_gone(w: &mut GameWorld) {
+    assert!(w.game.as_ref().unwrap().neutrals.is_empty());
+}
+
+#[then(regex = r#"player (\d+) loses the hero"#)]
+async fn hero_lost(w: &mut GameWorld, player: u8) {
+    let game = w.game.as_ref().unwrap();
+    let p = game.players.iter().find(|p| p.id == player).unwrap();
+    assert!(p.hero.is_none());
+}
+
+#[then(regex = r#"player (\d+) is eliminated"#)]
+async fn eliminated(w: &mut GameWorld, player: u8) {
+    let game = w.game.as_ref().unwrap();
+    let p = game.players.iter().find(|p| p.id == player).unwrap();
+    assert!(!p.alive);
+}
+
+#[given(regex = r#"it is player (\d+)'s turn"#)]
+async fn current_turn(w: &mut GameWorld, player: u8) {
+    // Advance turn order (no movement intents) until the named player is current.
+    for _ in 0..w.game.as_ref().unwrap().players.len() {
+        if w.game.as_ref().unwrap().current_player() == player {
+            return;
+        }
+        w.game
+            .as_mut()
+            .unwrap()
+            .apply(Intent::EndTurn)
+            .expect("advancing to the target player must not fail");
+    }
+    panic!("player {player} can never become current");
+}
+
+#[given(regex = r#"player (\d+) is eliminated"#)]
+async fn given_eliminated(w: &mut GameWorld, player: u8) {
+    let p = w
+        .game
+        .as_mut()
+        .unwrap()
+        .players
+        .iter_mut()
+        .find(|p| p.id == player)
+        .unwrap();
+    p.alive = false;
+    p.hero = None;
+}
+
+#[when(regex = r#"player (\d+) ends their turn"#)]
+async fn end_turn(w: &mut GameWorld, player: u8) {
+    let _ = player; // only the current player's intents reach the core
+    w.last = w.game.as_mut().unwrap().apply(Intent::EndTurn).into();
+}
+
+#[then(regex = r#"player (\d+) becomes the current player(?: again)?"#)]
+async fn current_player_is(w: &mut GameWorld, player: u8) {
+    assert_eq!(w.game.as_ref().unwrap().current_player(), player);
+}
+
+#[given("both heroes spent their movement points")]
+async fn heroes_spent(w: &mut GameWorld) {
+    for p in &mut w.game.as_mut().unwrap().players {
+        if let Some(h) = &mut p.hero {
+            h.movement_points = 0;
+        }
+    }
+}
+
+#[then("every hero's movement points are reset")]
+async fn mp_reset(w: &mut GameWorld) {
+    for p in w.game.as_ref().unwrap().players.iter() {
+        if let Some(h) = &p.hero {
+            assert_eq!(
+                h.movement_points,
+                rustlands_core::game::DAILY_MOVEMENT_POINTS
+            );
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    GameWorld::cucumber()
+        .run_and_exit(concat!(env!("CARGO_MANIFEST_DIR"), "/features"))
+        .await;
+}

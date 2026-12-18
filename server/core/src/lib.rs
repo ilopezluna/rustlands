@@ -1,26 +1,65 @@
 //! Pure, deterministic game logic for rustlands. Zero I/O — transport lives in other crates.
 
+pub mod game;
+
+use crate::game::{Event, MatchView, Pos};
 use serde::{Deserialize, Serialize};
 
 /// Wire envelope: every message is `{ "protocol": 1, "type": "ping", ... }`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Envelope {
     pub protocol: u8,
     #[serde(flatten)]
     pub payload: Payload,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Messages both ends exchange, internally tagged as `{ protocol, type, ... }`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Payload {
     Ping,
     Pong,
+    /// Creator request: opens a match with a per-turn timer in seconds.
+    Create {
+        turn_seconds: u16,
+    },
+    /// Answer to the creator (player 1), right away.
+    Created {
+        match_id: String,
+        player: u8,
+        view: MatchView,
+    },
+    /// Second player request for an open match.
+    Join {
+        match_id: String,
+    },
+    Joined {
+        match_id: String,
+        player: u8,
+        view: MatchView,
+    },
+    /// Player intent: move this player's single hero to a destination tile.
+    Move {
+        dest: Pos,
+    },
+    /// Player intent: end the current turn.
+    EndTurn,
+    /// State push after create/join/intents/timer expiry, with the events that caused it.
+    Snapshot {
+        view: MatchView,
+        #[serde(default)]
+        events: Vec<Event>,
+    },
+    /// Rejects (wrong sender, unknown match, game over...).
+    Error {
+        reason: String,
+    },
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
+    use crate::game::{MatchView, Pos};
     #[test]
     fn ping_envelope_roundtrip() {
         let json = r#"{"protocol":1,"type":"ping"}"#;
@@ -33,5 +72,45 @@ mod tests {
             }
         );
         assert_eq!(serde_json::to_string(&env).unwrap(), json);
+    }
+
+    #[test]
+    fn match_protocol_roundtrip() {
+        let view = MatchView::test_fixture(0, 30, 1);
+        let out = serde_json::to_string(&Envelope {
+            protocol: 1,
+            payload: Payload::Created {
+                match_id: "m1".into(),
+                player: 1,
+                view: view.clone(),
+            },
+        })
+        .unwrap();
+        let env: Envelope = serde_json::from_str(&out).unwrap();
+        match env.payload {
+            Payload::Created {
+                match_id,
+                player,
+                view: v,
+            } => {
+                assert_eq!((match_id.as_str(), player), ("m1", 1));
+                assert_eq!(v, view);
+            }
+            other => panic!("wrong payload: {other:?}"),
+        }
+        let intent = serde_json::to_string(&Envelope {
+            protocol: 1,
+            payload: Payload::Move {
+                dest: Pos { x: 1, y: 0 },
+            },
+        })
+        .unwrap();
+        let env: Envelope = serde_json::from_str(&intent).unwrap();
+        assert_eq!(
+            env.payload,
+            Payload::Move {
+                dest: Pos { x: 1, y: 0 }
+            }
+        );
     }
 }

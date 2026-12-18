@@ -1,0 +1,600 @@
+//! The M1 slice rules: 16x16 map, one hero per player, orthogonal movement,
+//! resource pickup, auto-resolved deterministic combat.
+//! Turn cycles land with their failing tests (next tracer bullet).
+
+use serde::{Deserialize, Serialize};
+
+pub const MAP_SIZE: u8 = 16;
+pub const DAILY_MOVEMENT_POINTS: u16 = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pos {
+    pub x: u8,
+    pub y: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Resource {
+    Scrap,
+    Cells,
+    Components,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unit {
+    pub hp: u16,
+    pub attack: u8,
+    pub defense: u8,
+    /// Average hit points dealt per unit each round (M1 simplification).
+    pub damage: u16,
+}
+
+/// M1 armies: the player stack is always riflemen, every neutral stack is raiders.
+pub const RIFLEMAN: Unit = Unit {
+    hp: 10,
+    attack: 3,
+    defense: 3,
+    damage: 2,
+};
+pub const RAIDER: Unit = Unit {
+    hp: 10,
+    attack: 2,
+    defense: 2,
+    damage: 1,
+};
+
+#[derive(Debug, Clone)]
+pub struct Hero {
+    pub name: String,
+    pub owner: u8,
+    pub pos: Pos,
+    pub movement_points: u16,
+    pub army_count: u16,
+}
+
+#[derive(Debug, Clone)]
+pub struct Pile {
+    pub pos: Pos,
+    pub resource: Resource,
+    pub amount: u16,
+}
+
+#[derive(Debug, Clone)]
+pub struct NeutralStack {
+    pub pos: Pos,
+    pub count: u16,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Intent {
+    Move { hero: String, dest: Pos },
+    EndTurn,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Event {
+    HeroMoved {
+        hero: String,
+        walked: Vec<Pos>,
+        mp_left: u16,
+    },
+    PickedUp {
+        owner: u8,
+        resource: Resource,
+        amount: u16,
+        at: Pos,
+    },
+    CombatResolved {
+        at: Pos,
+        attacker_won: bool,
+        attacker_survivors: u16,
+        neutral_survivors: u16,
+    },
+    HeroLost {
+        hero: String,
+    },
+    PlayerEliminated {
+        player: u8,
+    },
+    MovementReset,
+    TurnStarted {
+        player: u8,
+    },
+    GameOver {
+        winner: u8,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reject {
+    UnknownHero,
+    NotYourTurn,
+    NoPath,
+    NotEnoughMovement,
+    GameOver,
+}
+
+#[derive(Debug)]
+pub struct Player {
+    pub id: u8,
+    pub scrap: u16,
+    pub cells: u16,
+    pub components: u16,
+    pub alive: bool,
+    pub hero: Option<Hero>,
+}
+
+impl Player {
+    pub fn stock(&self, resource: Resource) -> u16 {
+        match resource {
+            Resource::Scrap => self.scrap,
+            Resource::Cells => self.cells,
+            Resource::Components => self.components,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Match {
+    pub players: Vec<Player>,
+    pub neutrals: Vec<NeutralStack>,
+    pub piles: Vec<Pile>,
+    current: usize,
+    pub day: u32,
+    pub winner: Option<u8>,
+}
+
+/// Serializable projection of a match, personalized per receiving player (`you`).
+/// The transport computes countdowns from `turn_seconds`; wall time stays out of the core.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MatchView {
+    pub match_id: String,
+    pub you: u8,
+    pub day: u32,
+    pub current_player: u8,
+    pub turn_seconds: u16,
+    pub winner: Option<u8>,
+    pub players: Vec<PlayerView>,
+    pub piles: Vec<PileView>,
+    pub neutrals: Vec<NeutralView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayerView {
+    pub id: u8,
+    pub alive: bool,
+    pub scrap: u16,
+    pub cells: u16,
+    pub components: u16,
+    pub hero: Option<HeroView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeroView {
+    pub name: String,
+    pub pos: Pos,
+    pub movement_points: u16,
+    pub army_count: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PileView {
+    pub pos: Pos,
+    pub resource: Resource,
+    pub amount: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NeutralView {
+    pub pos: Pos,
+    pub count: u16,
+}
+
+impl MatchView {
+    /// Fixture for serde tests.
+    pub fn test_fixture(you: u8, turn_seconds: u16, current_player: u8) -> Self {
+        Self {
+            match_id: "m1".into(),
+            you,
+            day: 1,
+            current_player,
+            turn_seconds,
+            winner: None,
+            players: vec![
+                PlayerView {
+                    id: 1,
+                    alive: true,
+                    scrap: 0,
+                    cells: 0,
+                    components: 0,
+                    hero: None,
+                },
+                PlayerView {
+                    id: 2,
+                    alive: true,
+                    scrap: 0,
+                    cells: 0,
+                    components: 0,
+                    hero: None,
+                },
+            ],
+            piles: vec![],
+            neutrals: vec![],
+        }
+    }
+}
+
+impl Match {
+    /// Two-player start: "Ash" (player 1) top-left, "Bolt" (player 2) bottom-right,
+    /// fresh daily movement points, no piles or neutrals. Tests place extras explicitly.
+    pub fn new_two_players() -> Self {
+        let hero = |name: &str, owner: u8, pos: Pos| Hero {
+            name: name.to_string(),
+            owner,
+            pos,
+            movement_points: DAILY_MOVEMENT_POINTS,
+            army_count: 10,
+        };
+        Self {
+            players: vec![
+                Player {
+                    id: 1,
+                    scrap: 0,
+                    cells: 0,
+                    components: 0,
+                    alive: true,
+                    hero: Some(hero("Ash", 1, Pos { x: 0, y: 0 })),
+                },
+                Player {
+                    id: 2,
+                    scrap: 0,
+                    cells: 0,
+                    components: 0,
+                    alive: true,
+                    hero: Some(hero(
+                        "Bolt",
+                        2,
+                        Pos {
+                            x: MAP_SIZE - 1,
+                            y: MAP_SIZE - 1,
+                        },
+                    )),
+                },
+            ],
+            neutrals: vec![],
+            piles: vec![],
+            current: 0,
+            day: 1,
+            winner: None,
+        }
+    }
+
+    pub fn current_player(&self) -> u8 {
+        self.players[self.current].id
+    }
+
+    pub fn hero(&self, name: &str) -> &Hero {
+        self.players
+            .iter()
+            .filter_map(|p| p.hero.as_ref())
+            .find(|h| h.name == name)
+            .unwrap()
+    }
+
+    /// Public: tests (cucumber fixtures) and transports need to place state directly.
+    pub fn hero_mut(&mut self, name: &str) -> &mut Hero {
+        self.players
+            .iter_mut()
+            .filter_map(|p| p.hero.as_mut())
+            .find(|h| h.name == name)
+            .unwrap()
+    }
+
+    pub fn place_pile(&mut self, resource: Resource, amount: u16, pos: Pos) {
+        self.piles.push(Pile {
+            pos,
+            resource,
+            amount,
+        });
+    }
+
+    pub fn place_neutral(&mut self, count: u16, pos: Pos) {
+        self.neutrals.push(NeutralStack { pos, count });
+    }
+
+    /// Standard deterministic encounter seeding for live matches; tests that need
+    /// precise boards keep using `new_two_players()` + explicit placement.
+    pub fn seed_standard(&mut self) {
+        self.place_pile(Resource::Cells, 50, Pos { x: 5, y: 5 });
+        self.place_pile(Resource::Cells, 50, Pos { x: 10, y: 10 });
+        self.place_pile(Resource::Scrap, 30, Pos { x: 4, y: 10 });
+        self.place_pile(Resource::Components, 20, Pos { x: 11, y: 4 });
+        self.place_neutral(6, Pos { x: 8, y: 8 });
+        self.place_neutral(4, Pos { x: 5, y: 2 });
+        self.place_neutral(4, Pos { x: 10, y: 13 });
+    }
+
+    pub fn apply(&mut self, intent: Intent) -> Result<Vec<Event>, Reject> {
+        if self.winner.is_some() {
+            return Err(Reject::GameOver);
+        }
+        match intent {
+            Intent::Move { hero, dest } => self.apply_move(&hero, dest),
+            Intent::EndTurn => self.apply_end_turn(),
+        }
+    }
+
+    /// Serializable snapshot of the match for the player identified by `you`.
+    pub fn view_for(&self, match_id: &str, turn_seconds: u16, you: u8) -> MatchView {
+        MatchView {
+            match_id: match_id.to_string(),
+            you,
+            day: self.day,
+            current_player: self.current_player(),
+            turn_seconds,
+            winner: self.winner,
+            players: self
+                .players
+                .iter()
+                .map(|p| PlayerView {
+                    id: p.id,
+                    alive: p.alive,
+                    scrap: p.scrap,
+                    cells: p.cells,
+                    components: p.components,
+                    hero: p.hero.as_ref().map(|h| HeroView {
+                        name: h.name.clone(),
+                        pos: h.pos,
+                        movement_points: h.movement_points,
+                        army_count: h.army_count,
+                    }),
+                })
+                .collect(),
+            piles: self
+                .piles
+                .iter()
+                .map(|p| PileView {
+                    pos: p.pos,
+                    resource: p.resource,
+                    amount: p.amount,
+                })
+                .collect(),
+            neutrals: self
+                .neutrals
+                .iter()
+                .map(|n| NeutralView {
+                    pos: n.pos,
+                    count: n.count,
+                })
+                .collect(),
+        }
+    }
+
+    fn apply_move(&mut self, name: &str, dest: Pos) -> Result<Vec<Event>, Reject> {
+        if dest.x >= MAP_SIZE || dest.y >= MAP_SIZE {
+            return Err(Reject::NoPath);
+        }
+        let (owner, from, mp, army) = {
+            let h = self
+                .players
+                .iter()
+                .filter_map(|p| p.hero.as_ref())
+                .find(|h| h.name == name);
+            let h = h.ok_or(Reject::UnknownHero)?;
+            if h.owner != self.current_player() {
+                return Err(Reject::NotYourTurn);
+            }
+            (h.owner, h.pos, h.movement_points, h.army_count)
+        };
+        let mut blocked = vec![];
+        for p in &self.players {
+            if let Some(h) = &p.hero {
+                if h.name != name {
+                    blocked.push(h.pos);
+                }
+            }
+        }
+        let path = shortest_path(from, dest, &blocked).ok_or(Reject::NoPath)?;
+        if path.len() > mp as usize {
+            return Err(Reject::NotEnoughMovement);
+        }
+
+        let mut events = vec![];
+        let mut steps: Vec<Pos> = vec![];
+        for to in path {
+            if let Some(i) = self.neutrals.iter().position(|n| n.pos == to) {
+                // Stepping onto a neutral stack starts and auto-resolves the fight.
+                let stack = self.neutrals.remove(i);
+                let (won, attacker_survivors, neutral_survivors) =
+                    resolve_combat(RIFLEMAN, army, RAIDER, stack.count);
+                events.push(Event::CombatResolved {
+                    at: stack.pos,
+                    attacker_won: won,
+                    attacker_survivors,
+                    neutral_survivors,
+                });
+                if won {
+                    let h = self.hero_mut(name);
+                    h.army_count = attacker_survivors;
+                    h.pos = stack.pos;
+                    steps.push(stack.pos);
+                    break;
+                }
+                // Lost: the hero dies where it stands; there is no HeroMoved to report.
+                // Winning defenders keep the tile (with their survivors).
+                if neutral_survivors > 0 {
+                    self.neutrals.push(NeutralStack {
+                        pos: stack.pos,
+                        count: neutral_survivors,
+                    });
+                }
+                let p = self.players.iter_mut().find(|p| p.id == owner).unwrap();
+                p.hero = None;
+                events.push(Event::HeroLost {
+                    hero: name.to_string(),
+                });
+                events.extend(self.eliminate(owner));
+                return Ok(events);
+            }
+            if let Some(i) = self.piles.iter().position(|pl| pl.pos == to) {
+                // Walking over a pile picks it up and keeps the hero moving the full path.
+                let pile = self.piles.remove(i);
+                let p = self.players.iter_mut().find(|p| p.id == owner).unwrap();
+                match pile.resource {
+                    Resource::Scrap => p.scrap = p.scrap.saturating_add(pile.amount),
+                    Resource::Cells => p.cells = p.cells.saturating_add(pile.amount),
+                    Resource::Components => p.components = p.components.saturating_add(pile.amount),
+                }
+                events.push(Event::PickedUp {
+                    owner,
+                    resource: pile.resource,
+                    amount: pile.amount,
+                    at: pile.pos,
+                });
+            }
+            self.hero_mut(name).pos = to;
+            steps.push(to);
+        }
+        let h = self.hero_mut(name);
+        h.movement_points = mp - steps.len() as u16;
+        let mp_left = h.movement_points;
+        events.push(Event::HeroMoved {
+            hero: name.to_string(),
+            walked: steps,
+            mp_left,
+        });
+        Ok(events)
+    }
+
+    /// Turn order skips eliminated players; when the turn wraps around to the
+    /// first alive player (a full cycle), a new day starts and movement resets.
+    fn apply_end_turn(&mut self) -> Result<Vec<Event>, Reject> {
+        let old = self.current;
+        let n = self.players.len();
+        let mut idx = old;
+        let mut wrapped = false;
+        for i in 1..=n {
+            let cand = (old + i) % n;
+            if !self.players[cand].alive {
+                continue;
+            }
+            // Full cycle back (including a lone survivor looping to itself) is a new day.
+            wrapped = cand <= old;
+            idx = cand;
+            break;
+        }
+        let mut events = vec![];
+        if wrapped {
+            self.day += 1;
+            for p in &mut self.players {
+                if let Some(h) = &mut p.hero {
+                    h.movement_points = DAILY_MOVEMENT_POINTS;
+                }
+            }
+            events.push(Event::MovementReset);
+        }
+        self.current = idx;
+        events.push(Event::TurnStarted {
+            player: self.players[idx].id,
+        });
+        Ok(events)
+    }
+
+    fn eliminate(&mut self, player_id: u8) -> Vec<Event> {
+        let p = self.players.iter_mut().find(|p| p.id == player_id).unwrap();
+        p.alive = false;
+        let mut events = vec![Event::PlayerEliminated { player: player_id }];
+        let alive: Vec<u8> = self
+            .players
+            .iter()
+            .filter(|p| p.alive)
+            .map(|p| p.id)
+            .collect();
+        if alive.len() == 1 {
+            let winner = alive[0];
+            self.winner = Some(winner);
+            events.push(Event::GameOver { winner });
+        }
+        events
+    }
+}
+
+/// Deterministic, sequential rounds: the attacker strikes first, so a last simultaneous
+/// blow resolves in the attacker's favor ("ties favor the attacker", issue #5).
+/// Damage per round = alive unit count × per-unit damage × (100 + 5 × [attack − defense]) / 100, floored.
+fn resolve_combat(
+    attacker: Unit,
+    atk_count: u16,
+    defender: Unit,
+    def_count: u16,
+) -> (bool, u16, u16) {
+    let coeff = |diff: i32| (100 + 5 * diff).max(10) as u64;
+    let mut a_pool = atk_count as u64 * attacker.hp as u64;
+    let mut d_pool = def_count as u64 * defender.hp as u64;
+    while a_pool > 0 && d_pool > 0 {
+        let d_hit = a_pool.div_ceil(attacker.hp as u64)
+            * attacker.damage as u64
+            * coeff(attacker.attack as i32 - defender.defense as i32)
+            / 100;
+        d_pool -= d_pool.min(d_hit);
+        if d_pool == 0 {
+            break;
+        }
+        let a_hit = d_pool.div_ceil(defender.hp as u64)
+            * defender.damage as u64
+            * coeff(defender.attack as i32 - attacker.defense as i32)
+            / 100;
+        a_pool -= a_pool.min(a_hit);
+    }
+    let attacker_won = d_pool == 0 && a_pool > 0;
+    (
+        attacker_won,
+        a_pool.div_ceil(attacker.hp as u64) as u16,
+        d_pool.div_ceil(defender.hp as u64) as u16,
+    )
+}
+
+/// BFS over orthogonal steps on the MAP_SIZE grid; blocked tiles are impassable.
+fn shortest_path(from: Pos, to: Pos, blocked: &[Pos]) -> Option<Vec<Pos>> {
+    if from == to {
+        return Some(vec![]);
+    }
+    let mut prev: [[Option<Pos>; 16]; 16] = [[None; 16]; 16];
+    let mut visited = [[false; 16]; 16];
+    let mut queue = std::collections::VecDeque::new();
+    visited[from.x as usize][from.y as usize] = true;
+    queue.push_back(from);
+    while let Some(p) = queue.pop_front() {
+        if p == to {
+            break;
+        }
+        for (dx, dy) in [(-1i8, 0i8), (1, 0), (0, -1), (0, 1)] {
+            let nx = p.x as i8 + dx;
+            let ny = p.y as i8 + dy;
+            if (0..MAP_SIZE as i8).contains(&nx) && (0..MAP_SIZE as i8).contains(&ny) {
+                let nxt = Pos {
+                    x: nx as u8,
+                    y: ny as u8,
+                };
+                if !visited[nxt.x as usize][nxt.y as usize] && !blocked.contains(&nxt) {
+                    visited[nxt.x as usize][nxt.y as usize] = true;
+                    prev[nxt.x as usize][nxt.y as usize] = Some(p);
+                    queue.push_back(nxt);
+                }
+            }
+        }
+    }
+    if !visited[to.x as usize][to.y as usize] {
+        return None;
+    }
+    let mut path = vec![];
+    let mut cur = to;
+    while cur != from {
+        path.push(cur);
+        cur = prev[cur.x as usize][cur.y as usize].unwrap();
+    }
+    path.reverse();
+    Some(path)
+}
