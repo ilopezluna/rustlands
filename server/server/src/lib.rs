@@ -18,12 +18,27 @@ use axum::{
 };
 use futures_util::{SinkExt, StreamExt};
 use rustlands_core::{
-    game::{Event, Intent, Match},
+    battle,
+    game::{EncounterKind, Event, Intent, Match, Pos},
     Envelope, Payload,
 };
 use tokio::sync::mpsc;
 
 type Registry = Arc<Mutex<HashMap<String, LiveMatch>>>;
+
+/// What the battle was fought over, so the server can apply the aftermath.
+enum Encounter {
+    Neutral { pos: Pos },
+    EnemyHero { player: u8, pos: Pos },
+}
+
+struct BattleState {
+    battle: battle::Battle,
+    attacker_hero: String,
+    attacker_player: u8,
+    defender_player: Option<u8>, // None → the server plays the neutral side
+    encounter: Encounter,
+}
 
 struct LiveMatch {
     id: String,
@@ -32,6 +47,7 @@ struct LiveMatch {
     deadline: Instant,
     // shortcut: matches are never pruned; persistence/pruning lands in M3+
     conns: HashMap<u8, mpsc::UnboundedSender<Message>>,
+    battle: Option<BattleState>,
 }
 
 pub fn build_router() -> Router {
@@ -88,15 +104,20 @@ fn send(tx: &mpsc::UnboundedSender<Message>, env: Envelope) {
     let _ = tx.send(Message::text(serde_json::to_string(&env).unwrap()));
 }
 
-/// Pushes a personalized snapshot with `events` to every connected player.
+/// Pushes a personalized snapshot (with the running battle, if any) to every player.
 fn broadcast(lm: &mut LiveMatch, events: Vec<Event>) {
     let id = lm.id.clone();
     for (player, tx) in &lm.conns {
         let view = lm.game.view_for(&id, lm.turn_seconds, *player);
+        let bv = lm.battle.as_ref().map(|bs| {
+            let side = if bs.attacker_player == *player { 0 } else { 1 };
+            bs.battle.view(side)
+        });
         send(
             tx,
             envelope(Payload::Snapshot {
                 view,
+                battle: bv,
                 events: events.clone(),
             }),
         );
@@ -149,6 +170,7 @@ async fn handle_conn(socket: WebSocket, registry: Registry) {
                     turn_seconds,
                     deadline: Instant::now() + Duration::from_secs(turn_seconds.max(1) as u64),
                     conns: HashMap::from([(1, tx.clone())]),
+                    battle: None,
                 };
                 lm.game.seed_standard();
                 let view = lm.game.view_for(&id, turn_seconds, 1);
@@ -196,27 +218,18 @@ async fn handle_conn(socket: WebSocket, registry: Registry) {
                     None => send(&tx, error("unknown or full match")),
                 }
             }
-            Payload::Move { dest } => match &me {
-                Some((match_id, my_player)) => {
-                    if let Some(reply) =
-                        handle_intent(&registry, match_id, *my_player, Payload::Move { dest })
-                    {
-                        send(&tx, reply);
+            payload => {
+                // Everything else is a match intent (adventure or battle).
+                match &me {
+                    Some((match_id, my_player)) => {
+                        if let Some(reply) = handle_intent(&registry, match_id, *my_player, payload)
+                        {
+                            send(&tx, reply);
+                        }
                     }
+                    None => send(&tx, error("create or join a match first")),
                 }
-                None => send(&tx, error("create or join a match first")),
-            },
-            Payload::EndTurn => match &me {
-                Some((match_id, my_player)) => {
-                    if let Some(reply) =
-                        handle_intent(&registry, match_id, *my_player, Payload::EndTurn)
-                    {
-                        send(&tx, reply);
-                    }
-                }
-                None => send(&tx, error("create or join a match first")),
-            },
-            _ => send(&tx, error("unsupported message")),
+            }
         }
     }
     // Client gone: release the seat, if it had one.
@@ -236,12 +249,112 @@ fn handle_intent(
 ) -> Option<Envelope> {
     let mut matches = registry.lock().unwrap();
     let lm = matches.get_mut(match_id)?;
+    match payload {
+        Payload::BattleAuto
+        | Payload::BattleDefend
+        | Payload::BattleMove { .. }
+        | Payload::BattleShoot { .. }
+        | Payload::BattleStrike { .. }
+        | Payload::BattleWait => handle_battle(lm, my_player, payload),
+        payload => handle_adventure(lm, my_player, payload),
+    }
+}
+
+/// Battle intents: only the side owning the acting stack may act; when the
+/// battle is against a neutral stack, the server greedily plays its turns.
+fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<Envelope> {
+    if lm
+        .battle
+        .as_ref()
+        .is_none_or(|bs| bs.attacker_player != my_player && bs.defender_player != Some(my_player))
+    {
+        return Some(error("not part of this battle"));
+    }
+    if matches!(payload, Payload::BattleAuto) {
+        // Either participant may quick-resolve the rest of the battle.
+        let bs = lm.battle.take().unwrap();
+        let mut bs = bs;
+        bs.battle.autoplay();
+        let winner = bs.battle.winner.unwrap_or(0);
+        let events = battle_aftermath(lm, bs, winner);
+        broadcast(lm, events);
+        return None;
+    }
+    {
+        let bs = lm.battle.as_mut().unwrap();
+        let front_idx = bs.battle.queue[0];
+        let front_side = bs.battle.stacks[front_idx].side;
+        let front_kind: String = bs.battle.stacks[front_idx].unit.kind.to_string();
+        let my_side = if bs.attacker_player == my_player {
+            0
+        } else {
+            1
+        };
+        if front_side != my_side {
+            return Some(error("not your stack's turn"));
+        }
+        let b = &mut bs.battle;
+        let res = match payload {
+            Payload::BattleMove { dest } => b.walk_at(front_idx, dest),
+            Payload::BattleStrike { target } => b.strike_at(front_idx, target),
+            Payload::BattleShoot { target } => b.shoot_at(front_idx, target),
+            Payload::BattleWait => b.wait(&front_kind),
+            Payload::BattleDefend => b.defend(&front_kind),
+            _ => Ok(()),
+        };
+        if let Err(reject) = res {
+            return Some(error(&format!("{reject:?}")));
+        }
+        b.advance();
+        if bs.defender_player.is_none() {
+            b.play_side_turns(1);
+        }
+    }
+    if let Some(winner) = lm.battle.as_ref().unwrap().battle.winner {
+        let bs = lm.battle.take().unwrap();
+        let events = battle_aftermath(lm, bs, winner);
+        broadcast(lm, events);
+        return None;
+    }
+    broadcast(lm, vec![]);
+    None
+}
+
+/// Applies battle aftermath to the adventure: survivor effects and eliminations.
+fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Event> {
+    let mut events = vec![];
+    match bs.encounter {
+        Encounter::Neutral { pos } => {
+            if winner == 0 {
+                lm.game.remove_neutral_at(pos);
+                lm.game.finish_move(&bs.attacker_hero, pos);
+            } else {
+                events.extend(lm.game.kill_hero(bs.attacker_player));
+            }
+        }
+        Encounter::EnemyHero { player, pos } => {
+            if winner == 0 {
+                events.extend(lm.game.kill_hero(player));
+                lm.game.finish_move(&bs.attacker_hero, pos);
+            } else {
+                events.extend(lm.game.kill_hero(bs.attacker_player));
+            }
+        }
+    }
+    events
+}
+
+/// Adventure intents (movement, end turn) with the per-turn timer race handled.
+fn handle_adventure(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<Envelope> {
     // Close the race between the deadline and the next sweeper pass.
     if lm.game.winner.is_none() && Instant::now() >= lm.deadline {
         if let Ok(events) = lm.game.apply(Intent::EndTurn) {
             lm.deadline = Instant::now() + Duration::from_secs(lm.turn_seconds.max(1) as u64);
             broadcast(lm, events);
         }
+    }
+    if lm.battle.is_some() {
+        return Some(error("a battle is in progress"));
     }
     if lm.game.current_player() != my_player {
         return Some(error("not your turn"));
@@ -262,6 +375,14 @@ fn handle_intent(
         Intent::EndTurn
     };
     let is_end_turn = matches!(intent, Intent::EndTurn);
+    let mover_hero = lm
+        .game
+        .players
+        .iter()
+        .find(|p| p.id == my_player)
+        .and_then(|p| p.hero.as_ref())
+        .map(|h| h.name.clone())
+        .unwrap_or_default();
     match lm.game.apply(intent) {
         Ok(events) => {
             // A fresh clock belongs to the turn's owner: only starting a new turn
@@ -269,11 +390,79 @@ fn handle_intent(
             if is_end_turn {
                 lm.deadline = Instant::now() + Duration::from_secs(lm.turn_seconds.max(1) as u64);
             }
+            // M2: a walk may open a battle — build the state and open it.
+            let pending = events.iter().find_map(|e| match e {
+                Event::EncounterPending { pos, kind } => Some((*pos, *kind)),
+                _ => None,
+            });
+            if let Some((pos, kind)) = pending {
+                lm.battle = Some(build_battle(lm, &mover_hero, my_player, pos, kind));
+            }
             broadcast(lm, events);
         }
         Err(reject) => return Some(error(&format!("{reject:?}"))),
     }
     None
+}
+
+fn build_battle(
+    lm: &LiveMatch,
+    attacker_hero: &str,
+    attacker_player: u8,
+    pos: Pos,
+    kind: EncounterKind,
+) -> BattleState {
+    let army = |pid: u8| {
+        lm.game
+            .players
+            .iter()
+            .find(|p| p.id == pid)
+            .and_then(|p| p.hero.as_ref())
+            .map(|h| h.army_count)
+            .unwrap_or(0)
+    };
+    let attacker = vec![(army(attacker_player), battle::unit_kind("riflemen"))];
+    match kind {
+        EncounterKind::NeutralStack => {
+            let count = lm
+                .game
+                .neutrals
+                .iter()
+                .find(|n| n.pos == pos)
+                .map(|n| n.count)
+                .unwrap_or(0);
+            BattleState {
+                battle: battle::Battle::new(attacker, vec![(count, battle::unit_kind("raiders"))]),
+                attacker_hero: attacker_hero.to_string(),
+                attacker_player,
+                defender_player: None,
+                encounter: Encounter::Neutral { pos },
+            }
+        }
+        EncounterKind::EnemyHero => {
+            let defender_player = lm
+                .game
+                .players
+                .iter()
+                .filter_map(|p| p.hero.as_ref())
+                .find(|h| h.pos == pos)
+                .map(|h| h.owner)
+                .unwrap_or(2);
+            BattleState {
+                battle: battle::Battle::new(
+                    attacker,
+                    vec![(army(defender_player), battle::unit_kind("riflemen"))],
+                ),
+                attacker_hero: attacker_hero.to_string(),
+                attacker_player,
+                defender_player: Some(defender_player),
+                encounter: Encounter::EnemyHero {
+                    player: defender_player,
+                    pos,
+                },
+            }
+        }
+    }
 }
 
 pub async fn run() -> std::io::Result<()> {

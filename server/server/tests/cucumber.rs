@@ -90,6 +90,9 @@ pub struct WSWorld {
     creator: Option<Party>,
     joiner: Option<Party>,
     views: Vec<MatchView>,
+    battle_seen: bool,
+    last_battle_none: bool,
+    last_view: Option<MatchView>,
 }
 
 async fn connect_party(w: &mut WSWorld) -> Party {
@@ -194,6 +197,65 @@ async fn current_player_is(w: &mut WSWorld, player: u8) {
         "no snapshot shows player {player} as current; got {:?}",
         w.views
     );
+}
+
+#[when(regex = r#"player (\d+) walks onto the seeded neutral at \((\d+),(\d+)\)"#)]
+async fn walk_into_neutral(w: &mut WSWorld, col: u8, row: u8) {
+    let creator = w.creator.as_ref().unwrap();
+    creator
+        .send(&Payload::Move {
+            dest: rustlands_core::game::Pos { x: col, y: row },
+        })
+        .await;
+    // Earlier broadcasts (join, timer) may still sit in the queue; read until the
+    // snapshot that actually carries the running battle.
+    for _ in 0..5 {
+        if let Some(Payload::Snapshot { view, battle, .. }) =
+            creator.recv(Duration::from_secs(3)).await
+        {
+            if battle.is_some() {
+                w.battle_seen = true;
+                w.last_view = Some(view);
+                break;
+            }
+        }
+    }
+}
+
+#[then("a battle has started")]
+async fn battle_started(w: &mut WSWorld) {
+    assert!(
+        w.battle_seen,
+        "no snapshot after the walk carried a battle view"
+    );
+}
+
+#[when("player 1 quick-resolves the battle")]
+async fn quick_resolve(w: &mut WSWorld) {
+    let creator = w.creator.as_ref().unwrap();
+    creator.send(&Payload::BattleAuto).await;
+    // The aftermath broadcast detaches the battle and shows the effects.
+    loop {
+        match creator.recv(Duration::from_secs(3)).await {
+            Some(Payload::Snapshot { view, battle, .. }) => {
+                if battle.is_none() {
+                    w.last_battle_none = true;
+                    w.last_view = Some(view);
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+}
+
+#[then(regex = r#"the battle ends with player (\d+) standing on \((\d+),(\d+)\)"#)]
+async fn battle_won_effects(w: &mut WSWorld, player: u8, col: u8, row: u8) {
+    let v = w.last_view.as_ref().unwrap();
+    let me = v.players.iter().find(|p| p.id == player).unwrap();
+    let hero = me.hero.as_ref().unwrap();
+    assert_eq!((hero.pos.x, hero.pos.y), (col, row));
+    assert!(w.last_battle_none, "battle was not closed");
 }
 
 #[tokio::main]

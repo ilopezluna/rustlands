@@ -3,6 +3,7 @@
 pub mod battle;
 pub mod game;
 
+use crate::battle::{BattleView, Hex};
 use crate::game::{Event, MatchView, Pos};
 use serde::{Deserialize, Serialize};
 
@@ -45,9 +46,30 @@ pub enum Payload {
     },
     /// Player intent: end the current turn.
     EndTurn,
+    /// M2: the tactical battle for this match (None when no battle is running).
+    BattleMove {
+        dest: Hex,
+    },
+    BattleStrike {
+        target: Hex,
+    },
+    BattleShoot {
+        target: Hex,
+    },
+    BattleWait,
+    BattleDefend,
+    /// Quick resolve the rest of the battle with the greedy bot.
+    BattleAuto,
+    /// Pushed when a walk reaches a defender: the battle opens on `battle`.
+    BattleStarted {
+        battle: BattleView,
+        events: Vec<Event>,
+    },
     /// State push after create/join/intents/timer expiry, with the events that caused it.
     Snapshot {
         view: MatchView,
+        #[serde(default)]
+        battle: Option<BattleView>,
         #[serde(default)]
         events: Vec<Event>,
     },

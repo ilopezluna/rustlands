@@ -134,6 +134,19 @@ pub enum Event {
     GameOver {
         winner: u8,
     },
+    /// M2: the walk reached a defender — the transport opens a tactical battle.
+    EncounterPending {
+        pos: Pos,
+        #[serde(rename = "encounterKind")]
+        kind: EncounterKind,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EncounterKind {
+    NeutralStack,
+    EnemyHero,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -405,7 +418,7 @@ impl Match {
         if dest.x >= MAP_SIZE || dest.y >= MAP_SIZE {
             return Err(Reject::NoPath);
         }
-        let (owner, from, mp, army) = {
+        let (owner, from, mp) = {
             let h = self
                 .players
                 .iter()
@@ -415,7 +428,7 @@ impl Match {
             if h.owner != self.current_player() {
                 return Err(Reject::NotYourTurn);
             }
-            (h.owner, h.pos, h.movement_points, h.army_count)
+            (h.owner, h.pos, h.movement_points)
         };
         let mut blocked = vec![];
         for p in &self.players {
@@ -433,38 +446,27 @@ impl Match {
         let mut events = vec![];
         let mut steps: Vec<Pos> = vec![];
         for to in path {
-            if let Some(i) = self.neutrals.iter().position(|n| n.pos == to) {
-                // Stepping onto a neutral stack starts and auto-resolves the fight.
-                let stack = self.neutrals.remove(i);
-                let (won, attacker_survivors, neutral_survivors) =
-                    resolve_combat(RIFLEMAN, army, RAIDER, stack.count);
-                events.push(Event::CombatResolved {
-                    at: stack.pos,
-                    attacker_won: won,
-                    attacker_survivors,
-                    neutral_survivors,
+            // M2: reaching a defender stops the walk and opens a tactical battle
+            // (the transport builds it). Movement points stay untouched for the
+            // walk that ends here; they only burn when the hero completes a move.
+            if self.neutrals.iter().any(|n| n.pos == to) {
+                events.push(Event::EncounterPending {
+                    pos: to,
+                    kind: EncounterKind::NeutralStack,
                 });
-                if won {
-                    let h = self.hero_mut(name);
-                    h.army_count = attacker_survivors;
-                    h.pos = stack.pos;
-                    steps.push(stack.pos);
-                    break;
-                }
-                // Lost: the hero dies where it stands; there is no HeroMoved to report.
-                // Winning defenders keep the tile (with their survivors).
-                if neutral_survivors > 0 {
-                    self.neutrals.push(NeutralStack {
-                        pos: stack.pos,
-                        count: neutral_survivors,
-                    });
-                }
-                let p = self.players.iter_mut().find(|p| p.id == owner).unwrap();
-                p.hero = None;
-                events.push(Event::HeroLost {
-                    hero: name.to_string(),
+                return Ok(events);
+            }
+            let defender = self
+                .players
+                .iter()
+                .filter_map(|p| p.hero.as_ref())
+                .find(|h| h.pos == to)
+                .map(|h| h.owner);
+            if defender.is_some() && defender != Some(owner) {
+                events.push(Event::EncounterPending {
+                    pos: to,
+                    kind: EncounterKind::EnemyHero,
                 });
-                events.extend(self.eliminate(owner));
                 return Ok(events);
             }
             if let Some(i) = self.piles.iter().position(|pl| pl.pos == to) {
@@ -531,6 +533,34 @@ impl Match {
         Ok(events)
     }
 
+    /// Battle aftermath — the transport calls these when a tactical battle ends.
+    pub fn finish_move(&mut self, hero: &str, pos: Pos) {
+        self.hero_mut(hero).pos = pos;
+    }
+
+    pub fn remove_neutral_at(&mut self, pos: Pos) {
+        self.neutrals.retain(|n| n.pos != pos);
+    }
+
+    /// Removes the hero of `player_id` (it lost a battle) and applies elimination.
+    pub fn kill_hero(&mut self, player_id: u8) -> Vec<Event> {
+        let mut events = vec![];
+        let name = self
+            .players
+            .iter()
+            .find(|p| p.id == player_id)
+            .and_then(|p| p.hero.as_ref())
+            .map(|h| h.name.clone());
+        if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
+            p.hero = None;
+        }
+        if let Some(name) = name {
+            events.push(Event::HeroLost { hero: name });
+        }
+        events.extend(self.eliminate(player_id));
+        events
+    }
+
     fn eliminate(&mut self, player_id: u8) -> Vec<Event> {
         let p = self.players.iter_mut().find(|p| p.id == player_id).unwrap();
         p.alive = false;
@@ -548,41 +578,6 @@ impl Match {
         }
         events
     }
-}
-
-/// Deterministic, sequential rounds: the attacker strikes first, so a last simultaneous
-/// blow resolves in the attacker's favor ("ties favor the attacker", issue #5).
-/// Damage per round = alive unit count × per-unit damage × (100 + 5 × [attack − defense]) / 100, floored.
-fn resolve_combat(
-    attacker: Unit,
-    atk_count: u16,
-    defender: Unit,
-    def_count: u16,
-) -> (bool, u16, u16) {
-    let coeff = |diff: i32| (100 + 5 * diff).max(10) as u64;
-    let mut a_pool = atk_count as u64 * attacker.hp as u64;
-    let mut d_pool = def_count as u64 * defender.hp as u64;
-    while a_pool > 0 && d_pool > 0 {
-        let d_hit = a_pool.div_ceil(attacker.hp as u64)
-            * attacker.damage as u64
-            * coeff(attacker.attack as i32 - defender.defense as i32)
-            / 100;
-        d_pool -= d_pool.min(d_hit);
-        if d_pool == 0 {
-            break;
-        }
-        let a_hit = d_pool.div_ceil(defender.hp as u64)
-            * defender.damage as u64
-            * coeff(defender.attack as i32 - attacker.defense as i32)
-            / 100;
-        a_pool -= a_pool.min(a_hit);
-    }
-    let attacker_won = d_pool == 0 && a_pool > 0;
-    (
-        attacker_won,
-        a_pool.div_ceil(attacker.hp as u64) as u16,
-        d_pool.div_ceil(defender.hp as u64) as u16,
-    )
 }
 
 /// BFS over orthogonal steps on the MAP_SIZE grid; blocked tiles are impassable.
@@ -607,7 +602,9 @@ fn shortest_path(from: Pos, to: Pos, blocked: &[Pos]) -> Option<Vec<Pos>> {
                     x: nx as u8,
                     y: ny as u8,
                 };
-                if !visited[nxt.x as usize][nxt.y as usize] && !blocked.contains(&nxt) {
+                if !visited[nxt.x as usize][nxt.y as usize]
+                    && (!blocked.contains(&nxt) || nxt == to)
+                {
                     visited[nxt.x as usize][nxt.y as usize] = true;
                     prev[nxt.x as usize][nxt.y as usize] = Some(p);
                     queue.push_back(nxt);

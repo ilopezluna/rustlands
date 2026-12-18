@@ -408,6 +408,15 @@ fn order_text(w: &GameWorld) -> String {
         .join(", ")
 }
 
+#[then(regex = r#"an encounter is pending at \((\d+),(\d+)\)"#)]
+async fn encounter_pending(w: &mut GameWorld, x: u8, y: u8) {
+    let events = w.last.as_ref().unwrap().as_ref().unwrap();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::EncounterPending { pos, .. } if pos.x == x && pos.y == y
+    )));
+}
+
 #[tokio::main]
 async fn main() {
     GameWorld::cucumber()
