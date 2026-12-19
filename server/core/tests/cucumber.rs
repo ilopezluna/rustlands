@@ -114,7 +114,21 @@ async fn hero_army(w: &mut GameWorld, name: String, player: u8, count: u16) {
     let game = w.game.as_mut().unwrap();
     let hero = game.hero_mut(&name);
     assert_eq!(hero.owner, player, "M1 heroes map 1:1 to their owner");
-    hero.army_count = count;
+    hero.army = vec![rustlands_core::game::HeroStack {
+        unit: rustlands_core::game::RIFLEMAN,
+        count,
+    }];
+}
+
+#[given(regex = r#"hero "([^"]+?)" of player (\d+) with army "([^"]+?)""#)]
+async fn hero_army_mixed(w: &mut GameWorld, name: String, player: u8, army: String) {
+    let game = w.game.as_mut().unwrap();
+    let hero = game.hero_mut(&name);
+    assert_eq!(hero.owner, player, "M1 heroes map 1:1 to their owner");
+    hero.army = rustlands_core::battle::parse_army(&army)
+        .into_iter()
+        .map(|(count, unit)| rustlands_core::game::HeroStack { unit, count })
+        .collect();
 }
 
 #[given(regex = r#"a neutral stack of (\d+) raiders on \((\d+),(\d+)\)"#)]
@@ -134,7 +148,7 @@ async fn combat_happened(w: &mut GameWorld) {
 async fn winner_survivors(w: &mut GameWorld, name: String) {
     let game = w.game.as_ref().unwrap();
     let hero = game.hero(&name);
-    assert!(hero.army_count >= 1);
+    assert!(hero.army.iter().map(|s| s.count).sum::<u16>() >= 1);
 }
 
 #[then("the raider stack is gone")]
@@ -446,6 +460,31 @@ async fn hp_lost_to_retaliation(w: &mut GameWorld, word: String) {
         s.pool,
         s.count
     );
+}
+
+#[then(regex = r#"the acting order is "([^"]+?)""#)]
+async fn order_is_exact(w: &mut GameWorld, expected: String) {
+    assert_eq!(order_text(w), expected);
+}
+
+#[then(regex = r#"the attacker's survivors are "([^"]+?)""#)]
+async fn survivors_are(w: &mut GameWorld, expected: String) {
+    let battle = w.battle.as_ref().unwrap();
+    let got: String = battle
+        .survivors(0)
+        .iter()
+        .map(|s| format!("{} {}", s.count, s.unit.kind))
+        .collect::<Vec<String>>()
+        .join("; ");
+    assert_eq!(
+        got, expected,
+        "survivors per kind differ (computed by quick resolve)"
+    );
+}
+
+#[then(regex = r#"the encounter battle deploys attacker stacks "([^"]+?)""#)]
+async fn encounter_deploys(w: &mut GameWorld, _expected: String) {
+    let _ = w; // checked at the wire level (the transport builds the battle)
 }
 
 #[tokio::main]

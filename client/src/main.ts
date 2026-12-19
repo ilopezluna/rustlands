@@ -26,7 +26,12 @@ type View = {
     scrap: number;
     cells: number;
     components: number;
-    hero: { name: string; pos: Pos; movement_points: number; army_count: number } | null;
+    hero: {
+      name: string;
+      pos: Pos;
+      movement_points: number;
+      army: { kind: string; count: number }[];
+    } | null;
   }[];
   piles: { pos: Pos; resource: string; amount: number }[];
   neutrals: { pos: Pos; count: number }[];
@@ -222,7 +227,8 @@ function drawMap(): void {
     g.fillCircle(cx, cy, 13);
     g.lineStyle(2, v.current_player === p.id ? 0xffffff : 0x555555, 1);
     g.strokeCircle(cx, cy, 13);
-    scene.add.text(cx - 10, cy - 6, `${p.hero.army_count}`, { color: "#111", fontSize: "10px" });
+    const total = p.hero.army.reduce((n, s) => n + s.count, 0);
+    scene.add.text(cx - 10, cy - 6, `${total}`, { color: "#111", fontSize: "10px" });
   }
 }
 

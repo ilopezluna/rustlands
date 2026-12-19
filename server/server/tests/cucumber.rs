@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use cucumber::{given, then, when, World};
 use futures_util::{SinkExt, StreamExt};
+use rustlands_core::battle::BattleView;
 use rustlands_core::game::MatchView;
 use rustlands_core::{Envelope, Payload};
 use rustlands_server::build_router;
@@ -91,6 +92,7 @@ pub struct WSWorld {
     joiner: Option<Party>,
     views: Vec<MatchView>,
     battle_seen: bool,
+    battle_view: Option<BattleView>,
     last_battle_none: bool,
     last_view: Option<MatchView>,
 }
@@ -220,6 +222,7 @@ async fn walk_into_neutral(w: &mut WSWorld, _player: u8, col: u8, row: u8) {
             }) => {
                 if battle.is_some() {
                     w.battle_seen = true;
+                    w.battle_view = battle;
                     w.last_view = Some(view);
                     break;
                 }
@@ -278,6 +281,39 @@ async fn battle_won_effects(w: &mut WSWorld, player: u8, col: u8, row: u8) {
     let hero = me.hero.as_ref().unwrap();
     assert_eq!((hero.pos.x, hero.pos.y), (col, row));
     assert!(w.last_battle_none, "battle was not closed");
+}
+
+#[then(regex = r#"the battle view lists attacker stacks "([^"]+?)""#)]
+async fn battle_view_stacks(w: &mut WSWorld, expected: String) {
+    let bv = w.battle_view.as_ref().expect("no battle view captured");
+    let got = bv
+        .stacks
+        .iter()
+        .filter(|s| s.side == 0)
+        .map(|s| format!("{} {}", s.count, s.kind))
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert_eq!(got, expected, "the encounter did not deploy the full army");
+}
+
+#[then(regex = r#"player (\d+)'s army reads "([^"]+?)""#)]
+async fn army_reads(w: &mut WSWorld, player: u8, expected: String) {
+    let v = w.last_view.as_ref().unwrap();
+    let hero = v
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap()
+        .hero
+        .as_ref()
+        .unwrap();
+    let got = hero
+        .army
+        .iter()
+        .map(|s| format!("{} {}", s.count, s.kind))
+        .collect::<Vec<_>>()
+        .join("; ");
+    assert_eq!(got, expected, "surviving army differs after the aftermath");
 }
 
 #[tokio::main]

@@ -73,13 +73,20 @@ pub const WOLF: Unit = Unit {
     kind: "wolves",
 };
 
+/// One kind+count entry of a hero's army (one stack per kind, duplicates merge).
+#[derive(Debug, Clone)]
+pub struct HeroStack {
+    pub unit: Unit,
+    pub count: u16,
+}
+
 #[derive(Debug, Clone)]
 pub struct Hero {
     pub name: String,
     pub owner: u8,
     pub pos: Pos,
     pub movement_points: u16,
-    pub army_count: u16,
+    pub army: Vec<HeroStack>,
 }
 
 #[derive(Debug, Clone)]
@@ -214,11 +221,17 @@ pub struct PlayerView {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeroStackView {
+    pub kind: String,
+    pub count: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HeroView {
     pub name: String,
     pub pos: Pos,
     pub movement_points: u16,
-    pub army_count: u16,
+    pub army: Vec<HeroStackView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -277,7 +290,10 @@ impl Match {
             owner,
             pos,
             movement_points: DAILY_MOVEMENT_POINTS,
-            army_count: 10,
+            army: vec![crate::game::HeroStack {
+                unit: RIFLEMAN,
+                count: 10,
+            }],
         };
         Self {
             players: vec![
@@ -355,6 +371,15 @@ impl Match {
         self.place_pile(Resource::Components, 20, Pos { x: 11, y: 4 });
         self.place_neutral(6, Pos { x: 8, y: 8 });
         self.place_neutral(4, Pos { x: 5, y: 2 });
+        // M3: standard armies carry a ranged element too (composition T1).
+        for p in &mut self.players {
+            if let Some(h) = p.hero.as_mut() {
+                h.army.push(HeroStack {
+                    unit: crate::game::ARCHER,
+                    count: 4,
+                });
+            }
+        }
         self.place_neutral(4, Pos { x: 10, y: 13 });
     }
 
@@ -390,7 +415,14 @@ impl Match {
                         name: h.name.clone(),
                         pos: h.pos,
                         movement_points: h.movement_points,
-                        army_count: h.army_count,
+                        army: h
+                            .army
+                            .iter()
+                            .map(|s| HeroStackView {
+                                kind: s.unit.kind.to_string(),
+                                count: s.count,
+                            })
+                            .collect(),
                     }),
                 })
                 .collect(),
@@ -540,11 +572,25 @@ impl Match {
         self.hero_mut(hero).pos = pos;
     }
 
-    /// Stores a player's surviving army size after a battle aftermath.
-    pub fn set_army_count(&mut self, player_id: u8, count: u16) {
+    /// Stores a player's army from a battle aftermath (survivors per kind).
+    /// The 7-slot cap holds: survivors come from ≤ 7 battle stacks already.
+    pub fn set_army(&mut self, player_id: u8, army: Vec<HeroStack>) {
         if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
             if let Some(h) = p.hero.as_mut() {
-                h.army_count = count;
+                h.army = army;
+            }
+        }
+    }
+
+    /// Adds units to a hero's army, merging by kind (one stack per kind, cap 7).
+    pub fn add_units(&mut self, player_id: u8, unit: Unit, count: u16) {
+        if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
+            if let Some(h) = p.hero.as_mut() {
+                if let Some(e) = h.army.iter_mut().find(|e| e.unit.kind == unit.kind) {
+                    e.count += count;
+                } else if h.army.len() < 7 {
+                    h.army.push(HeroStack { unit, count });
+                }
             }
         }
     }

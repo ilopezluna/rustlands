@@ -440,6 +440,22 @@ impl Battle {
         self.stacks.iter().any(|s| s.side == side && s.count > 0)
     }
 
+    /// Alive stacks of one side as army entries (hero armies store these).
+    pub fn survivors(&self, side: u8) -> Vec<crate::game::HeroStack> {
+        let mut out: Vec<crate::game::HeroStack> = vec![];
+        for s in self.stacks.iter().filter(|s| s.side == side && s.count > 0) {
+            if let Some(entry) = out.iter_mut().find(|e| e.unit.kind == s.unit.kind) {
+                entry.count += s.count;
+            } else {
+                out.push(crate::game::HeroStack {
+                    unit: s.unit,
+                    count: s.count,
+                });
+            }
+        }
+        out
+    }
+
     /// Detects a finished battle (a side wiped out) and records the winning side.
     pub fn check_winner(&mut self) {
         if self.winner.is_none() {
