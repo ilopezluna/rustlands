@@ -38,6 +38,8 @@ struct BattleState {
     attacker_player: u8,
     defender_player: Option<u8>, // None → the server plays the neutral side
     encounter: Encounter,
+    /// When the battle began: the adventure turn timer pauses for its duration.
+    paused_at: Instant,
 }
 
 struct LiveMatch {
@@ -49,7 +51,6 @@ struct LiveMatch {
     conns: HashMap<u8, mpsc::UnboundedSender<Message>>,
     battle: Option<BattleState>,
 }
-
 pub fn build_router() -> Router {
     let registry: Registry = Arc::default();
     tokio::spawn(sweeper(registry.clone()));
@@ -74,7 +75,10 @@ async fn sweeper(registry: Registry) {
         let mut matches = registry.lock().unwrap();
         let due: Vec<String> = matches
             .iter()
-            .filter(|(_, lm)| lm.game.winner.is_none() && Instant::now() >= lm.deadline)
+            .filter(|(_, lm)| {
+                // A running battle pauses the adventure turn timer entirely.
+                lm.game.winner.is_none() && lm.battle.is_none() && Instant::now() >= lm.deadline
+            })
             .map(|(id, _)| id.clone())
             .collect();
         for id in due {
@@ -294,21 +298,37 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
             return Some(error("not your stack's turn"));
         }
         let b = &mut bs.battle;
+        let is_wait = matches!(payload, Payload::BattleWait);
+        let is_defend = matches!(payload, Payload::BattleDefend);
+        // BattleShoot must go through the checked `shoot` (ranged-only, must-melee
+        // when an enemy is adjacent); strike_and move are checked in their *_at forms.
         let res = match payload {
             Payload::BattleMove { dest } => b.walk_at(front_idx, dest),
             Payload::BattleStrike { target } => b.strike_at(front_idx, target),
-            Payload::BattleShoot { target } => b.shoot_at(front_idx, target),
-            Payload::BattleWait => b.wait(&front_kind),
-            Payload::BattleDefend => b.defend(&front_kind),
+            Payload::BattleShoot { target } => b.shoot(&front_kind, target),
+            Payload::BattleWait => Ok(()),
+            Payload::BattleDefend => b.defend_at(front_idx),
             _ => Ok(()),
         };
         if let Err(reject) = res {
             return Some(error(&format!("{reject:?}")));
         }
-        b.advance();
+        // Any action other than defend wipes the stack's defense bonus; defend's
+        // own bonus survives until the stack's next real action, even over rounds.
+        if !is_defend && !is_wait {
+            b.stacks[front_idx].defending = false;
+        }
+        if is_wait {
+            // Wait requeues the acting stack itself — advancing would eat the
+            // NEXT stack's turn instead.
+            b.wait_front();
+        } else {
+            b.advance();
+        }
         if bs.defender_player.is_none() {
             b.play_side_turns(1);
         }
+        b.check_winner();
     }
     if let Some(winner) = lm.battle.as_ref().unwrap().battle.winner {
         let bs = lm.battle.take().unwrap();
@@ -323,9 +343,19 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
 /// Applies battle aftermath to the adventure: survivor effects and eliminations.
 fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Event> {
     let mut events = vec![];
+    // Survivors return to the adventure: the winner's army carries its casualties
+    // (M3 will map per-unit composition; M2 armies are a single rifleman count).
+    let survivors = bs
+        .battle
+        .stacks
+        .iter()
+        .filter(|s| s.side == winner)
+        .map(|s| s.count)
+        .sum::<u16>();
     match bs.encounter {
         Encounter::Neutral { pos } => {
             if winner == 0 {
+                lm.game.set_army_count(bs.attacker_player, survivors);
                 lm.game.remove_neutral_at(pos);
                 lm.game.finish_move(&bs.attacker_hero, pos);
             } else {
@@ -334,27 +364,31 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
         }
         Encounter::EnemyHero { player, pos } => {
             if winner == 0 {
+                lm.game.set_army_count(bs.attacker_player, survivors);
                 events.extend(lm.game.kill_hero(player));
                 lm.game.finish_move(&bs.attacker_hero, pos);
             } else {
+                lm.game.set_army_count(player, survivors);
                 events.extend(lm.game.kill_hero(bs.attacker_player));
             }
         }
     }
+    // The adventure turn timer pauses for the battle's whole duration.
+    lm.deadline += Instant::now() - bs.paused_at;
     events
 }
 
 /// Adventure intents (movement, end turn) with the per-turn timer race handled.
 fn handle_adventure(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<Envelope> {
+    if lm.battle.is_some() {
+        return Some(error("a battle is in progress"));
+    }
     // Close the race between the deadline and the next sweeper pass.
     if lm.game.winner.is_none() && Instant::now() >= lm.deadline {
         if let Ok(events) = lm.game.apply(Intent::EndTurn) {
             lm.deadline = Instant::now() + Duration::from_secs(lm.turn_seconds.max(1) as u64);
             broadcast(lm, events);
         }
-    }
-    if lm.battle.is_some() {
-        return Some(error("a battle is in progress"));
     }
     if lm.game.current_player() != my_player {
         return Some(error("not your turn"));
@@ -437,6 +471,7 @@ fn build_battle(
                 attacker_player,
                 defender_player: None,
                 encounter: Encounter::Neutral { pos },
+                paused_at: Instant::now(),
             }
         }
         EncounterKind::EnemyHero => {
@@ -460,6 +495,7 @@ fn build_battle(
                     player: defender_player,
                     pos,
                 },
+                paused_at: Instant::now(),
             }
         }
     }

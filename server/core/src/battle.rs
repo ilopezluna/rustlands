@@ -119,6 +119,7 @@ pub enum BattleReject {
     NoStack,
     NoStackAt,
     NotAdjacent,
+    NotEnemy,
     NotRanged,
     MustMelee,
     TooFar,
@@ -147,12 +148,15 @@ pub struct Battle {
 impl Battle {
     /// Deploys stacks in their side's first/last column, vertically centered, and
     /// builds the round-1 initiative queue (speed desc, attackers first on ties).
+    /// Issue #10 caps armies at 7 deployed slots.
     pub fn new(attacker: Vec<(u16, Unit)>, defender: Vec<(u16, Unit)>) -> Self {
         let mut stacks = vec![];
         for (side, army) in [(0u8, &attacker), (1u8, &defender)] {
-            let n = army.len() as i32;
+            // Issue #10 caps deployed armies at 7 slots.
+            let deployed = &army[..army.len().min(7)];
+            let n = deployed.len() as i32;
             let col = if side == 0 { 0 } else { BATTLE_COLS - 1 };
-            for (i, (count, unit)) in army.iter().enumerate() {
+            for (i, (count, unit)) in deployed.iter().enumerate() {
                 let dy = i as i32 - (n - 1) / 2;
                 let row = 5 + dy;
                 stacks.push(BattleStack {
@@ -235,9 +239,9 @@ impl Battle {
             .iter()
             .position(|s| s.unit.kind == kind && s.count > 0)
             .ok_or(BattleReject::NoStack)?;
-        let (a_pos, unit) = {
+        let (a_pos, a_side, unit) = {
             let a = &self.stacks[idx];
-            (a.pos, a.unit)
+            (a.pos, a.side, a.unit)
         };
         if !unit.ranged {
             return Err(BattleReject::NotRanged);
@@ -246,7 +250,7 @@ impl Battle {
         let has_adjacent_enemy = self
             .stacks
             .iter()
-            .any(|s| s.count > 0 && adjacent.contains(&s.pos));
+            .any(|s| s.count > 0 && s.side != a_side && adjacent.contains(&s.pos));
         if has_adjacent_enemy {
             return Err(BattleReject::MustMelee);
         }
@@ -264,6 +268,12 @@ impl Battle {
     }
 
     /// The acting stack passes: moved to the END of the current round queue (HoMM "espera").
+    pub fn wait_front(&mut self) {
+        let stack_idx = self.queue.remove(0);
+        self.queue.push(stack_idx);
+    }
+
+    /// The `kind`-named acting stack passes (fixture/test convenience form).
     pub fn wait(&mut self, kind: &str) -> Result<(), BattleReject> {
         let idx = self
             .queue
@@ -278,15 +288,20 @@ impl Battle {
         Ok(())
     }
 
-    /// Defend: +3 defense until the stack's next turn.
-    pub fn defend(&mut self, kind: &str) -> Result<(), BattleReject> {
-        let s = self
-            .stacks
-            .iter_mut()
-            .find(|s| s.unit.kind == kind && s.count > 0)
-            .ok_or(BattleReject::NoStack)?;
-        s.defending = true;
+    /// Defend: +3 defense until the stack's next real action (not just the round end).
+    pub fn defend_at(&mut self, actor_idx: usize) -> Result<(), BattleReject> {
+        self.stacks[actor_idx].defending = true;
         Ok(())
+    }
+
+    /// Defend by kind (fixture/test convenience form).
+    pub fn defend(&mut self, kind: &str) -> Result<(), BattleReject> {
+        let idx = self
+            .stacks
+            .iter()
+            .position(|s| s.unit.kind == kind && s.count > 0)
+            .ok_or(BattleReject::NoStack)?;
+        self.defend_at(idx)
     }
 
     /// A stack walks up to its speed toward `dest` (occupants block the path).
@@ -310,6 +325,10 @@ impl Battle {
             .iter()
             .position(|s| s.pos == target && s.count > 0)
             .ok_or(BattleReject::NoStackAt)?;
+        if self.stacks[d_idx].side == self.stacks[actor_idx].side {
+            // Friendly fire is not a thing — the target must be the other side.
+            return Err(BattleReject::NotEnemy);
+        }
         if hex_distance(a_pos, target) != 1 {
             return Err(BattleReject::NotAdjacent);
         }
@@ -346,10 +365,16 @@ impl Battle {
             .iter()
             .position(|s| s.pos == target && s.count > 0)
             .ok_or(BattleReject::NoStackAt)?;
+        if self.stacks[d_idx].side == self.stacks[actor_idx].side {
+            // Friendly fire is not a thing — the target must be the other side.
+            return Err(BattleReject::NotEnemy);
+        }
         let coeff = |diff: i32| (100 + 5 * diff).max(10) as u64;
+        let defense_eff =
+            self.stacks[d_idx].unit.defense + if self.stacks[d_idx].defending { 3 } else { 0 };
         let d_hit = self.stacks[actor_idx].count as u64
             * u64::from(a_stats.damage)
-            * coeff(a_stats.attack as i32 - self.stacks[d_idx].unit.defense as i32)
+            * coeff(a_stats.attack as i32 - defense_eff as i32)
             / 100;
         let defender = &mut self.stacks[d_idx];
         defender.pool -= defender.pool.min(d_hit);
@@ -391,13 +416,17 @@ impl Battle {
     }
 
     /// Passes to the next acting stack; rolls a new round when the queue empties.
+    /// Defeated stacks never act: they are skipped on the way. `defending` is NOT
+    /// cleared here — it expires when that stack next acts, even across rounds.
     pub fn advance(&mut self) {
         self.queue.remove(0);
+        while !self.queue.is_empty() && self.stacks[self.queue[0]].count == 0 {
+            self.queue.remove(0);
+        }
         if self.queue.is_empty() {
             self.round += 1;
             for s in &mut self.stacks {
                 s.retaliations = 0;
-                s.defending = false;
             }
             self.rebuild_queue();
         }
@@ -407,7 +436,8 @@ impl Battle {
         self.stacks.iter().any(|s| s.side == side && s.count > 0)
     }
 
-    fn check_winner(&mut self) {
+    /// Detects a finished battle (a side wiped out) and records the winning side.
+    pub fn check_winner(&mut self) {
         if self.winner.is_none() {
             let (a, d) = (self.alive_side(0), self.alive_side(1));
             if !a || !d {
@@ -489,6 +519,7 @@ impl Battle {
             return;
         }
         if dist == 1 {
+            self.stacks[idx].defending = false;
             let _ = self.strike_at(idx, t_pos);
             return;
         }

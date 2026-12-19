@@ -60,12 +60,9 @@ pub enum Payload {
     BattleDefend,
     /// Quick resolve the rest of the battle with the greedy bot.
     BattleAuto,
-    /// Pushed when a walk reaches a defender: the battle opens on `battle`.
-    BattleStarted {
-        battle: BattleView,
-        events: Vec<Event>,
-    },
-    /// State push after create/join/intents/timer expiry, with the events that caused it.
+    /// State push after create/join/intents/timer expiry, with the events that
+    /// caused it. Battle startup is NOT a separate message: when a walk reaches a
+    /// defender, the next Snapshot carries `battle` = Some(...) (issue #13).
     Snapshot {
         view: MatchView,
         #[serde(default)]

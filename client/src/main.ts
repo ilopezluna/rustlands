@@ -146,7 +146,8 @@ function hexAt(worldX: number, worldY: number): Hex | null {
 }
 
 function actingStack(b: BattleView): BattleView["stacks"][number] | null {
-  return (b.stacks.find((s) => s.kind === b.acting && s.count > 0) ?? null);
+  // Identity is kind+side: two armies may field the same unit kind (hero vs hero).
+  return b.stacks.find((s) => s.kind === b.acting && s.side === b.acting_side && s.count > 0) ?? null;
 }
 
 class GameScene extends Phaser.Scene {
@@ -177,6 +178,7 @@ function battleClick(b: BattleView, wx: number, wy: number): void {
   const hex = hexAt(wx, wy);
   const actor = actingStack(b);
   if (!hex || !actor) return;
+  if (hex.col === actor.pos.col && hex.row === actor.pos.row) return; // own hex: no-op
   const target = b.stacks.find((s) => s.pos.col === hex.col && s.pos.row === hex.row && s.side !== actor.side && s.count > 0);
   if (target) {
     const dist = hexDistance(actor.pos, { col: hex.col, row: hex.row });

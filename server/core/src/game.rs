@@ -447,9 +447,10 @@ impl Match {
         let mut steps: Vec<Pos> = vec![];
         for to in path {
             // M2: reaching a defender stops the walk and opens a tactical battle
-            // (the transport builds it). Movement points stay untouched for the
-            // walk that ends here; they only burn when the hero completes a move.
+            // (the transport builds it). The steps walked until the defender count:
+            // they are deducted from the hero's movement points now.
             if self.neutrals.iter().any(|n| n.pos == to) {
+                self.hero_mut(name).movement_points = mp - steps.len() as u16;
                 events.push(Event::EncounterPending {
                     pos: to,
                     kind: EncounterKind::NeutralStack,
@@ -463,6 +464,7 @@ impl Match {
                 .find(|h| h.pos == to)
                 .map(|h| h.owner);
             if defender.is_some() && defender != Some(owner) {
+                self.hero_mut(name).movement_points = mp - steps.len() as u16;
                 events.push(Event::EncounterPending {
                     pos: to,
                     kind: EncounterKind::EnemyHero,
@@ -536,6 +538,15 @@ impl Match {
     /// Battle aftermath — the transport calls these when a tactical battle ends.
     pub fn finish_move(&mut self, hero: &str, pos: Pos) {
         self.hero_mut(hero).pos = pos;
+    }
+
+    /// Stores a player's surviving army size after a battle aftermath.
+    pub fn set_army_count(&mut self, player_id: u8, count: u16) {
+        if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
+            if let Some(h) = p.hero.as_mut() {
+                h.army_count = count;
+            }
+        }
     }
 
     pub fn remove_neutral_at(&mut self, pos: Pos) {

@@ -417,6 +417,37 @@ async fn encounter_pending(w: &mut GameWorld, x: u8, y: u8) {
     )));
 }
 
+#[then("the encounter kind is enemy hero")]
+async fn encounter_kind_enemy_hero(w: &mut GameWorld) {
+    let events = w.last.as_ref().unwrap().as_ref().unwrap();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::EncounterPending {
+            kind: rustlands_core::game::EncounterKind::EnemyHero,
+            ..
+        }
+    )));
+}
+
+#[then(regex = r#""(\w+?)" have some hit points lost"#)]
+async fn hp_lost_to_retaliation(w: &mut GameWorld, word: String) {
+    let kind = rustlands_core::battle::unit_kind(&word).kind;
+    let s = w
+        .battle
+        .as_ref()
+        .unwrap()
+        .stacks
+        .iter()
+        .find(|s| s.unit.kind == kind)
+        .unwrap();
+    assert!(
+        s.pool < s.count as u64 * s.unit.hp as u64,
+        "no hit points lost (pool {} = full health for {} units)",
+        s.pool,
+        s.count
+    );
+}
+
 #[tokio::main]
 async fn main() {
     GameWorld::cucumber()

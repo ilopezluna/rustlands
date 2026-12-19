@@ -7,6 +7,7 @@ Feature: Melee strikes and retaliation
     Then "raiders" have 3 units left
     And "raiders" have already retaliated this round
     And "riflemen" have 10 units left
+    And "riflemen" have some hit points lost
 
   Scenario: No second retaliation within the same round (engine-level)
     Given a battle with attacker stacks "10 riflemen" and defender stacks "5 raiders"
@@ -17,3 +18,4 @@ Feature: Melee strikes and retaliation
     Then "raiders" have 1 unit left
     And "raiders" have not retaliated again
     And "riflemen" have 10 units left
+    And "riflemen" have some hit points lost
