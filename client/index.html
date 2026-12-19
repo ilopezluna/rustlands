@@ -14,7 +14,8 @@
   </head>
   <body>
     <div id="hud">
-      <button id="createBtn" title="Open a match and wait for player 2">New match</button>
+      <label title="Player 2 is the server's bot — nobody joins the seat"><input type="checkbox" id="botToggle" style="vertical-align:middle" /> vs bot</label>
+      <button id="createBtn" title="Open a match and wait for player 2 (a bot when 'vs bot' is checked)">New match</button>
       <input id="matchId" placeholder="match id to join" />
       <button id="joinBtn">Join</button>
       <button id="endBtn" title="Pass your turn to the next player">End turn</button>

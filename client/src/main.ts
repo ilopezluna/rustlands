@@ -69,6 +69,7 @@ const state = {
   shootMode: false,
   townClosed: true,
   receivedAt: 0,
+  botMatch: false,
 };
 
 function log(text: string): void {
@@ -84,7 +85,10 @@ function hud(): string {
   if (state.battle) return battleHud();
   const v = state.view;
   if (!v) return "waiting for a match…";
-  const turn = v.current_player === v.you ? "YOUR TURN" : `p${v.current_player}'s turn`;
+  const turn =
+    v.current_player === v.you
+      ? "YOUR TURN"
+      : `p${v.current_player}${state.botMatch && v.current_player === 2 ? " (AI)" : ""}'s turn`;
   const left = Math.floor(Math.max(0, state.receivedAt + v.turn_seconds * 1000 - Date.now()) / 1000);
   const me = v.players.find((p) => p.id === v.you) ?? null;
   const army = me?.hero?.army.map((s) => `${s.count} ${s.kind.slice(0, 3)}`).join(" · ") ?? "";
@@ -419,7 +423,10 @@ function startMatch(create: boolean): void {
   if (state.matchId) return log("already in a match");
   if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return log("ws not open");
   if (create) {
-    send({ type: "create", turn_seconds: 60 });
+    const bot = (document.getElementById("botToggle") as HTMLInputElement).checked;
+    state.botMatch = bot;
+    send({ type: "create", turn_seconds: 60, bot });
+    if (bot) log("match opened vs bot — player 2 is the AI");
   } else {
     const id = (document.getElementById("matchId") as HTMLInputElement).value.trim();
     if (!id) return log("type a match id to join");
