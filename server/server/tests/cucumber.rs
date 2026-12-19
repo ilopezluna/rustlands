@@ -96,6 +96,10 @@ pub struct WSWorld {
     last_battle_none: bool,
     last_view: Option<MatchView>,
     last_pong: bool,
+    match_id: Option<String>,
+    bot: bool,
+    last_join_error: bool,
+    last_battle_seen: bool,
 }
 
 /// Sends on the party whose step text names it — no silent defaults.
@@ -144,9 +148,10 @@ async fn pong(w: &mut WSWorld) {
 async fn live_match(w: &mut WSWorld, turn_seconds: u16) {
     running_server(w).await;
     let creator = connect_party(w).await;
-    creator.send(&Payload::Create { turn_seconds }).await;
+    creator.send(&Payload::Create { turn_seconds, bot: false }).await;
     match creator.recv(Duration::from_secs(2)).await {
         Some(Payload::Created { match_id, .. }) => {
+            w.match_id = Some(match_id.clone());
             let joiner = connect_party(w).await;
             joiner.send(&Payload::Join { match_id }).await;
             match joiner.recv(Duration::from_secs(2)).await {
@@ -361,7 +366,6 @@ async fn wait_stateless_snapshot(w: &mut WSWorld, player: u8) {
     if let Some(Payload::Snapshot { view, .. }) = stale {
         w.last_view = Some(view);
     }
-    let _ = player;
 }
 
 #[then(regex = r#"the snapshot lists player (\d+)'s town as "([^"]+?)""#)]
@@ -398,6 +402,94 @@ async fn stock_wire(w: &mut WSWorld, player: u8, scrap: u16, cells: u16) {
     let v = w.last_view.as_ref().unwrap();
     let me = v.players.iter().find(|p| p.id == player).unwrap();
     assert_eq!((me.scrap, me.cells), (scrap, cells));
+}
+
+/// bot-over-wire.feature
+#[given(regex = r#"a live bot match with a (\d+)-second per-turn timer"#)]
+async fn live_bot_match(w: &mut WSWorld, turn_seconds: u16) {
+    running_server(w).await;
+    let creator = connect_party(w).await;
+    creator.send(&Payload::Create { turn_seconds, bot: true }).await;
+    match creator.recv(Duration::from_secs(2)).await {
+        Some(Payload::Created { match_id, .. }) => {
+            w.match_id = Some(match_id);
+            w.bot = true;
+            w.creator = Some(creator);
+        }
+        other => panic!("expected Created, got {other:?}"),
+    }
+}
+
+/// Reads queued snapshots after a turn end; the LAST one is the settled state
+/// (for bot matches the bot's own turn follows the human's EndTurn).
+#[when("player 1 ends their turn")]
+async fn ends_turn_wire(w: &mut WSWorld) {
+    let party = party_of(1, &w.creator, &w.joiner);
+    party.send(&Payload::EndTurn).await;
+    let mut views = vec![];
+    let mut battle_seen = false;
+    for _ in 0..5 {
+        match party.recv(Duration::from_secs(2)).await {
+            Some(Payload::Snapshot { view, battle, .. }) => {
+                if battle.is_some() {
+                    battle_seen = true;
+                }
+                views.push(view);
+            }
+            Some(_) => {}
+            None => break, // inbox drained
+        }
+    }
+    w.views = views.clone();
+    w.last_view = views.last().cloned();
+    w.last_battle_seen = battle_seen;
+}
+
+#[then(regex = r#"player (\d+)'s hero has moved off \((\d+),(\d+)\)"#)]
+async fn hero_moved_off(w: &mut WSWorld, player: u8, x: u8, y: u8) {
+    let v = w.last_view.as_ref().expect("no snapshot after the end of the turn");
+    let hero = v
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .expect("player in view")
+        .hero
+        .as_ref()
+        .expect("hero alive");
+    assert!(
+        !(hero.pos.x == x && hero.pos.y == y),
+        "hero still standing at ({x},{y})"
+    );
+}
+
+#[then("the snapshot carries no running battle")]
+async fn no_running_battle(w: &mut WSWorld) {
+    assert!(
+        !w.last_battle_seen,
+        "a battle was attached to a snapshot after the end of the turn"
+    );
+}
+
+#[when("another client tries to join")]
+async fn another_joins(w: &mut WSWorld) {
+    let joiner = connect_party(w).await;
+    joiner
+        .send(&Payload::Join {
+            match_id: w.match_id.clone().expect("a match to join"),
+        })
+        .await;
+    w.last_join_error = matches!(
+        joiner.recv(Duration::from_secs(2)).await,
+        Some(Payload::Error { .. })
+    );
+}
+
+#[then("the join is rejected")]
+async fn join_rejected(w: &mut WSWorld) {
+    assert!(
+        w.last_join_error,
+        "the bot's seat was handed to a live client"
+    );
 }
 
 #[tokio::main]
