@@ -73,9 +73,19 @@ async fn rejected(w: &mut GameWorld) {
 }
 
 #[given(regex = r#"player (\d+) has 0 of each resource"#)]
-async fn player_starts_flat(_w: &mut GameWorld, player: u8) {
-    // Match::new_two_players() starts every stock at zero; nothing to reset.
-    let _ = player;
+async fn player_starts_flat(w: &mut GameWorld, player: u8) {
+    // Must be a real reset: live matches seed the stocks (500s/400c/100com).
+    let p = w
+        .game
+        .as_mut()
+        .unwrap()
+        .players
+        .iter_mut()
+        .find(|p| p.id == player)
+        .unwrap();
+    p.scrap = 0;
+    p.cells = 0;
+    p.components = 0;
 }
 
 fn resource_word(word: &str) -> Resource {

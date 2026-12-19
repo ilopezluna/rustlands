@@ -149,46 +149,31 @@ async fn live_match(w: &mut WSWorld, turn_seconds: u16) {
     }
 }
 
-#[when("the timer for player 1 expires")]
-async fn wait_expiry(w: &mut WSWorld) {
-    // Sleep past the first forced EndTurn (deadline ≈ turn, sweep every 250ms) but well
-    // before the second sweep resets the turn — the stale-move margin keeps this >1s.
-    tokio::time::sleep(Duration::from_millis(3000)).await;
-    let mut views = vec![];
-    if let Some(creator) = &w.creator {
-        while let Some(payload) = creator
-            .recv_where(Duration::from_millis(600), |p| {
-                matches!(p, Payload::Snapshot { .. })
-            })
-            .await
-        {
-            if let Payload::Snapshot { view, .. } = payload {
-                views.push(view);
-            }
-        }
-    }
-    w.views = views;
-    if w.views.is_empty() {
-        panic!("no snapshot arrived after expiry");
-    }
-}
-
-#[then("no more move intents from player 1 are accepted")]
-async fn stale_intent_rejected(w: &mut WSWorld) {
+#[when("the turn deadline passes and an intent lands")]
+async fn turn_deadline_passes(w: &mut WSWorld) {
+    // Deterministic race-free on PATH B: the move intent below arrives after the
+    // deadline, so the transport's deadline catch-up advances the turn (that is
+    // exactly the path being verified) and p2's gate then rejects the stale move.
+    tokio::time::sleep(Duration::from_millis(1400)).await;
     let creator = w.creator.as_ref().unwrap();
     creator
         .send(&Payload::Move {
             dest: rustlands_core::game::Pos { x: 0, y: 1 },
         })
         .await;
-    match creator
-        .recv_where(Duration::from_secs(2), |p| {
-            matches!(p, Payload::Error { .. })
-        })
-        .await
-    {
-        Some(Payload::Error { .. }) => {}
-        other => panic!("expected Error for a stale intent, got {other:?}"),
+    let mut views = vec![];
+    let mut error = false;
+    for _ in 0..10 {
+        match creator.recv(Duration::from_secs(1)).await {
+            Some(Payload::Snapshot { view, .. }) => views.push(view),
+            Some(Payload::Error { .. }) => error = true,
+            Some(_) => {}
+            None => continue,
+        }
+    }
+    w.views = views;
+    if !error {
+        panic!("no Error reply to the move sent past the deadline (catch-up did not reject it)");
     }
 }
 

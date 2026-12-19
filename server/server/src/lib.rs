@@ -311,7 +311,6 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
         let bs = lm.battle.as_mut().unwrap();
         let front_idx = bs.battle.queue[0];
         let front_side = bs.battle.stacks[front_idx].side;
-        let front_kind: String = bs.battle.stacks[front_idx].unit.kind.to_string();
         let my_side = if bs.attacker_player == my_player {
             0
         } else {
@@ -322,24 +321,18 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
         }
         let b = &mut bs.battle;
         let is_wait = matches!(payload, Payload::BattleWait);
-        let is_defend = matches!(payload, Payload::BattleDefend);
         // BattleShoot must go through the checked `shoot` (ranged-only, must-melee
         // when an enemy is adjacent); strike_and move are checked in their *_at forms.
         let res = match payload {
             Payload::BattleMove { dest } => b.walk_at(front_idx, dest),
             Payload::BattleStrike { target } => b.strike_at(front_idx, target),
-            Payload::BattleShoot { target } => b.shoot(&front_kind, target),
+            Payload::BattleShoot { target } => b.shoot_at(front_idx, target),
             Payload::BattleWait => Ok(()),
             Payload::BattleDefend => b.defend_at(front_idx),
             _ => Ok(()),
         };
         if let Err(reject) = res {
             return Some(error(&format!("{reject:?}")));
-        }
-        // Any action other than defend wipes the stack's defense bonus; defend's
-        // own bonus survives until the stack's next real action, even over rounds.
-        if !is_defend && !is_wait {
-            b.stacks[front_idx].defending = false;
         }
         if is_wait {
             // Wait requeues the acting stack itself — advancing would eat the

@@ -318,7 +318,8 @@ impl Battle {
         self.walk_at(idx, dest)
     }
 
-    /// Melee strike by acting-stack index (the battle loop uses this).
+    /// Melee strike by acting-stack index (the battle loop uses this). The actor's
+    /// defending bonus expires with its action — cleared only on success.
     pub fn strike_at(&mut self, actor_idx: usize, target: Hex) -> Result<(), BattleReject> {
         let (a_pos, a_stats) = {
             let a = &self.stacks[actor_idx];
@@ -358,12 +359,30 @@ impl Battle {
             actor.pool -= actor.pool.min(a_hit);
             actor.count = actor.pool.div_ceil(actor.unit.hp as u64) as u16;
         }
+        self.stacks[actor_idx].defending = false;
         Ok(())
     }
 
     /// Ranged shot by acting-stack index (no adjacency requirement, no retaliation).
+    /// Ranged shot by acting-stack index. The ranged-only and must-melee checks
+    /// live here (per-actor), so any dispatcher gets the same guard rails. The
+    /// defending bonus clears only on a successful shot.
     pub fn shoot_at(&mut self, actor_idx: usize, target: Hex) -> Result<(), BattleReject> {
-        let a_stats = self.stacks[actor_idx].unit;
+        let (a_pos, a_side, a_stats) = {
+            let a = &self.stacks[actor_idx];
+            (a.pos, a.side, a.unit)
+        };
+        if !a_stats.ranged {
+            return Err(BattleReject::NotRanged);
+        }
+        let adjacent = hex_neighbors(a_pos);
+        let has_adjacent_enemy = self
+            .stacks
+            .iter()
+            .any(|s| s.count > 0 && s.side != a_side && adjacent.contains(&s.pos));
+        if has_adjacent_enemy {
+            return Err(BattleReject::MustMelee);
+        }
         let d_idx = self
             .stacks
             .iter()
@@ -383,11 +402,14 @@ impl Battle {
         let defender = &mut self.stacks[d_idx];
         defender.pool -= defender.pool.min(d_hit);
         defender.count = defender.pool.div_ceil(defender.unit.hp as u64) as u16;
+        self.stacks[actor_idx].defending = false;
         Ok(())
     }
 
-    /// A stack walks up to its speed toward `dest` (occupants block the path).
+    /// A stack walks up to its speed toward `dest`; the actor's defending bonus
+    /// expires with the move.
     pub fn walk_at(&mut self, actor_idx: usize, dest: Hex) -> Result<(), BattleReject> {
+        self.stacks[actor_idx].defending = false;
         let (from, speed) = {
             let s = &self.stacks[actor_idx];
             (s.pos, s.unit.speed)
@@ -407,6 +429,7 @@ impl Battle {
         for step in path {
             s.pos = step;
         }
+        s.defending = false;
         Ok(())
     }
 
