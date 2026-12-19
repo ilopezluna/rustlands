@@ -266,8 +266,15 @@ fn handle_intent(
 }
 
 /// Town intents (build, recruit): gated by the core turn check; allowed while a
-/// battle runs (the battle state never touches towns).
+/// battle runs (the battle state never touches towns). Expired turns advance
+/// first, exactly like adventure intents.
 fn handle_town(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<Envelope> {
+    if lm.battle.is_none() && lm.game.winner.is_none() && Instant::now() >= lm.deadline {
+        if let Ok(events) = lm.game.apply(Intent::EndTurn) {
+            lm.deadline = Instant::now() + Duration::from_secs(lm.turn_seconds.max(1) as u64);
+            broadcast(lm, events);
+        }
+    }
     let res = match payload {
         Payload::Build { building } => lm.game.build(my_player, &building),
         Payload::Recruit { unit, count } => lm.game.recruit(my_player, &unit, count),

@@ -530,6 +530,18 @@ async fn army_reads(w: &mut GameWorld, name: String, expected: String) {
     assert_eq!(got, expected);
 }
 
+#[then("the move fails as the enemy town")]
+async fn move_fails_enemy_town(w: &mut GameWorld) {
+    let last = w
+        .last
+        .as_ref()
+        .expect("the move step should have run and stored its result");
+    assert!(
+        matches!(last, Err(rustlands_core::game::Reject::EnemyTown)),
+        "expected an EnemyTown rejection, got {last:?}"
+    );
+}
+
 #[when(regex = r#"player (\d+) (?:builds|tries to build) the ([a-z_]+)$"#)]
 async fn build_building(w: &mut GameWorld, player: u8, building: String) {
     let res = w.game.as_mut().unwrap().build(player, &building);

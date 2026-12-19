@@ -10,7 +10,8 @@ Feature: Towns anchor each player's economy
     When "Ash" moves onto (0,0)
     Then the army of "Ash" reads "10 riflemen; 8 raiders"
 
-  Scenario: The enemy town tile cannot be entered
+  Scenario: The enemy town tile cannot be entered, even when adjacent
     Given a 16x16 square-tile map
+    And hero "Ash" at (14,15) with 10 movement points
     When "Ash" tries to move onto (15,15)
-    Then the move is rejected
+    Then the move fails as the enemy town

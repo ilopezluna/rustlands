@@ -112,9 +112,12 @@ pub struct Town {
 
 impl Town {
     pub fn add_to_garrison(&mut self, unit_kind: &str, count: u16) {
+        if count == 0 {
+            return; // zero-count requests must not create phantom stacks
+        }
         let unit = crate::battle::unit_kind(unit_kind);
         if let Some(e) = self.garrison.iter_mut().find(|e| e.unit.kind == unit.kind) {
-            e.count += count;
+            e.count = e.count.saturating_add(count); // a stack caps at 65,535 units
         } else {
             self.garrison.push(HeroStack { unit, count });
         }
@@ -202,6 +205,7 @@ pub enum Reject {
     EnemyTown,
     NotEnoughMovement,
     UnknownBuilding,
+    AlreadyBuilt,
     MissingPrerequisite,
     NotEnoughResources,
     UnknownUnit,
@@ -572,7 +576,13 @@ impl Match {
                 }
             }
         }
-        // M3: the enemy town is unnenterable territory this milestone (issue #17).
+        // M3: the enemy town is unnenterable territory this milestone (issue #17) —
+        // not even as an intermediate stop on a longer route.
+        for t in &self.towns {
+            if t.owner != owner && t.pos != from {
+                blocked.push(t.pos);
+            }
+        }
         if self
             .towns
             .iter()
@@ -776,6 +786,9 @@ impl Match {
 
     /// Builds a town building once, spending the full price (issue #18).
     pub fn build(&mut self, player_id: u8, building: &str) -> Result<(), Reject> {
+        if self.winner.is_some() {
+            return Err(Reject::GameOver);
+        }
         if self.current_player() != player_id {
             return Err(Reject::NotYourTurn);
         }
@@ -793,7 +806,7 @@ impl Match {
             }
         }
         if town.buildings.contains(&building) {
-            return Err(Reject::UnknownBuilding); // already built — there is one of each
+            return Err(Reject::AlreadyBuilt); // a retry of a finished build
         }
         if !Self::afford(
             self.players.iter().find(|p| p.id == player_id).unwrap(),
@@ -818,6 +831,9 @@ impl Match {
 
     /// Recruits `count` units into the town garrison (cost from the player's cells).
     pub fn recruit(&mut self, player_id: u8, unit_kind: &str, count: u16) -> Result<(), Reject> {
+        if self.winner.is_some() {
+            return Err(Reject::GameOver);
+        }
         if self.current_player() != player_id {
             return Err(Reject::NotYourTurn);
         }
@@ -826,6 +842,10 @@ impl Match {
             "archers" => (60u16, "archery_range"),
             _ => return Err(Reject::UnknownUnit),
         };
+        // Reject totals the u16 bill cannot represent at full price.
+        if u32::from(price) * u32::from(count) > u32::from(u16::MAX) {
+            return Err(Reject::NotEnoughResources);
+        }
         let town = self
             .towns
             .iter_mut()

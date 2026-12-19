@@ -148,7 +148,10 @@ function myTown(): View["towns"][number] | null {
 function townPanelRender(): void {
   const panel = document.getElementById("townPanel")!;
   const town = myTown();
-  if (!town || state.townClosed) {
+  const meP = state.view?.players.find((p) => p.id === state.view!.you) ?? null;
+  const inTown =
+    !!meP?.hero && !!town && meP.hero.pos.x === town.pos.x && meP.hero.pos.y === town.pos.y;
+  if (!town || state.townClosed || !inTown) {
     panel.style.display = "none";
     return;
   }
