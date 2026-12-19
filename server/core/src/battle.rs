@@ -152,11 +152,13 @@ impl Battle {
     pub fn new(attacker: Vec<(u16, Unit)>, defender: Vec<(u16, Unit)>) -> Self {
         let mut stacks = vec![];
         for (side, army) in [(0u8, &attacker), (1u8, &defender)] {
-            // Issue #10 caps deployed armies at 7 slots.
-            let deployed = &army[..army.len().min(7)];
+            // Issue #10: up to 7 slots, deployed speed desc within the edge column.
+            let mut deployed: Vec<&(u16, Unit)> = army.iter().collect();
+            deployed.sort_by_key(|(_, unit)| std::cmp::Reverse(unit.speed));
+            deployed.truncate(7);
             let n = deployed.len() as i32;
             let col = if side == 0 { 0 } else { BATTLE_COLS - 1 };
-            for (i, (count, unit)) in deployed.iter().enumerate() {
+            for (i, (count, unit)) in deployed.into_iter().enumerate() {
                 let dy = i as i32 - (n - 1) / 2;
                 let row = 5 + dy;
                 stacks.push(BattleStack {
@@ -173,7 +175,9 @@ impl Battle {
                 });
             }
         }
-        let mut order: Vec<usize> = (0..stacks.len()).collect();
+        let mut order: Vec<usize> = (0..stacks.len())
+            .filter(|&i| stacks[i].count > 0) // dead stacks never occupy a queue slot
+            .collect();
         order.sort_by_key(|&i| std::cmp::Reverse(stacks[i].unit.speed));
         // Stable sort keeps attacker stacks (lower index) ahead on equal speed.
         Self {
