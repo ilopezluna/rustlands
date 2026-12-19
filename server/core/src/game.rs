@@ -87,6 +87,10 @@ pub struct Hero {
     pub pos: Pos,
     pub movement_points: u16,
     pub army: Vec<HeroStack>,
+    /// Battle wins: +1 XP per 10 hit points the loser deployed (issue #38).
+    pub xp: u64,
+    /// 1, +1 per threshold crossed; each level grants +1/+1 to the hero's stacks.
+    pub level: u16,
 }
 
 #[derive(Debug, Clone)]
@@ -169,6 +173,11 @@ pub enum Event {
     },
     PlayerEliminated {
         player: u8,
+    },
+    /// A hero crossed a level threshold (issue #38).
+    HeroLeveledUp {
+        hero: String,
+        level: u16,
     },
     MovementReset,
     TurnStarted {
@@ -257,6 +266,15 @@ pub struct Match {
     pub winner: Option<u8>,
 }
 
+/// Level thresholds for hero XP: cumulative 50 x triangular (50, 150, 300...).
+fn level_for_xp(xp: u64) -> u16 {
+    let mut level = 1u64;
+    while xp >= 50 * level * (level + 1) / 2 && level < 30 {
+        level += 1;
+    }
+    level as u16
+}
+
 /// Serializable projection of a match, personalized per receiving player (`you`).
 /// The transport computes countdowns from `turn_seconds`; wall time stays out of the core.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -303,6 +321,9 @@ pub struct HeroView {
     pub pos: Pos,
     pub movement_points: u16,
     pub army: Vec<HeroStackView>,
+    /// Battle-won experience (1 per 10 loser pool) and the current level.
+    pub level: u16,
+    pub xp: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -366,6 +387,8 @@ impl Match {
                 unit: RIFLEMAN,
                 count: 10,
             }],
+            xp: 0,
+            level: 1,
         };
         Self {
             players: vec![
@@ -504,6 +527,8 @@ impl Match {
                         name: h.name.clone(),
                         pos: h.pos,
                         movement_points: h.movement_points,
+                        level: h.level,
+                        xp: h.xp,
                         army: h
                             .army
                             .iter()
@@ -865,6 +890,31 @@ impl Match {
         Self::pay(player, &[(Resource::Cells, total)]);
         town.add_to_garrison(unit_kind, count);
         Ok(())
+    }
+
+    /// Awards a battle winner's hero XP: one point per 10 hit points the loser
+    /// deployed. Level thresholds are 50 x triangular (50, 150, 300); every
+    /// level grants +1/+1 to the hero's stacks (issue #38).
+    pub fn award_xp(&mut self, player_id: u8, dead_pool: u64) -> Vec<Event> {
+        let mut events = vec![];
+        let Some(hero) = self
+            .players
+            .iter_mut()
+            .find(|p| p.id == player_id)
+            .and_then(|p| p.hero.as_mut())
+        else {
+            return events;
+        };
+        hero.xp += dead_pool / 10;
+        let next = level_for_xp(hero.xp);
+        if next > hero.level {
+            hero.level = next;
+            events.push(Event::HeroLeveledUp {
+                hero: hero.name.clone(),
+                level: next,
+            });
+        }
+        events
     }
 
     /// Removes the hero of `player_id` (it lost a battle) and applies elimination.

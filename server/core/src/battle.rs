@@ -150,6 +150,8 @@ pub struct Battle {
     pub queue: Vec<usize>,
     pub round: u32,
     pub winner: Option<u8>, // side
+    /// (attack, defense) bonus per side from a participating hero's level.
+    pub hero_stats: [(i32, i32); 2],
 }
 
 impl Battle {
@@ -193,7 +195,14 @@ impl Battle {
             queue: order,
             round: 1,
             winner: None,
+            hero_stats: [(0, 0), (0, 0)],
         }
+    }
+
+    /// Applies a side's hero level: +1/+1 per level past 1 (issue #38).
+    pub fn set_hero_level(&mut self, side: u8, level: u16) {
+        let bonus = i32::from(level.min(30).saturating_sub(1));
+        self.hero_stats[(side as usize).min(1)] = (bonus, bonus);
     }
 
     /// Serializable snapshot for a receiving side.
@@ -347,12 +356,13 @@ impl Battle {
         if hex_distance(a_pos, target) != 1 {
             return Err(BattleReject::NotAdjacent);
         }
-        let coeff = |diff: i32| (100 + 5 * diff).max(10) as u64;
-        let defense_eff =
-            self.stacks[d_idx].unit.defense + if self.stacks[d_idx].defending { 3 } else { 0 };
+        let defense_eff = self.defense_used(&self.stacks[d_idx]);
         let d_hit = self.stacks[actor_idx].count as u64
             * u64::from(a_stats.damage)
-            * coeff(a_stats.attack as i32 - defense_eff as i32)
+            * Self::coeff(
+                i32::from(a_stats.attack) + self.hero_stats[self.stacks[actor_idx].side as usize].0
+                    - defense_eff,
+            )
             / 100;
         let defender = &mut self.stacks[d_idx];
         defender.pool -= defender.pool.min(d_hit);
@@ -363,7 +373,10 @@ impl Battle {
             let alive = defender.pool.div_ceil(defender.unit.hp as u64);
             let a_hit = alive
                 * u64::from(defender.unit.damage)
-                * coeff(defender.unit.attack as i32 - a_stats.defense as i32)
+                * Self::coeff(
+                    self.attack_used(&self.stacks[d_idx])
+                        - self.defense_used(&self.stacks[actor_idx]),
+                )
                 / 100;
             let actor = &mut self.stacks[actor_idx];
             actor.pool -= actor.pool.min(a_hit);
@@ -371,6 +384,23 @@ impl Battle {
         }
         self.stacks[actor_idx].defending = false;
         Ok(())
+    }
+
+    /// coeff formula: 100 + 5 x (attack - defense), clamped to 10%.
+    fn coeff(diff: i32) -> u64 {
+        (100 + 5 * diff).max(10) as u64
+    }
+
+    /// A stack's attack including its side's hero bonus.
+    fn attack_used(&self, stack: &BattleStack) -> i32 {
+        i32::from(stack.unit.attack) + self.hero_stats[stack.side as usize].0
+    }
+
+    /// A stack's defense including its side's hero bonus and the defend mark.
+    fn defense_used(&self, stack: &BattleStack) -> i32 {
+        i32::from(stack.unit.defense)
+            + self.hero_stats[stack.side as usize].1
+            + if stack.defending { 3 } else { 0 }
     }
 
     /// Ranged shot by acting-stack index (no adjacency requirement, no retaliation).
@@ -402,12 +432,10 @@ impl Battle {
             // Friendly fire is not a thing — the target must be the other side.
             return Err(BattleReject::NotEnemy);
         }
-        let coeff = |diff: i32| (100 + 5 * diff).max(10) as u64;
-        let defense_eff =
-            self.stacks[d_idx].unit.defense + if self.stacks[d_idx].defending { 3 } else { 0 };
+        let defense_eff = self.defense_used(&self.stacks[d_idx]);
         let d_hit = self.stacks[actor_idx].count as u64
             * u64::from(a_stats.damage)
-            * coeff(a_stats.attack as i32 - defense_eff as i32)
+            * Self::coeff(self.attack_used(&self.stacks[actor_idx]) - defense_eff)
             / 100;
         let defender = &mut self.stacks[d_idx];
         defender.pool -= defender.pool.min(d_hit);

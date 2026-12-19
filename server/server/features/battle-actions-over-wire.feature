@@ -51,3 +51,4 @@ Feature: The five manual battle actions over the WebSocket
     When player 1 battle-strikes at (0,4)
     Then the snapshot carries no running battle
     And player 1's hero is still at (5,2)
+    And player 1's hero is on 4 XP
