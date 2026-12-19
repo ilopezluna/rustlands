@@ -149,24 +149,31 @@ async fn live_match(w: &mut WSWorld, turn_seconds: u16) {
     }
 }
 
-#[when("the turn deadline passes without intents")]
+#[when("the turn deadline passes and an intent lands")]
 async fn turn_deadline_passes(w: &mut WSWorld) {
-    // Deterministic race-free: sleep past the deadline so the sweep's forced
-    // EndTurn lands, then read a bounded number of snapshots (a `wait-for-None`
-    // loop never ends with a 1s timer: the sweep keeps broadcasting).
+    // Deterministic race-free on PATH B: the move intent below arrives after the
+    // deadline, so the transport's deadline catch-up advances the turn (that is
+    // exactly the path being verified) and p2's gate then rejects the stale move.
     tokio::time::sleep(Duration::from_millis(1400)).await;
     let creator = w.creator.as_ref().unwrap();
+    creator
+        .send(&Payload::Move {
+            dest: rustlands_core::game::Pos { x: 0, y: 1 },
+        })
+        .await;
     let mut views = vec![];
-    for _ in 0..8 {
+    let mut error = false;
+    for _ in 0..10 {
         match creator.recv(Duration::from_millis(500)).await {
             Some(Payload::Snapshot { view, .. }) => views.push(view),
+            Some(Payload::Error { .. }) => error = true,
             Some(_) => {}
             None => continue,
         }
     }
     w.views = views;
-    if w.views.is_empty() {
-        panic!("no snapshot arrived after the deadline");
+    if !error {
+        panic!("no Error reply to the move sent past the deadline (catch-up did not reject it)");
     }
 }
 

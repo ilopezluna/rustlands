@@ -311,7 +311,6 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
         let bs = lm.battle.as_mut().unwrap();
         let front_idx = bs.battle.queue[0];
         let front_side = bs.battle.stacks[front_idx].side;
-        let front_kind: String = bs.battle.stacks[front_idx].unit.kind.to_string();
         let my_side = if bs.attacker_player == my_player {
             0
         } else {
@@ -327,7 +326,7 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
         let res = match payload {
             Payload::BattleMove { dest } => b.walk_at(front_idx, dest),
             Payload::BattleStrike { target } => b.strike_at(front_idx, target),
-            Payload::BattleShoot { target } => b.shoot(&front_kind, target),
+            Payload::BattleShoot { target } => b.shoot_at(front_idx, target),
             Payload::BattleWait => Ok(()),
             Payload::BattleDefend => b.defend_at(front_idx),
             _ => Ok(()),
