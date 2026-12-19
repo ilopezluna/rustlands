@@ -8,7 +8,7 @@ Feature: The five manual battle actions over the WebSocket
     Given a live match with a 60-second per-turn timer
     When player 1 walks onto the seeded neutral at (5,2)
     When player 1 battle-moves to (1,4)
-    Then the acting stack stands at (1,4)
+    Then the stack that acted stands at (1,4)
     And the acting stack is "archers"
 
   Scenario: BattleShoot fires from range
@@ -33,7 +33,7 @@ Feature: The five manual battle actions over the WebSocket
     When player 1 battle-moves to (1,4)
     When player 1 battle-shoots at (10,5)
     When player 1 battle-defends
-    Then the stack at (1,4) carries the defend flag
+    Then the stack that acted carries the defend flag
     And the acting stack is "archers"
 
   Scenario: BattleStrike lands when adjacent and settles the battle

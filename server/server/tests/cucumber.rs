@@ -101,6 +101,7 @@ pub struct WSWorld {
     last_join_error: bool,
     last_battle_seen: bool,
     last_error: Option<String>,
+    last_acting: Option<String>,
 }
 
 /// Sends on the party whose step text names it — no silent defaults.
@@ -589,6 +590,7 @@ async fn join_rejected(w: &mut WSWorld) {
 /// auto-played side), battle attached or settled.
 #[when(regex = r#"player (\d+) battle-moves to \((\d+),(\d+)\)"#)]
 async fn battle_move_wire(w: &mut WSWorld, player: u8, col: u8, row: u8) {
+    w.last_acting = w.battle_view.as_ref().and_then(|bv| bv.acting.clone());
     let party = party_of(player, &w.creator, &w.joiner);
     party
         .send(&Payload::BattleMove {
@@ -630,6 +632,7 @@ async fn battle_wait_wire(w: &mut WSWorld) {
 
 #[when("player 1 battle-defends")]
 async fn battle_defend_wire(w: &mut WSWorld) {
+    w.last_acting = w.battle_view.as_ref().and_then(|bv| bv.acting.clone());
     party_of(1, &w.creator, &w.joiner)
         .send(&Payload::BattleDefend)
         .await;
@@ -654,19 +657,35 @@ async fn drain_battle_snapshots(w: &mut WSWorld, player: u8) {
             None => break, // inbox drained
         }
     }
+    // The deadline is a bound, never evidence: every action MUST be answered.
+    assert!(
+        !views.is_empty(),
+        "no snapshot responded to the battle action in time"
+    );
     w.views = views.clone();
     w.last_view = views.last().cloned();
     w.last_battle_seen = last_battle_seen;
 }
 
-#[then(regex = r#"the acting stack stands at \((\d+),(\d+)\)"#)]
-async fn acting_stands_at(w: &mut WSWorld, col: u8, row: u8) {
+#[then(regex = r#"the stack that acted stands at \((\d+),(\d+)\)"#)]
+async fn acted_stack_stands(w: &mut WSWorld, col: u8, row: u8) {
     let bv = w.battle_view.as_ref().expect("no battle view captured");
+    let kind = w.last_acting.clone().expect("a known acting front");
     assert!(
         bv.stacks
             .iter()
-            .any(|s| s.count > 0 && s.pos.col == col && s.pos.row == row),
-        "no live stack at ({col},{row})"
+            .any(|s| s.count > 0 && s.kind == *kind && s.pos.col == col && s.pos.row == row),
+        "the {kind} stack is not live at ({col},{row})"
+    );
+}
+
+#[then("the stack that acted carries the defend flag")]
+async fn acted_stack_defends(w: &mut WSWorld) {
+    let bv = w.battle_view.as_ref().expect("no battle view captured");
+    let kind = w.last_acting.clone().expect("a known acting front");
+    assert!(
+        bv.stacks.iter().any(|s| s.kind == *kind && s.defending),
+        "the {kind} stack does not carry the defend flag"
     );
 }
 
@@ -695,18 +714,6 @@ async fn stack_stands(w: &mut WSWorld, count: u16, kind: String, col: u8, row: u
             .any(|s| s.count == count && s.kind == kind && s.pos.col == col && s.pos.row == row),
         "{count} {kind} not at ({col},{row})"
     );
-}
-
-#[then(regex = r#"the stack at \((\d+),(\d+)\) carries the defend flag"#)]
-async fn stack_defends(w: &mut WSWorld, col: u8, row: u8) {
-    let bv = w.battle_view.as_ref().expect("no battle view captured");
-    let defending = bv
-        .stacks
-        .iter()
-        .find(|s| s.count > 0 && s.pos.col == col && s.pos.row == row)
-        .map(|s| s.defending)
-        .unwrap_or(false);
-    assert!(defending, "the stack at ({col},{row}) is not defending");
 }
 
 #[tokio::main]
