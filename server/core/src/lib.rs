@@ -1,6 +1,7 @@
 //! Pure, deterministic game logic for rustlands. Zero I/O — transport lives in other crates.
 
 pub mod battle;
+pub mod bot;
 pub mod game;
 
 use crate::battle::{BattleView, Hex};

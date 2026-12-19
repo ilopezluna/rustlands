@@ -691,23 +691,17 @@ async fn has_built(w: &mut GameWorld, player: u8, building: String) {
 }
 
 #[then(regex = r#"an? (scrap|cells|components) pile of (\d+) stands on \((\d+),(\d+)\)"#)]
-async fn pile_stands(
-    w: &mut GameWorld,
-    kind: String,
-    amount: u16,
-    x: u8,
-    y: u8,
-) {
+async fn pile_stands(w: &mut GameWorld, kind: String, amount: u16, x: u8, y: u8) {
     let game = w.game.as_ref().unwrap();
     let resource = match kind.as_str() {
         "scrap" => Resource::Scrap,
         "cells" => Resource::Cells,
         _ => Resource::Components,
     };
-    assert!(game.piles.iter().any(|p| p.resource == resource
-        && p.amount == amount
-        && p.pos.x == x
-        && p.pos.y == y));
+    assert!(game
+        .piles
+        .iter()
+        .any(|p| p.resource == resource && p.amount == amount && p.pos.x == x && p.pos.y == y));
 }
 
 #[then(regex = r#"the raiders still stand on \((\d+),(\d+)\)"#)]
@@ -719,7 +713,7 @@ async fn raiders_stand(w: &mut GameWorld, x: u8, y: u8) {
         .any(|n| n.count > 0 && n.pos.x == x && n.pos.y == y));
 }
 
-#[then(regex = r#"player (\d+)'s town garrison holds (\d+) raiders"#)]
+#[then(regex = r#"player (\d+)'s town garrison holds (\d+) raiders?"#)]
 async fn garrison_holds(w: &mut GameWorld, player: u8, count: u16) {
     let game = w.game.as_ref().unwrap();
     let t = game.towns.iter().find(|t| t.owner == player).unwrap();

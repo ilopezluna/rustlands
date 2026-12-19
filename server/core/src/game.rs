@@ -906,7 +906,7 @@ impl Match {
 }
 
 /// BFS over orthogonal steps on the MAP_SIZE grid; blocked tiles are impassable.
-fn shortest_path(from: Pos, to: Pos, blocked: &[Pos]) -> Option<Vec<Pos>> {
+pub(crate) fn shortest_path(from: Pos, to: Pos, blocked: &[Pos]) -> Option<Vec<Pos>> {
     if from == to {
         return Some(vec![]);
     }

@@ -37,13 +37,13 @@ Feature: A rule-based bot drives the adventure map
     And player 1 becomes the current player again
 
   Scenario: The bot recruits at its own town when it stands there
-    And player 2 has built the barracks
+    Given player 2 has built the barracks
     And player 2 has 500 scrap and 60 cells
     When the bot plays player 2's turn
     Then player 2's town garrison holds 1 raider
     And player 1 becomes the current player again
 
-  Scenario: Nothing to do: the bot ends its turn
+  Scenario: Nothing happens and the bot ends its turn
     When the bot plays player 2's turn
     Then "Bolt" is at (15,15)
     And player 1 becomes the current player again
