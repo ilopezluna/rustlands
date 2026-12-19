@@ -9,6 +9,11 @@ use crate::game::{Event, Intent, Match, Pos, Unit};
 /// Runs the bot's full turn: act on the ladder until nothing is worth doing,
 /// recruit on the own town, then hand the turn over.
 pub fn play_turn(m: &mut Match, player: u8) -> Vec<Event> {
+    if m.current_player() != player {
+        // Hard no-op guard: the transport owns the turn order; the bot also
+        // applies EndTurn below, so acting outside its seat would steal turns.
+        return vec![];
+    }
     let mut events = vec![];
     while let Some(intent) = next_intent(m, player) {
         match m.apply(intent) {
@@ -48,6 +53,14 @@ fn next_intent(m: &Match, player: u8) -> Option<Intent> {
     for pile in &m.piles {
         if pile.pos == from {
             continue; // moving onto the own tile would pick nothing and loop forever
+        }
+        // A pile that landed on an enemy town can never be routed (issue #17):
+        // reaching it is EnemyTown no matter the path.
+        if m.towns
+            .iter()
+            .any(|t| t.owner != player && t.pos == pile.pos)
+        {
+            continue;
         }
         let Some(path) = crate::game::shortest_path(from, pile.pos, &blocked) else {
             continue;

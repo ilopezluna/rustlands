@@ -47,3 +47,9 @@ Feature: A rule-based bot drives the adventure map
     When the bot plays player 2's turn
     Then "Bolt" is at (15,15)
     And player 1 becomes the current player again
+
+  Scenario: The bot never acts outside its own turn
+    Given it is player 1's turn
+    When the bot plays player 2's turn
+    Then "Bolt" is at (15,15)
+    And player 1 becomes the current player again

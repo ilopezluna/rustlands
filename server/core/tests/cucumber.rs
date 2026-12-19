@@ -717,8 +717,14 @@ async fn raiders_stand(w: &mut GameWorld, x: u8, y: u8) {
 async fn garrison_holds(w: &mut GameWorld, player: u8, count: u16) {
     let game = w.game.as_ref().unwrap();
     let t = game.towns.iter().find(|t| t.owner == player).unwrap();
-    let held: u16 = t.garrison.iter().map(|s| s.count).sum();
-    assert_eq!(held, count);
+    // Count raiders only: the bot may leave OTHER kinds in the garrison.
+    let held: u16 = t
+        .garrison
+        .iter()
+        .filter(|s| s.unit.kind == "raiders")
+        .map(|s| s.count)
+        .sum();
+    assert_eq!(held, count, "the garrison must hold raiders specifically");
 }
 
 #[tokio::main]

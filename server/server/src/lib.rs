@@ -304,6 +304,27 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
     {
         return Some(error("not part of this battle"));
     }
+    {
+        let bs = lm.battle.as_mut().unwrap();
+        let my_side = if bs.attacker_player == my_player {
+            0
+        } else {
+            1
+        };
+        // Round rebuilds can lead with the non-live side (neutral or bot): play
+        // its turns at ENTRY too, or a live client deadlocks on the gate below.
+        if bs.battle.stacks[bs.battle.queue[0]].side != my_side {
+            bs.battle.play_side_turns(my_side ^ 1);
+            bs.battle.check_winner();
+        }
+    }
+    if let Some(winner) = lm.battle.as_ref().unwrap().battle.winner {
+        // The auto-played side finished the battle before the human could act.
+        let bs = lm.battle.take().unwrap();
+        let events = battle_aftermath(lm, bs, winner);
+        broadcast(lm, events);
+        return None;
+    }
     if matches!(payload, Payload::BattleAuto) {
         // Either participant may quick-resolve the rest of the battle.
         let bs = lm.battle.take().unwrap();
@@ -413,7 +434,9 @@ fn run_bot_turn(lm: &mut LiveMatch) {
         Event::EncounterPending { pos, kind } => Some((*pos, *kind)),
         _ => None,
     });
-    broadcast(lm, events);
+    // A single snapshot, published only after its events are true (a pending
+    // encounter is settled below before anything reaches the clients).
+    let mut all = events;
     if let Some((pos, kind)) = pending {
         let hero_name = lm
             .game
@@ -427,9 +450,9 @@ fn run_bot_turn(lm: &mut LiveMatch) {
         let mut bs = build_battle(lm, &hero_name, BOT_SEAT, pos, kind);
         bs.battle.autoplay();
         let winner = bs.battle.winner.unwrap_or(0);
-        let aftermath = battle_aftermath(lm, bs, winner);
-        broadcast(lm, aftermath);
+        all.extend(battle_aftermath(lm, bs, winner));
     }
+    broadcast(lm, all);
     // The bot's EndTurn handed the turn back: a fresh clock for the human.
     lm.deadline = Instant::now() + Duration::from_secs(lm.turn_seconds.max(1) as u64);
 }
