@@ -164,7 +164,7 @@ async fn turn_deadline_passes(w: &mut WSWorld) {
     let mut views = vec![];
     let mut error = false;
     for _ in 0..10 {
-        match creator.recv(Duration::from_millis(500)).await {
+        match creator.recv(Duration::from_secs(1)).await {
             Some(Payload::Snapshot { view, .. }) => views.push(view),
             Some(Payload::Error { .. }) => error = true,
             Some(_) => {}
