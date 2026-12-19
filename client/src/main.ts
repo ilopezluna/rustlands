@@ -58,7 +58,7 @@ type BattleView = {
     ranged: boolean;
     defending: boolean;
     hp?: number;
-    hpMax?: number;
+    hp_max?: number;
   }[];
 };
 
@@ -349,7 +349,7 @@ function drawBattle(): void {
     // filled the healthiest bar, and a bar below the circle crossed the
     // neighboring hex).
     if ((s.hp ?? 0) > 0) {
-      const scale = (s.hpMax && s.hpMax > 0 ? s.hpMax : s.hp) ?? 1;
+      const scale = (s.hp_max && s.hp_max > 0 ? s.hp_max : s.hp) ?? 1;
       const w = Math.min(16, Math.max(1, Math.round((16 * (s.hp ?? 0)) / scale)));
       g.fillStyle(0x111111, 1);
       g.fillRect(c.x - 8, c.y + 5, 16, 3);

@@ -38,6 +38,7 @@ pub struct BattleStackView {
     #[serde(default)]
     pub hp: u64,
     /// Hit points at deployment: the stack's health bar scale.
+    #[serde(default)]
     pub hp_max: u64,
 }
 
