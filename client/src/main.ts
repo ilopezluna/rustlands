@@ -58,6 +58,7 @@ type BattleView = {
     ranged: boolean;
     defending: boolean;
     hp?: number;
+    hp_max?: number;
   }[];
 };
 
@@ -328,7 +329,6 @@ function drawBattle(): void {
       drawHex(g, c.x, c.y);
     }
   }
-  const maxHp = Math.max(...b.stacks.map((s) => s.hp ?? 0), 1);
   for (const s of b.stacks) {
     const c = hexCenter(s.pos.col, s.pos.row);
     const mine = s.side === b.your_side;
@@ -343,12 +343,18 @@ function drawBattle(): void {
     g.strokeCircle(c.x, c.y, 13);
     scene.add.text(c.x - (s.count > 9 ? 8 : 4), c.y - 6, `${s.count}`, { color: "#111", fontSize: "10px" });
     if (s.ranged) scene.add.text(c.x - 2, c.y - 16, "→", { color: "#eee", fontSize: "8px" });
-    // Hit-point bar scaled to the battle's largest stack pool.
-    if (s.hp !== undefined) {
+    // Hit-point strip through the lower circle half: 16px wide, 3px tall,
+    // scaled by the stack's OWN deployment pool, one pixel min while alive
+    // (per the #36 review: recomputing by the battle's biggest stack always
+    // filled the healthiest bar, and a bar below the circle crossed the
+    // neighboring hex).
+    if ((s.hp ?? 0) > 0) {
+      const scale = (s.hp_max && s.hp_max > 0 ? s.hp_max : s.hp) ?? 1;
+      const w = Math.min(16, Math.max(1, Math.round((16 * (s.hp ?? 0)) / scale)));
       g.fillStyle(0x111111, 1);
-      g.fillRect(c.x - 11, c.y + 16, 22, 3);
+      g.fillRect(c.x - 8, c.y + 5, 16, 3);
       g.fillStyle(0x6ee7a8, 1);
-      g.fillRect(c.x - 11, c.y + 16, Math.round((22 * s.hp) / maxHp), 3);
+      g.fillRect(c.x - 8, c.y + 5, w, 3);
     }
   }
 }
