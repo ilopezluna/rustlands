@@ -35,7 +35,10 @@ pub struct BattleStackView {
     pub ranged: bool,
     pub defending: bool,
     /// Current hit points of the WHOLE stack (count × unit hp, minus wounds).
+    #[serde(default)]
     pub hp: u64,
+    /// Hit points at deployment: the stack's health bar scale.
+    pub hp_max: u64,
 }
 
 /// The even-row and odd-row neighbor orders of odd-r pointy-top hexes.
@@ -131,9 +134,10 @@ pub enum BattleReject {
 #[derive(Debug)]
 pub struct BattleStack {
     pub unit: Unit,
-    pub count: u16, // alive units (derived from the pool)
-    pub pool: u64,  // current total hit points
-    pub side: u8,   // 0 attacker, 1 defender
+    pub count: u16,        // alive units (derived from the pool)
+    pub pool: u64,         // current total hit points
+    pub initial_pool: u64, // hit points at deployment: the health bar's scale
+    pub side: u8,          // 0 attacker, 1 defender
     pub pos: Hex,
     pub retaliations: u16, // per-round counter: 0 or 1
     pub defending: bool,   // +3 defense until its next turn
@@ -167,6 +171,7 @@ impl Battle {
                     unit: *unit,
                     count: *count,
                     pool: *count as u64 * unit.hp as u64,
+                    initial_pool: *count as u64 * unit.hp as u64,
                     side,
                     pos: Hex {
                         col,
@@ -212,6 +217,7 @@ impl Battle {
                     ranged: s.unit.ranged,
                     defending: s.defending,
                     hp: s.pool,
+                    hp_max: s.initial_pool,
                 })
                 .collect(),
         }
