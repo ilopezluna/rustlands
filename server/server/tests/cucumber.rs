@@ -211,9 +211,11 @@ async fn moves_once(w: &mut WSWorld, player: u8, col: u8, row: u8) {
 
 #[then("the move is rejected")]
 async fn move_rejected(w: &mut WSWorld) {
-    assert!(
-        w.last_error.is_some(),
-        "the stale move was not rejected: got {:?}",
+    // Exactly the out-of-turn gate: an unrelated error must not pass this step.
+    assert_eq!(
+        w.last_error.as_deref(),
+        Some("NotYourTurn"),
+        "the stale move was rejected for the wrong reason: {:?}",
         w.last_error
     );
 }
@@ -436,13 +438,12 @@ async fn wait_town_snapshot(w: &mut WSWorld, player: u8, expect: impl Fn(&MatchV
         }
         match party.recv(Duration::from_millis(500)).await {
             Some(Payload::Snapshot { view, battle, .. }) => {
-                if battle.is_none() && expect(&view) {
+                // The town state is visible in every snapshot, battle or not.
+                if expect(&view) {
                     w.last_view = Some(view);
                     return;
                 }
-                if battle.is_none() {
-                    w.views.push(view);
-                }
+                w.views.push(view);
             }
             Some(Payload::Error { reason, .. }) => panic!("town action rejected: {reason}"),
             Some(_) => {}
