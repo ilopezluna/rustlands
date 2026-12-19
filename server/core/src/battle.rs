@@ -318,8 +318,10 @@ impl Battle {
         self.walk_at(idx, dest)
     }
 
-    /// Melee strike by acting-stack index (the battle loop uses this).
+    /// Melee strike by acting-stack index (the battle loop uses this). The actor's
+    /// defending bonus expires with its action — this IS its next real action.
     pub fn strike_at(&mut self, actor_idx: usize, target: Hex) -> Result<(), BattleReject> {
+        self.stacks[actor_idx].defending = false;
         let (a_pos, a_stats) = {
             let a = &self.stacks[actor_idx];
             (a.pos, a.unit)
@@ -363,6 +365,7 @@ impl Battle {
 
     /// Ranged shot by acting-stack index (no adjacency requirement, no retaliation).
     pub fn shoot_at(&mut self, actor_idx: usize, target: Hex) -> Result<(), BattleReject> {
+        self.stacks[actor_idx].defending = false;
         let a_stats = self.stacks[actor_idx].unit;
         let d_idx = self
             .stacks
@@ -386,8 +389,10 @@ impl Battle {
         Ok(())
     }
 
-    /// A stack walks up to its speed toward `dest` (occupants block the path).
+    /// A stack walks up to its speed toward `dest`; the actor's defending bonus
+    /// expires with the move.
     pub fn walk_at(&mut self, actor_idx: usize, dest: Hex) -> Result<(), BattleReject> {
+        self.stacks[actor_idx].defending = false;
         let (from, speed) = {
             let s = &self.stacks[actor_idx];
             (s.pos, s.unit.speed)

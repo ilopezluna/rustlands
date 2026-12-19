@@ -14,6 +14,17 @@ Feature: Ranged fire, wait and defend
     When the archers try to shoot at (2,5)
     Then the shoot is rejected
 
+  Scenario: Defend expires after the stack's next real action
+    Given a battle with attacker stacks "10 riflemen" and defender stacks "7 raiders"
+    And the raiders are placed at (1,5)
+    And the riflemen are placed at (0,5)
+    When "raiders" defend
+    And the riflemen strike at (1,5)
+    Then "raiders" have 6 units left
+    When the raiders strike at (0,5)
+    And the riflemen strike at (1,5) again
+    Then "raiders" have 2 units left
+
   Scenario: Wait defers to the end of the round
     Given a battle with attacker stacks "10 riflemen (speed 4); 6 archers (speed 3)" and defender stacks "5 raiders (speed 4)"
     When "riflemen" wait

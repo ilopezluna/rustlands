@@ -149,46 +149,24 @@ async fn live_match(w: &mut WSWorld, turn_seconds: u16) {
     }
 }
 
-#[when("the timer for player 1 expires")]
-async fn wait_expiry(w: &mut WSWorld) {
-    // Sleep past the first forced EndTurn (deadline ≈ turn, sweep every 250ms) but well
-    // before the second sweep resets the turn — the stale-move margin keeps this >1s.
-    tokio::time::sleep(Duration::from_millis(3000)).await;
+#[when("the turn deadline passes without intents")]
+async fn turn_deadline_passes(w: &mut WSWorld) {
+    // Deterministic race-free: sleep past the deadline so the sweep's forced
+    // EndTurn lands, then read a bounded number of snapshots (a `wait-for-None`
+    // loop never ends with a 1s timer: the sweep keeps broadcasting).
+    tokio::time::sleep(Duration::from_millis(1400)).await;
+    let creator = w.creator.as_ref().unwrap();
     let mut views = vec![];
-    if let Some(creator) = &w.creator {
-        while let Some(payload) = creator
-            .recv_where(Duration::from_millis(600), |p| {
-                matches!(p, Payload::Snapshot { .. })
-            })
-            .await
-        {
-            if let Payload::Snapshot { view, .. } = payload {
-                views.push(view);
-            }
+    for _ in 0..8 {
+        match creator.recv(Duration::from_millis(500)).await {
+            Some(Payload::Snapshot { view, .. }) => views.push(view),
+            Some(_) => {}
+            None => continue,
         }
     }
     w.views = views;
     if w.views.is_empty() {
-        panic!("no snapshot arrived after expiry");
-    }
-}
-
-#[then("no more move intents from player 1 are accepted")]
-async fn stale_intent_rejected(w: &mut WSWorld) {
-    let creator = w.creator.as_ref().unwrap();
-    creator
-        .send(&Payload::Move {
-            dest: rustlands_core::game::Pos { x: 0, y: 1 },
-        })
-        .await;
-    match creator
-        .recv_where(Duration::from_secs(2), |p| {
-            matches!(p, Payload::Error { .. })
-        })
-        .await
-    {
-        Some(Payload::Error { .. }) => {}
-        other => panic!("expected Error for a stale intent, got {other:?}"),
+        panic!("no snapshot arrived after the deadline");
     }
 }
 

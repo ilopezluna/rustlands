@@ -322,7 +322,6 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
         }
         let b = &mut bs.battle;
         let is_wait = matches!(payload, Payload::BattleWait);
-        let is_defend = matches!(payload, Payload::BattleDefend);
         // BattleShoot must go through the checked `shoot` (ranged-only, must-melee
         // when an enemy is adjacent); strike_and move are checked in their *_at forms.
         let res = match payload {
@@ -335,11 +334,6 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
         };
         if let Err(reject) = res {
             return Some(error(&format!("{reject:?}")));
-        }
-        // Any action other than defend wipes the stack's defense bonus; defend's
-        // own bonus survives until the stack's next real action, even over rounds.
-        if !is_defend && !is_wait {
-            b.stacks[front_idx].defending = false;
         }
         if is_wait {
             // Wait requeues the acting stack itself — advancing would eat the
