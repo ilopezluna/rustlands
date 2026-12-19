@@ -673,6 +673,60 @@ async fn income_is(w: &mut GameWorld, player: u8, income: u16) {
     assert_eq!(rustlands_core::game::town_income(t), income);
 }
 
+// --- M4 bot ---
+
+#[when(regex = r#"the bot plays player (\d+)'s turn"#)]
+async fn bot_plays(w: &mut GameWorld, player: u8) {
+    let events = rustlands_core::bot::play_turn(w.game.as_mut().unwrap(), player);
+    w.last = Some(Ok(events));
+}
+
+#[given(regex = r#"player (\d+) has built the ([a-z_]+)"#)]
+async fn has_built(w: &mut GameWorld, player: u8, building: String) {
+    w.game
+        .as_mut()
+        .unwrap()
+        .build(player, &building)
+        .expect("test-setup build must succeed");
+}
+
+#[then(regex = r#"an? (scrap|cells|components) pile of (\d+) stands on \((\d+),(\d+)\)"#)]
+async fn pile_stands(
+    w: &mut GameWorld,
+    kind: String,
+    amount: u16,
+    x: u8,
+    y: u8,
+) {
+    let game = w.game.as_ref().unwrap();
+    let resource = match kind.as_str() {
+        "scrap" => Resource::Scrap,
+        "cells" => Resource::Cells,
+        _ => Resource::Components,
+    };
+    assert!(game.piles.iter().any(|p| p.resource == resource
+        && p.amount == amount
+        && p.pos.x == x
+        && p.pos.y == y));
+}
+
+#[then(regex = r#"the raiders still stand on \((\d+),(\d+)\)"#)]
+async fn raiders_stand(w: &mut GameWorld, x: u8, y: u8) {
+    let game = w.game.as_ref().unwrap();
+    assert!(game
+        .neutrals
+        .iter()
+        .any(|n| n.count > 0 && n.pos.x == x && n.pos.y == y));
+}
+
+#[then(regex = r#"player (\d+)'s town garrison holds (\d+) raiders"#)]
+async fn garrison_holds(w: &mut GameWorld, player: u8, count: u16) {
+    let game = w.game.as_ref().unwrap();
+    let t = game.towns.iter().find(|t| t.owner == player).unwrap();
+    let held: u16 = t.garrison.iter().map(|s| s.count).sum();
+    assert_eq!(held, count);
+}
+
 #[tokio::main]
 async fn main() {
     GameWorld::cucumber()
