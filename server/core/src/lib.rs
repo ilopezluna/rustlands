@@ -146,4 +146,13 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn malformed_envelopes_are_rejected() {
+        // Junk the transport would answer with its catch-all error: parse
+        // failure, wrong protocol type, and an unknown payload tag.
+        assert!(serde_json::from_str::<Envelope>("not json").is_err());
+        assert!(serde_json::from_str::<Envelope>(r#"{"protocol":"1","type":"ping"}"#).is_err());
+        assert!(serde_json::from_str::<Envelope>(r#"{"protocol":1,"type":"nonsense"}"#).is_err());
+    }
 }

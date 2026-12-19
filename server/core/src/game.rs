@@ -949,3 +949,27 @@ pub(crate) fn shortest_path(from: Pos, to: Pos, blocked: &[Pos]) -> Option<Vec<P
     path.reverse();
     Some(path)
 }
+
+#[cfg(test)]
+mod numeric_bounds_tests {
+    use super::*;
+
+    #[test]
+    fn recruit_rejects_a_bill_beyond_the_u16_total() {
+        // The overflow guard fires before any unlock/stock check: 30 * 4000
+        // cannot fit u16 even at max stock.
+        let mut m = Match::new_two_players();
+        assert_eq!(
+            m.recruit(1, "raiders", 4000),
+            Err(Reject::NotEnoughResources)
+        );
+    }
+
+    #[test]
+    fn zero_count_recruit_checks_the_unlock_gate() {
+        let mut m = Match::new_two_players();
+        // A zero count must not bypass the gating: village_hell... village_hall
+        // unlocks nothing, so raiders stay locked even at zero cost.
+        assert_eq!(m.recruit(1, "raiders", 0), Err(Reject::NotUnlocked));
+    }
+}

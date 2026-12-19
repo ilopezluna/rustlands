@@ -599,3 +599,61 @@ pub async fn run() -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     axum::serve(listener, app).await
 }
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    /// A battle the human just opened on a lone raider: the raider's speed 4
+    /// leads the queue ahead of the human's speed-3 riflemen.
+    fn registry_with_defender_led_battle() -> (Registry, String) {
+        let pos = rustlands_core::game::Pos { x: 0, y: 1 };
+        let mut lm = LiveMatch {
+            id: "t1".into(),
+            game: Match::new_two_players(),
+            turn_seconds: 60,
+            deadline: Instant::now() + Duration::from_secs(60),
+            conns: HashMap::new(),
+            battle: None,
+            bot: false,
+        };
+        lm.battle = Some(BattleState {
+            battle: rustlands_core::battle::Battle::new(
+                vec![(10, rustlands_core::game::RIFLEMAN)],
+                vec![(1, rustlands_core::game::WOLF)],
+            ),
+            attacker_hero: "Ash".into(),
+            attacker_player: 1,
+            defender_player: None,
+            encounter: Encounter::Neutral { pos },
+            paused_at: Instant::now(),
+        });
+        let registry: Registry = Arc::new(Mutex::new(HashMap::new()));
+        registry.lock().unwrap().insert("t1".into(), lm);
+        (registry, "t1".into())
+    }
+
+    #[test]
+    fn a_defender_led_queue_does_not_gate_the_live_client() {
+        // Before the entry auto-play fix, the rebuilt-queue gate answered
+        // "not your stack's turn" forever: nothing lived to advance the front.
+        let (registry, id) = registry_with_defender_led_battle();
+        let mut matches = registry.lock().unwrap();
+        let lm = matches.get_mut(&id).unwrap();
+        let front = {
+            let bs = lm.battle.as_ref().unwrap();
+            assert_eq!(
+                bs.battle.stacks[bs.battle.queue[0]].side, 1,
+                "fixture: the faster defender must lead"
+            );
+            1
+        };
+        let _ = front;
+        // A live client acts on the front-owned-by-defender battle: no gate error.
+        let reply = handle_battle(lm, 1, Payload::BattleDefend);
+        assert!(
+            reply.is_none(),
+            "a defender-led queue must autoplay, not error: {reply:?}"
+        );
+    }
+}

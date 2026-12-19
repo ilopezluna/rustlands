@@ -630,3 +630,36 @@ pub fn unit_kind(name: &str) -> Unit {
         _ => crate::game::RIFLEMAN,
     }
 }
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn hex_path_weaves_around_a_blocked_midpoint() {
+        let from = Hex { col: 0, row: 5 };
+        let to = Hex { col: 3, row: 5 };
+        let blocked = vec![Hex { col: 1, row: 5 }];
+        let path = hex_path(from, to, &blocked).expect("a detour exists");
+        assert!(
+            !path.contains(&Hex { col: 1, row: 5 }),
+            "blocked hex in path"
+        );
+        assert_eq!(path.last(), Some(&to));
+        // Frozen from the engine (detour = 2 extra hops on this grid).
+        assert_eq!(path.len(), 4);
+    }
+
+    #[test]
+    fn hex_path_rejects_a_blocked_destination() {
+        // Battle-board strictness: two stacks never share a hex (issue #10).
+        assert_eq!(
+            hex_path(
+                Hex { col: 0, row: 0 },
+                Hex { col: 1, row: 0 },
+                &[Hex { col: 1, row: 0 }]
+            ),
+            None
+        );
+    }
+}
