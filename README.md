@@ -2,7 +2,7 @@
 
 Post-apocalyptic, turn-based strategy in the browser, inspired by *Heroes of Might and Magic III*. No campaigns, no single-player story: **multiplayer is the whole game** — humans vs humans, humans vs AI. Open source, small increments, tests first.
 
-**Status:** M0 (skeleton) and M1 (MVP slice: movement, pickup, simple combat, turn cycles with a live timer, playable Phaser client) are **merged and playable locally**. Current milestone: **M2 — tactical combat board**.
+**Status:** M0 (skeleton) and M1 (MVP slice: movement, pickup, simple combat, turn cycles with a live timer, playable Phaser client) are **merged**. M2 (tactical combat) is in review on PR #15: hex board 15×11, initiative rounds, retaliation, ranged fire, wait/defend, quick-resolve, battles wired over WebSocket with the adventure map (walk into a stack or enemy hero to open a battle), and the browser battle screen.
 
 ## Pillars (the constraints)
 
