@@ -487,6 +487,47 @@ async fn encounter_deploys(w: &mut GameWorld, _expected: String) {
     let _ = w; // checked at the wire level (the transport builds the battle)
 }
 
+#[then(
+    regex = r#"player (\d+)'s town stands at \((\d+),(\d+)\) and player (\d+)'s at \((\d+),(\d+)\)"#
+)]
+async fn towns_seeded(w: &mut GameWorld, p1: u8, x1: u8, y1: u8, p2: u8, x2: u8, y2: u8) {
+    let game = w.game.as_ref().unwrap();
+    for (owner, pos) in [(p1, (x1, y1)), (p2, (x2, y2))] {
+        let t = game
+            .towns
+            .iter()
+            .find(|t| t.owner == owner)
+            .unwrap_or_else(|| panic!("player {owner} has no town"));
+        assert_eq!((t.pos.x, t.pos.y), pos);
+    }
+}
+
+#[given(regex = r#"player (\d+)'s town garrison holds (\d+) raiders"#)]
+async fn town_garrison(w: &mut GameWorld, player: u8, count: u16) {
+    let game = w.game.as_mut().unwrap();
+    let t = game
+        .towns
+        .iter_mut()
+        .find(|t| t.owner == player)
+        .expect("the player has no town");
+    t.garrison = vec![rustlands_core::game::HeroStack {
+        unit: rustlands_core::battle::unit_kind("raiders"),
+        count,
+    }];
+}
+
+#[then(regex = r#"the army of "([^"]+?)" reads "([^"]+?)""#)]
+async fn army_reads(w: &mut GameWorld, name: String, expected: String) {
+    let hero = w.game.as_ref().unwrap().hero(&name);
+    let got = hero
+        .army
+        .iter()
+        .map(|s| format!("{} {}", s.count, s.unit.kind))
+        .collect::<Vec<_>>()
+        .join("; ");
+    assert_eq!(got, expected);
+}
+
 #[tokio::main]
 async fn main() {
     GameWorld::cucumber()

@@ -102,6 +102,13 @@ pub struct NeutralStack {
     pub count: u16,
 }
 
+#[derive(Debug, Clone)]
+pub struct Town {
+    pub owner: u8,
+    pub pos: Pos,
+    pub garrison: Vec<HeroStack>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Intent {
     Move { hero: String, dest: Pos },
@@ -161,6 +168,7 @@ pub enum Reject {
     UnknownHero,
     NotYourTurn,
     NoPath,
+    EnemyTown,
     NotEnoughMovement,
     GameOver,
 }
@@ -190,6 +198,7 @@ pub struct Match {
     pub players: Vec<Player>,
     pub neutrals: Vec<NeutralStack>,
     pub piles: Vec<Pile>,
+    pub towns: Vec<Town>,
     current: usize,
     pub day: u32,
     pub winner: Option<u8>,
@@ -275,8 +284,8 @@ impl MatchView {
                     hero: None,
                 },
             ],
-            piles: vec![],
             neutrals: vec![],
+            piles: vec![],
         }
     }
 }
@@ -323,6 +332,21 @@ impl Match {
             ],
             neutrals: vec![],
             piles: vec![],
+            towns: vec![
+                Town {
+                    owner: 1,
+                    pos: Pos { x: 0, y: 0 },
+                    garrison: vec![],
+                },
+                Town {
+                    owner: 2,
+                    pos: Pos {
+                        x: MAP_SIZE - 1,
+                        y: MAP_SIZE - 1,
+                    },
+                    garrison: vec![],
+                },
+            ],
             current: 0,
             day: 1,
             winner: None,
@@ -470,6 +494,14 @@ impl Match {
                 }
             }
         }
+        // M3: the enemy town is unnenterable territory this milestone (issue #17).
+        if self
+            .towns
+            .iter()
+            .any(|t| t.owner != owner && t.pos == dest && from != dest)
+        {
+            return Err(Reject::EnemyTown);
+        }
         let path = shortest_path(from, dest, &blocked).ok_or(Reject::NoPath)?;
         if path.len() > mp as usize {
             return Err(Reject::NotEnoughMovement);
@@ -520,6 +552,24 @@ impl Match {
                 });
             }
             self.hero_mut(name).pos = to;
+            // M3: stepping onto the OWN town collects the garrison into the army.
+            if !self
+                .towns
+                .iter()
+                .any(|t| t.owner == owner && t.pos == to && !t.garrison.is_empty())
+            {
+                steps.push(to);
+                continue;
+            }
+            let town = self
+                .towns
+                .iter_mut()
+                .find(|t| t.owner == owner && t.pos == to)
+                .unwrap();
+            let collected = std::mem::take(&mut town.garrison);
+            for stack in collected {
+                self.add_units(owner, stack.unit, stack.count);
+            }
             steps.push(to);
         }
         let h = self.hero_mut(name);
