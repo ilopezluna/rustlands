@@ -130,6 +130,8 @@ pub enum BattleReject {
     MustMelee,
     TooFar,
     NoPath,
+    /// A side index outside 0/1 (a player id is not a battle side, #38).
+    InvalidSide,
 }
 
 #[derive(Debug)]
@@ -200,9 +202,14 @@ impl Battle {
     }
 
     /// Applies a side's hero level: +1/+1 per level past 1 (issue #38).
-    pub fn set_hero_level(&mut self, side: u8, level: u16) {
+    /// Sides are battle positions 0/1, never player ids.
+    pub fn set_hero_level(&mut self, side: u8, level: u16) -> Result<(), BattleReject> {
+        if side > 1 {
+            return Err(BattleReject::InvalidSide);
+        }
         let bonus = i32::from(level.min(30).saturating_sub(1));
-        self.hero_stats[(side as usize).min(1)] = (bonus, bonus);
+        self.hero_stats[side as usize] = (bonus, bonus);
+        Ok(())
     }
 
     /// Serializable snapshot for a receiving side.

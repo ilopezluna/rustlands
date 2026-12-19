@@ -124,6 +124,9 @@ function describe(events: Record<string, unknown>[]): string {
       case "playerEliminated":
         out.push(`p${Number(e.player)} eliminated`);
         break;
+      case "heroLevelUp":
+        out.push(`${String(e.hero)} reached level ${Number(e.level)}`);
+        break;
       case "gameOver":
         out.push(`p${Number(e.winner)} wins!`);
         break;

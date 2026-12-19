@@ -621,11 +621,15 @@ fn build_battle(
         }
     };
     // A hero's level empowers its side (issue #38); neutrals stay plain.
-    state.battle.set_hero_level(0, attacker_level);
+    state
+        .battle
+        .set_hero_level(0, attacker_level)
+        .expect("side 0 is a valid battle side");
     if let Some(d) = state.defender_player {
-        state.battle.set_hero_level(1, hero_level_of(d));
-    } else if let EncounterKind::EnemyHero = kind {
-        state.battle.set_hero_level(1, 1);
+        state
+            .battle
+            .set_hero_level(1, hero_level_of(d))
+            .expect("side 1 is a valid battle side");
     }
     state
 }

@@ -731,7 +731,11 @@ async fn garrison_holds(w: &mut GameWorld, player: u8, count: u16) {
 
 #[given(regex = r#"the attacker hero level is (\d+)"#)]
 async fn attacker_hero_level(w: &mut GameWorld, level: u16) {
-    w.battle.as_mut().unwrap().set_hero_level(0, level);
+    w.battle
+        .as_mut()
+        .unwrap()
+        .set_hero_level(0, level)
+        .expect("side 0 is a valid battle side");
 }
 
 #[then(regex = r#"the ([^"]+?) stand on (\d+) hp"#)]
