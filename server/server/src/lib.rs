@@ -56,8 +56,16 @@ struct LiveMatch {
 
 const BOT_SEAT: u8 = 2;
 pub fn build_router() -> Router {
+    build_router_opts(true)
+}
+
+/// Test hook (issue #30): the same API with the background sweeper disabled,
+/// so the handler path can be pinned without racing the task scheduler.
+pub fn build_router_opts(sweep: bool) -> Router {
     let registry: Registry = Arc::default();
-    tokio::spawn(sweeper(registry.clone()));
+    if sweep {
+        tokio::spawn(sweeper(registry.clone()));
+    }
     Router::new()
         .route("/", get(hello))
         .route("/ws", get(ws_upgrade))

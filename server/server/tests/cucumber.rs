@@ -5,7 +5,7 @@ use futures_util::{SinkExt, StreamExt};
 use rustlands_core::battle::BattleView;
 use rustlands_core::game::MatchView;
 use rustlands_core::{Envelope, Payload};
-use rustlands_server::build_router;
+use rustlands_server::build_router_opts;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -181,7 +181,7 @@ async fn live_match(w: &mut WSWorld, turn_seconds: u16) {
 }
 
 #[given(regex = r#"the turn deadline has passed"#)]
-async fn deadline_passed(w: &mut WSWorld) {
+async fn deadline_passed(_w: &mut WSWorld) {
     // With the sweeper disabled nothing else can act in this window: waiting
     // past a 1s deadline is deterministic here (issue #30).
     tokio::time::sleep(Duration::from_millis(1400)).await;
@@ -220,7 +220,10 @@ async fn move_rejected(w: &mut WSWorld) {
 
 #[then(regex = r#"player (\d+)'s hero is still at \((\d+),(\d+)\)"#)]
 async fn hero_still_at(w: &mut WSWorld, player: u8, col: u8, row: u8) {
-    let v = w.last_view.as_ref().expect("no snapshot to check the hero on");
+    let v = w
+        .last_view
+        .as_ref()
+        .expect("no snapshot to check the hero on");
     let hero = v
         .players
         .iter()
@@ -386,7 +389,9 @@ async fn army_reads(w: &mut WSWorld, player: u8, expected: String) {
 #[when(regex = r#"player (\d+) builds the ([a-z_]+)$"#)]
 async fn builds_over_wire(w: &mut WSWorld, player: u8, building: String) {
     party_of(player, &w.creator, &w.joiner)
-        .send(&Payload::Build { building: building.clone() })
+        .send(&Payload::Build {
+            building: building.clone(),
+        })
         .await;
     let shown = move |v: &MatchView| {
         v.towns
@@ -406,7 +411,13 @@ async fn recruits_over_wire(w: &mut WSWorld, player: u8, count: u16, unit: Strin
         v.towns
             .iter()
             .find(|t| t.owner == player)
-            .map(|t| t.garrison.iter().filter(|s| s.kind == kind).map(|s| s.count).sum::<u16>())
+            .map(|t| {
+                t.garrison
+                    .iter()
+                    .filter(|s| s.kind == kind)
+                    .map(|s| s.count)
+                    .sum::<u16>()
+            })
             .unwrap_or(0)
             >= count
     })
