@@ -95,6 +95,17 @@ pub struct WSWorld {
     battle_view: Option<BattleView>,
     last_battle_none: bool,
     last_view: Option<MatchView>,
+    last_pong: bool,
+}
+
+/// Sends on the party whose step text names it — no silent defaults.
+/// Field borrows keep the caller free to mutate other `WSWorld` fields.
+fn party_of<'a>(player: u8, creator: &'a Option<Party>, joiner: &'a Option<Party>) -> &'a Party {
+    match (player, creator, joiner) {
+        (1, Some(p), _) => p,
+        (2, _, Some(p)) => p,
+        (n, _, _) => panic!("no party connected for player {n}"),
+    }
 }
 
 async fn connect_party(w: &mut WSWorld) -> Party {
@@ -117,15 +128,15 @@ async fn running_server(w: &mut WSWorld) {
 async fn ping(w: &mut WSWorld) {
     let party = connect_party(w).await;
     party.send(&Payload::Ping).await;
-    match party.recv(Duration::from_secs(2)).await {
-        Some(Payload::Pong) => {}
-        other => panic!("expected Pong, got {other:?}"),
-    }
+    w.last_pong = matches!(
+        party.recv(Duration::from_secs(2)).await,
+        Some(Payload::Pong)
+    );
 }
 
 #[then("the client receives a pong")]
 async fn pong(w: &mut WSWorld) {
-    let _ = w; // asserted in the When step
+    assert!(w.last_pong, "expected Pong after Ping");
 }
 
 /// expiry.feature
@@ -187,9 +198,9 @@ async fn current_player_is(w: &mut WSWorld, player: u8) {
 }
 
 #[when(regex = r#"player (\d+) walks onto the seeded neutral at \((\d+),(\d+)\)"#)]
-async fn walk_into_neutral(w: &mut WSWorld, _player: u8, col: u8, row: u8) {
-    let creator = w.creator.as_ref().unwrap();
-    creator
+async fn walk_into_neutral(w: &mut WSWorld, player: u8, col: u8, row: u8) {
+    let party = party_of(player, &w.creator, &w.joiner);
+    party
         .send(&Payload::Move {
             dest: rustlands_core::game::Pos { x: col, y: row },
         })
@@ -198,7 +209,7 @@ async fn walk_into_neutral(w: &mut WSWorld, _player: u8, col: u8, row: u8) {
     // snapshot that actually carries the running battle.
     let mut seen = vec![];
     for _ in 0..5 {
-        match creator.recv(Duration::from_secs(3)).await {
+        match party.recv(Duration::from_secs(3)).await {
             Some(Payload::Snapshot {
                 view,
                 battle,
@@ -303,25 +314,27 @@ async fn army_reads(w: &mut WSWorld, player: u8, expected: String) {
 
 #[when(regex = r#"player (\d+) builds the ([a-z_]+)$"#)]
 async fn builds_over_wire(w: &mut WSWorld, player: u8, building: String) {
-    let owner = w.creator.as_ref().unwrap();
-    owner.send(&Payload::Build { building }).await;
+    party_of(player, &w.creator, &w.joiner)
+        .send(&Payload::Build { building })
+        .await;
     wait_stateless_snapshot(w, player).await;
 }
 
 #[when(regex = r#"player (\d+) recruits (\d+) ([a-z]+)$"#)]
 async fn recruits_over_wire(w: &mut WSWorld, player: u8, count: u16, unit: String) {
-    let owner = w.creator.as_ref().unwrap();
-    owner.send(&Payload::Recruit { unit, count }).await;
+    party_of(player, &w.creator, &w.joiner)
+        .send(&Payload::Recruit { unit, count })
+        .await;
     wait_stateless_snapshot(w, player).await;
 }
 
 /// Reads queued snapshots until the inbox drains; stores the LAST battle-free
 /// one (queued join broadcasts may sit ahead of the intent's own broadcast).
 async fn wait_stateless_snapshot(w: &mut WSWorld, player: u8) {
-    let creator = w.creator.as_ref().unwrap();
+    let party = party_of(player, &w.creator, &w.joiner);
     let mut stale: Option<Payload> = None;
     for _ in 0..5 {
-        match creator.recv(Duration::from_secs(3)).await {
+        match party.recv(Duration::from_secs(3)).await {
             Some(Payload::Snapshot { view, battle, .. }) => {
                 if battle.is_none() {
                     stale = Some(Payload::Snapshot {
@@ -390,6 +403,7 @@ async fn stock_wire(w: &mut WSWorld, player: u8, scrap: u16, cells: u16) {
 #[tokio::main]
 async fn main() {
     WSWorld::cucumber()
+        .fail_on_skipped()
         .run_and_exit(concat!(env!("CARGO_MANIFEST_DIR"), "/features"))
         .await;
 }

@@ -214,8 +214,13 @@ async fn given_eliminated(w: &mut GameWorld, player: u8) {
 
 #[when(regex = r#"player (\d+) ends their turn"#)]
 async fn end_turn(w: &mut GameWorld, player: u8) {
-    let _ = player; // only the current player's intents reach the core
-    w.last = w.game.as_mut().unwrap().apply(Intent::EndTurn).into();
+    let game = w.game.as_mut().unwrap();
+    assert_eq!(
+        game.current_player(),
+        player,
+        "only the current player's intents reach the core"
+    );
+    w.last = game.apply(Intent::EndTurn).into();
 }
 
 #[then(regex = r#"player (\d+) becomes the current player(?: again)?"#)]
@@ -494,11 +499,6 @@ async fn survivors_are(w: &mut GameWorld, expected: String) {
     );
 }
 
-#[then(regex = r#"the encounter battle deploys attacker stacks "([^"]+?)""#)]
-async fn encounter_deploys(w: &mut GameWorld, _expected: String) {
-    let _ = w; // checked at the wire level (the transport builds the battle)
-}
-
 #[then(
     regex = r#"player (\d+)'s town stands at \((\d+),(\d+)\) and player (\d+)'s at \((\d+),(\d+)\)"#
 )]
@@ -676,6 +676,7 @@ async fn income_is(w: &mut GameWorld, player: u8, income: u16) {
 #[tokio::main]
 async fn main() {
     GameWorld::cucumber()
+        .fail_on_skipped()
         .run_and_exit(concat!(env!("CARGO_MANIFEST_DIR"), "/features"))
         .await;
 }
