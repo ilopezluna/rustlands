@@ -728,6 +728,22 @@ async fn stack_hp(w: &mut WSWorld, kind: String, col: u8, row: u8, hp: u64) {
     assert_eq!(got, hp, "the {kind} stacks hit points are not pinned");
 }
 
+#[then(regex = r#"player (\d+)'s hero is on (\d+) XP"#)]
+async fn hero_xp_wire(w: &mut WSWorld, player: u8, xp: u64) {
+    let v = w.last_view.as_ref().expect("no snapshot after the battle");
+    let xp_seen = v
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .map(|h| h.xp)
+        .expect("hero alive");
+    assert_eq!(
+        xp_seen, xp,
+        "the hero's battle XP did not land over the wire"
+    );
+}
+
 #[tokio::main]
 async fn main() {
     WSWorld::cucumber()

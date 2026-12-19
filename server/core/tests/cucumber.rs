@@ -727,6 +727,69 @@ async fn garrison_holds(w: &mut GameWorld, player: u8, count: u16) {
     assert_eq!(held, count, "the garrison must hold raiders specifically");
 }
 
+// --- M5 hero progression ---
+
+#[given(regex = r#"the attacker hero level is (\d+)"#)]
+async fn attacker_hero_level(w: &mut GameWorld, level: u16) {
+    w.battle
+        .as_mut()
+        .unwrap()
+        .set_hero_level(0, level)
+        .expect("side 0 is a valid battle side");
+}
+
+#[then(regex = r#"the ([^"]+?) stand on (\d+) hp"#)]
+async fn stack_hp_core(w: &mut GameWorld, kind: String, hp: u64) {
+    let b = w.battle.as_ref().unwrap();
+    let got = b
+        .stacks
+        .iter()
+        .find(|s| s.unit.kind == kind && s.count > 0)
+        .map(|s| s.pool)
+        .expect("live stack");
+    assert_eq!(got, hp, "the {kind} stack's hit points");
+}
+
+#[given(regex = r#"hero "([^"]+?)" of player (\d+) is on (\d+) XP"#)]
+async fn hero_on_xp(w: &mut GameWorld, name: String, _player: u8, xp: u64) {
+    let game = w.game.as_mut().unwrap();
+    let hero = game
+        .players
+        .iter_mut()
+        .find(|p| p.hero.as_ref().map(|h| h.name == name).unwrap_or(false))
+        .and_then(|p| p.hero.as_mut())
+        .expect("hero in the match");
+    hero.xp = xp;
+}
+
+#[when(regex = r#"the aftermath awards player (\d+)'s hero for (\d+) dead hit points"#)]
+async fn award_xp(w: &mut GameWorld, player: u8, pool: u64) {
+    let game = w.game.as_mut().unwrap();
+    w.last = Some(Ok(game.award_xp(player, pool)));
+}
+
+#[then(regex = r#""([^"]+?)" reads level (\d+) on (\d+) XP"#)]
+async fn hero_level_xp(w: &mut GameWorld, name: String, level: u16, xp: u64) {
+    let game = w.game.as_ref().unwrap();
+    let hero = game
+        .players
+        .iter()
+        .filter_map(|p| p.hero.as_ref())
+        .find(|h| h.name == name)
+        .expect("hero in the match");
+    assert_eq!(hero.level, level, "{name}'s level");
+    assert_eq!(hero.xp, xp, "{name}'s XP");
+}
+
+#[then(regex = r#"the level-up event names "([^"]+?)" at level (\d+)"#)]
+async fn level_up_event(w: &mut GameWorld, name: String, level: u16) {
+    let events = w.last.as_ref().unwrap().as_ref().unwrap();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::HeroLeveledUp { hero, level: lvl } if hero == &name && *lvl == level
+    )));
+}
+
 #[tokio::main]
 async fn main() {
     GameWorld::cucumber()

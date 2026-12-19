@@ -30,6 +30,7 @@ type View = {
       name: string;
       pos: Pos;
       movement_points: number;
+      level?: number;
       army: { kind: string; count: number }[];
     } | null;
   }[];
@@ -93,8 +94,10 @@ function hud(): string {
       : `p${v.current_player}${state.botMatch && v.current_player === 2 ? " (AI)" : ""}'s turn`;
   const left = Math.floor(Math.max(0, state.receivedAt + v.turn_seconds * 1000 - Date.now()) / 1000);
   const me = v.players.find((p) => p.id === v.you) ?? null;
-  const army = me?.hero?.army.map((s) => `${s.count} ${s.kind.slice(0, 3)}`).join(" · ") ?? "";
-  const stock = me ? ` · scrap ${me.scrap} · cells ${me.cells} · comp ${me.components}${army ? ` · ${army}` : ""}` : "";
+  const hero = me?.hero;
+  const army = hero?.army.map((s) => `${s.count} ${s.kind.slice(0, 3)}`).join(" · ") ?? "";
+  const rank = hero ? ` · L${hero.level}` : "";
+  const stock = me ? ` · scrap ${me.scrap} · cells ${me.cells} · comp ${me.components}${rank}${army ? ` · ${army}` : ""}` : "";
   const winner = v.winner ? ` · GAME OVER — p${v.winner} wins` : "";
   return `day ${v.day} · ${turn} (${left}s)${stock}${winner}`;
 }
@@ -120,6 +123,9 @@ function describe(events: Record<string, unknown>[]): string {
         break;
       case "playerEliminated":
         out.push(`p${Number(e.player)} eliminated`);
+        break;
+      case "heroLevelUp":
+        out.push(`${String(e.hero)} reached level ${Number(e.level)}`);
         break;
       case "gameOver":
         out.push(`p${Number(e.winner)} wins!`);

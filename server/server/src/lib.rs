@@ -400,8 +400,22 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
 /// Applies battle aftermath to the adventure: survivor effects and eliminations.
 fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Event> {
     let mut events = vec![];
-    // Survivors return to the adventure army PER KIND (M3 composition).
+    // Survivor effects and eliminations.
     let survivors = bs.battle.survivors(winner);
+    // XP: the loser's deployment pool, one point per 10 (issue #38).
+    let loser_side = if winner == 0 { 1 } else { 0 };
+    let dead_pool: u64 = bs
+        .battle
+        .stacks
+        .iter()
+        .filter(|s| s.side == loser_side)
+        .map(|s| s.initial_pool)
+        .sum();
+    let winner_player = if winner == 0 {
+        Some(bs.attacker_player)
+    } else {
+        bs.defender_player
+    };
     match bs.encounter {
         Encounter::Neutral { pos } => {
             if winner == 0 {
@@ -421,6 +435,11 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
                 lm.game.set_army(player, survivors);
                 events.extend(lm.game.kill_hero(bs.attacker_player));
             }
+        }
+    }
+    if let Some(pid) = winner_player {
+        if !bs.battle.stacks.is_empty() {
+            events.extend(lm.game.award_xp(pid, dead_pool));
         }
     }
     // The adventure turn timer pauses for the battle's whole duration.
@@ -550,8 +569,18 @@ fn build_battle(
             .map(|h| h.army.iter().map(|s| (s.count, s.unit)).collect())
             .unwrap_or_default()
     };
+    let hero_level_of = |pid: u8| -> u16 {
+        lm.game
+            .players
+            .iter()
+            .find(|p| p.id == pid)
+            .and_then(|p| p.hero.as_ref())
+            .map(|h| h.level)
+            .unwrap_or(1)
+    };
+    let attacker_level = hero_level_of(attacker_player);
     let attacker = army_of(attacker_player);
-    match kind {
+    let mut state = match kind {
         EncounterKind::NeutralStack => {
             let count = lm
                 .game
@@ -590,7 +619,19 @@ fn build_battle(
                 paused_at: Instant::now(),
             }
         }
+    };
+    // A hero's level empowers its side (issue #38); neutrals stay plain.
+    state
+        .battle
+        .set_hero_level(0, attacker_level)
+        .expect("side 0 is a valid battle side");
+    if let Some(d) = state.defender_player {
+        state
+            .battle
+            .set_hero_level(1, hero_level_of(d))
+            .expect("side 1 is a valid battle side");
     }
+    state
 }
 
 pub async fn run() -> std::io::Result<()> {
