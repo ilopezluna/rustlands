@@ -50,7 +50,11 @@ struct LiveMatch {
     // shortcut: matches are never pruned; persistence/pruning lands in M3+
     conns: HashMap<u8, mpsc::UnboundedSender<Message>>,
     battle: Option<BattleState>,
+    /// M4: player 2 is a bot and never joins by socket (issue #25).
+    bot: bool,
 }
+
+const BOT_SEAT: u8 = 2;
 pub fn build_router() -> Router {
     let registry: Registry = Arc::default();
     tokio::spawn(sweeper(registry.clone()));
@@ -86,6 +90,7 @@ async fn sweeper(registry: Registry) {
             if let Ok(events) = lm.game.apply(Intent::EndTurn) {
                 lm.deadline = Instant::now() + Duration::from_secs(lm.turn_seconds.max(1) as u64);
                 broadcast(lm, events);
+                run_bot_turn(lm);
             }
         }
     }
@@ -162,7 +167,7 @@ async fn handle_conn(socket: WebSocket, registry: Registry) {
         }
         match env.payload {
             Payload::Ping => send(&tx, envelope(Payload::Pong)),
-            Payload::Create { turn_seconds } => {
+            Payload::Create { turn_seconds, bot } => {
                 if me.is_some() {
                     send(&tx, error("already in a match"));
                     continue;
@@ -175,6 +180,7 @@ async fn handle_conn(socket: WebSocket, registry: Registry) {
                     deadline: Instant::now() + Duration::from_secs(turn_seconds.max(1) as u64),
                     conns: HashMap::from([(1, tx.clone())]),
                     battle: None,
+                    bot,
                 };
                 lm.game.seed_standard();
                 let view = lm.game.view_for(&id, turn_seconds, 1);
@@ -199,7 +205,7 @@ async fn handle_conn(socket: WebSocket, registry: Registry) {
                 let mut matches = registry.lock().unwrap();
                 let attach = matches
                     .get_mut(&match_id)
-                    .filter(|lm| lm.game.winner.is_none() && !lm.conns.contains_key(&2))
+                    .filter(|lm| lm.game.winner.is_none() && !lm.bot && !lm.conns.contains_key(&2))
                     .map(|lm| {
                         lm.conns.insert(2, tx.clone());
                         lm.game.view_for(&match_id, lm.turn_seconds, 2)
@@ -273,6 +279,7 @@ fn handle_town(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<En
         if let Ok(events) = lm.game.apply(Intent::EndTurn) {
             lm.deadline = Instant::now() + Duration::from_secs(lm.turn_seconds.max(1) as u64);
             broadcast(lm, events);
+            run_bot_turn(lm);
         }
     }
     let res = match payload {
@@ -296,6 +303,27 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
         .is_none_or(|bs| bs.attacker_player != my_player && bs.defender_player != Some(my_player))
     {
         return Some(error("not part of this battle"));
+    }
+    {
+        let bs = lm.battle.as_mut().unwrap();
+        let my_side = if bs.attacker_player == my_player {
+            0
+        } else {
+            1
+        };
+        // Round rebuilds can lead with the non-live side (neutral or bot): play
+        // its turns at ENTRY too, or a live client deadlocks on the gate below.
+        if bs.battle.stacks[bs.battle.queue[0]].side != my_side {
+            bs.battle.play_side_turns(my_side ^ 1);
+            bs.battle.check_winner();
+        }
+    }
+    if let Some(winner) = lm.battle.as_ref().unwrap().battle.winner {
+        // The auto-played side finished the battle before the human could act.
+        let bs = lm.battle.take().unwrap();
+        let events = battle_aftermath(lm, bs, winner);
+        broadcast(lm, events);
+        return None;
     }
     if matches!(payload, Payload::BattleAuto) {
         // Either participant may quick-resolve the rest of the battle.
@@ -341,7 +369,9 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
         } else {
             b.advance();
         }
-        if bs.defender_player.is_none() {
+        if bs.defender_player.is_none() || lm.bot && bs.defender_player == Some(BOT_SEAT) {
+            // The neutral side always auto-plays; the bot's side too (the human
+            // acts, the bot answers greedily, issue #25).
             b.play_side_turns(1);
         }
         b.check_winner();
@@ -387,6 +417,46 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
     events
 }
 
+/// The bot seat resolves its turn at once whenever the turn hands it over
+/// (the human's EndTurn or the timer): ladder intents from the core, with any
+/// encounter it opens quick-resolved immediately — the bot never waits on the
+/// timer and never sits in a battle (issue #25). No-op without a bot.
+fn run_bot_turn(lm: &mut LiveMatch) {
+    if !lm.bot
+        || lm.game.winner.is_some()
+        || lm.battle.is_some()
+        || lm.game.current_player() != BOT_SEAT
+    {
+        return;
+    }
+    let events = rustlands_core::bot::play_turn(&mut lm.game, BOT_SEAT);
+    let pending = events.iter().find_map(|e| match e {
+        Event::EncounterPending { pos, kind } => Some((*pos, *kind)),
+        _ => None,
+    });
+    // A single snapshot, published only after its events are true (a pending
+    // encounter is settled below before anything reaches the clients).
+    let mut all = events;
+    if let Some((pos, kind)) = pending {
+        let hero_name = lm
+            .game
+            .players
+            .iter()
+            .find(|p| p.id == BOT_SEAT)
+            .and_then(|p| p.hero.as_ref())
+            .map(|h| h.name.clone())
+            .unwrap_or_default();
+        // Local settle: the bot's battle never becomes a live `BattleState`.
+        let mut bs = build_battle(lm, &hero_name, BOT_SEAT, pos, kind);
+        bs.battle.autoplay();
+        let winner = bs.battle.winner.unwrap_or(0);
+        all.extend(battle_aftermath(lm, bs, winner));
+    }
+    broadcast(lm, all);
+    // The bot's EndTurn handed the turn back: a fresh clock for the human.
+    lm.deadline = Instant::now() + Duration::from_secs(lm.turn_seconds.max(1) as u64);
+}
+
 /// Adventure intents (movement, end turn) with the per-turn timer race handled.
 fn handle_adventure(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<Envelope> {
     if lm.battle.is_some() {
@@ -397,6 +467,7 @@ fn handle_adventure(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Opti
         if let Ok(events) = lm.game.apply(Intent::EndTurn) {
             lm.deadline = Instant::now() + Duration::from_secs(lm.turn_seconds.max(1) as u64);
             broadcast(lm, events);
+            run_bot_turn(lm);
         }
     }
     if lm.game.current_player() != my_player {
@@ -442,6 +513,9 @@ fn handle_adventure(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Opti
                 lm.battle = Some(build_battle(lm, &mover_hero, my_player, pos, kind));
             }
             broadcast(lm, events);
+            if is_end_turn {
+                run_bot_turn(lm);
+            }
         }
         Err(reject) => return Some(error(&format!("{reject:?}"))),
     }

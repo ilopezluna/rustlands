@@ -1,0 +1,173 @@
+//! Deterministic rule-based player on the adventure map (M4, issue #24).
+//!
+//! The ladder below is the whole bot: same state in, same intents out.
+//! Encounters stay pending in the core — the transport settles them.
+
+use crate::battle::{unit_kind, Battle};
+use crate::game::{Event, Intent, Match, Pos, Unit};
+
+/// Runs the bot's full turn: act on the ladder until nothing is worth doing,
+/// recruit on the own town, then hand the turn over.
+pub fn play_turn(m: &mut Match, player: u8) -> Vec<Event> {
+    if m.current_player() != player {
+        // Hard no-op guard: the transport owns the turn order; the bot also
+        // applies EndTurn below, so acting outside its seat would steal turns.
+        return vec![];
+    }
+    let mut events = vec![];
+    while let Some(intent) = next_intent(m, player) {
+        match m.apply(intent) {
+            Ok(mut evs) => {
+                // An engagement ends the march: the encounter is the turn's climax.
+                let engaged = evs
+                    .iter()
+                    .any(|e| matches!(e, Event::EncounterPending { .. }));
+                events.append(&mut evs);
+                if engaged {
+                    break;
+                }
+            }
+            Err(_) => break, // unreachable by construction; refuse to loop on it
+        }
+    }
+    if stands_on_own_town(m, player) {
+        // Cheapest unlocked kind first; the recruit call checks both price and gates.
+        for kind in ["raiders", "archers"] {
+            if m.recruit(player, kind, 1).is_ok() {
+                break;
+            }
+        }
+    }
+    events.extend(m.apply(Intent::EndTurn).unwrap_or_default());
+    events
+}
+
+/// Picks the next move: the nearest reachable pile first, else the nearest
+/// winnable encounter (neutral stack or enemy hero). `None` when the ladder
+/// has nothing left for this turn.
+fn next_intent(m: &Match, player: u8) -> Option<Intent> {
+    let (name, from, mp) = bot_hero(m, player)?;
+    let blocked = blocked_for(m, player, from);
+
+    let mut candidates: Vec<((usize, u8, u8), Pos)> = vec![];
+    for pile in &m.piles {
+        if pile.pos == from {
+            continue; // moving onto the own tile would pick nothing and loop forever
+        }
+        // A pile that landed on an enemy town can never be routed (issue #17):
+        // reaching it is EnemyTown no matter the path.
+        if m.towns
+            .iter()
+            .any(|t| t.owner != player && t.pos == pile.pos)
+        {
+            continue;
+        }
+        let Some(path) = crate::game::shortest_path(from, pile.pos, &blocked) else {
+            continue;
+        };
+        if path.len() > mp || !route_is_clean(m, player, &path) {
+            continue;
+        }
+        candidates.push(((path.len(), pile.pos.x, pile.pos.y), pile.pos));
+    }
+    if candidates.is_empty() {
+        for n in &m.neutrals {
+            let defender = [(n.count, unit_kind("raiders"))];
+            if !wins_against(m, player, &defender) {
+                continue;
+            }
+            let Some(path) = crate::game::shortest_path(from, n.pos, &blocked) else {
+                continue;
+            };
+            if path.len() > mp || !route_is_clean(m, player, &path) {
+                continue;
+            }
+            candidates.push(((path.len(), n.pos.x, n.pos.y), n.pos));
+        }
+        for e in &m.players {
+            let Some(defender) = e.hero.as_ref().filter(|h| h.owner != player) else {
+                continue;
+            };
+            let stacks: Vec<(u16, Unit)> =
+                defender.army.iter().map(|s| (s.count, s.unit)).collect();
+            if !wins_against(m, player, &stacks) {
+                continue;
+            }
+            let Some(path) = crate::game::shortest_path(from, defender.pos, &blocked) else {
+                continue;
+            };
+            if path.len() > mp || !route_is_clean(m, player, &path) {
+                continue;
+            }
+            candidates.push(((path.len(), defender.pos.x, defender.pos.y), defender.pos));
+        }
+    }
+
+    candidates
+        .into_iter()
+        .min_by_key(|(key, _)| *key)
+        .map(|(_, dest)| Intent::Move { hero: name, dest })
+}
+
+/// Tiles the mover may not route through: the other hero and enemy towns
+/// (mirrors the rules `apply` enforces, minus the walkable destination itself).
+fn blocked_for(m: &Match, player: u8, from: Pos) -> Vec<Pos> {
+    let mut blocked: Vec<Pos> = m
+        .players
+        .iter()
+        .filter(|p| p.id != player)
+        .filter_map(|p| p.hero.as_ref())
+        .map(|h| h.pos)
+        .collect();
+    for t in &m.towns {
+        if t.owner != player && t.pos != from {
+            blocked.push(t.pos);
+        }
+    }
+    blocked
+}
+
+/// An estimate fight runs the very engine the real battle would, so the
+/// verdict is exact for this deterministic game.
+fn wins_against(m: &Match, player: u8, defender: &[(u16, Unit)]) -> bool {
+    let Some(attacker) = m
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .map(|h| h.army.iter().map(|s| (s.count, s.unit)).collect::<Vec<_>>())
+    else {
+        return false;
+    };
+    if attacker.is_empty() || defender.is_empty() {
+        return false;
+    }
+    let mut b = Battle::new(attacker, defender.to_vec());
+    b.autoplay();
+    b.winner == Some(0)
+}
+
+/// A route may not cross a stack the bot would never choose to fight.
+fn route_is_clean(m: &Match, player: u8, path: &[Pos]) -> bool {
+    path.iter().all(|step| {
+        !m.neutrals
+            .iter()
+            .any(|n| n.pos == *step && !wins_against(m, player, &[(n.count, unit_kind("raiders"))]))
+    })
+}
+
+fn bot_hero(m: &Match, player: u8) -> Option<(String, Pos, usize)> {
+    m.players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .map(|h| (h.name.clone(), h.pos, h.movement_points as usize))
+}
+
+fn stands_on_own_town(m: &Match, player: u8) -> bool {
+    m.players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .is_some_and(|h| m.towns.iter().any(|t| t.owner == player && t.pos == h.pos))
+}
