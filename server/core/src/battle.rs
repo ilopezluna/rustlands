@@ -34,6 +34,8 @@ pub struct BattleStackView {
     pub speed: u16,
     pub ranged: bool,
     pub defending: bool,
+    /// Current hit points of the WHOLE stack (count × unit hp, minus wounds).
+    pub hp: u64,
 }
 
 /// The even-row and odd-row neighbor orders of odd-r pointy-top hexes.
@@ -209,6 +211,7 @@ impl Battle {
                     speed: s.unit.speed,
                     ranged: s.unit.ranged,
                     defending: s.defending,
+                    hp: s.pool,
                 })
                 .collect(),
         }
