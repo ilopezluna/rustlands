@@ -57,6 +57,7 @@ type BattleView = {
     speed: number;
     ranged: boolean;
     defending: boolean;
+    hp?: number;
   }[];
 };
 
@@ -327,6 +328,7 @@ function drawBattle(): void {
       drawHex(g, c.x, c.y);
     }
   }
+  const maxHp = Math.max(...b.stacks.map((s) => s.hp ?? 0), 1);
   for (const s of b.stacks) {
     const c = hexCenter(s.pos.col, s.pos.row);
     const mine = s.side === b.your_side;
@@ -341,6 +343,13 @@ function drawBattle(): void {
     g.strokeCircle(c.x, c.y, 13);
     scene.add.text(c.x - (s.count > 9 ? 8 : 4), c.y - 6, `${s.count}`, { color: "#111", fontSize: "10px" });
     if (s.ranged) scene.add.text(c.x - 2, c.y - 16, "→", { color: "#eee", fontSize: "8px" });
+    // Hit-point bar scaled to the battle's largest stack pool.
+    if (s.hp !== undefined) {
+      g.fillStyle(0x111111, 1);
+      g.fillRect(c.x - 11, c.y + 16, 22, 3);
+      g.fillStyle(0x6ee7a8, 1);
+      g.fillRect(c.x - 11, c.y + 16, Math.round((22 * s.hp) / maxHp), 3);
+    }
   }
 }
 
