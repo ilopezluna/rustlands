@@ -73,13 +73,20 @@ pub const WOLF: Unit = Unit {
     kind: "wolves",
 };
 
+/// One kind+count entry of a hero's army (one stack per kind, duplicates merge).
+#[derive(Debug, Clone)]
+pub struct HeroStack {
+    pub unit: Unit,
+    pub count: u16,
+}
+
 #[derive(Debug, Clone)]
 pub struct Hero {
     pub name: String,
     pub owner: u8,
     pub pos: Pos,
     pub movement_points: u16,
-    pub army_count: u16,
+    pub army: Vec<HeroStack>,
 }
 
 #[derive(Debug, Clone)]
@@ -93,6 +100,42 @@ pub struct Pile {
 pub struct NeutralStack {
     pub pos: Pos,
     pub count: u16,
+}
+
+#[derive(Debug, Clone)]
+pub struct Town {
+    pub owner: u8,
+    pub pos: Pos,
+    pub garrison: Vec<HeroStack>,
+    pub buildings: Vec<&'static str>, // starts with the built-in Village Hall
+}
+
+impl Town {
+    pub fn add_to_garrison(&mut self, unit_kind: &str, count: u16) {
+        if count == 0 {
+            return; // zero-count requests must not create phantom stacks
+        }
+        let unit = crate::battle::unit_kind(unit_kind);
+        if let Some(e) = self.garrison.iter_mut().find(|e| e.unit.kind == unit.kind) {
+            e.count = e.count.saturating_add(count); // a stack caps at 65,535 units
+        } else {
+            self.garrison.push(HeroStack { unit, count });
+        }
+    }
+}
+
+/// Cost table for one building: [(resource, amount), ...].
+type BuildingCost = Vec<(Resource, u16)>;
+
+/// Daily cell income a town produces from its hall tier (issue #18).
+pub fn town_income(t: &Town) -> u16 {
+    if t.buildings.contains(&"capital") {
+        500
+    } else if t.buildings.contains(&"town_hall") {
+        300
+    } else {
+        100
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -134,11 +177,16 @@ pub enum Event {
     GameOver {
         winner: u8,
     },
-    /// M2: the walk reached a defender — the transport opens a tactical battle.
+    /// M3: the walk reached a defender — the transport opens a tactical battle.
     EncounterPending {
         pos: Pos,
         #[serde(rename = "encounterKind")]
         kind: EncounterKind,
+    },
+    /// M3: town income credited at the day rollover.
+    Income {
+        player: u8,
+        cells: u16,
     },
 }
 
@@ -154,7 +202,14 @@ pub enum Reject {
     UnknownHero,
     NotYourTurn,
     NoPath,
+    EnemyTown,
     NotEnoughMovement,
+    UnknownBuilding,
+    AlreadyBuilt,
+    MissingPrerequisite,
+    NotEnoughResources,
+    UnknownUnit,
+    NotUnlocked,
     GameOver,
 }
 
@@ -176,6 +231,19 @@ impl Player {
             Resource::Components => self.components,
         }
     }
+
+    pub fn has(&self, resource: Resource, amount: u16) -> bool {
+        self.stock(resource) >= amount
+    }
+
+    /// Saturating charge (call only after `has`).
+    pub fn charge(&mut self, resource: Resource, amount: u16) {
+        match resource {
+            Resource::Scrap => self.scrap = self.scrap.saturating_sub(amount),
+            Resource::Cells => self.cells = self.cells.saturating_sub(amount),
+            Resource::Components => self.components = self.components.saturating_sub(amount),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -183,6 +251,7 @@ pub struct Match {
     pub players: Vec<Player>,
     pub neutrals: Vec<NeutralStack>,
     pub piles: Vec<Pile>,
+    pub towns: Vec<Town>,
     current: usize,
     pub day: u32,
     pub winner: Option<u8>,
@@ -201,6 +270,15 @@ pub struct MatchView {
     pub players: Vec<PlayerView>,
     pub piles: Vec<PileView>,
     pub neutrals: Vec<NeutralView>,
+    pub towns: Vec<TownView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TownView {
+    pub owner: u8,
+    pub pos: Pos,
+    pub buildings: Vec<String>,
+    pub garrison: Vec<HeroStackView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -214,11 +292,17 @@ pub struct PlayerView {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeroStackView {
+    pub kind: String,
+    pub count: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HeroView {
     pub name: String,
     pub pos: Pos,
     pub movement_points: u16,
-    pub army_count: u16,
+    pub army: Vec<HeroStackView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -262,8 +346,9 @@ impl MatchView {
                     hero: None,
                 },
             ],
-            piles: vec![],
             neutrals: vec![],
+            piles: vec![],
+            towns: vec![],
         }
     }
 }
@@ -277,23 +362,26 @@ impl Match {
             owner,
             pos,
             movement_points: DAILY_MOVEMENT_POINTS,
-            army_count: 10,
+            army: vec![crate::game::HeroStack {
+                unit: RIFLEMAN,
+                count: 10,
+            }],
         };
         Self {
             players: vec![
                 Player {
                     id: 1,
-                    scrap: 0,
-                    cells: 0,
-                    components: 0,
+                    scrap: 500,
+                    cells: 400,
+                    components: 100,
                     alive: true,
                     hero: Some(hero("Ash", 1, Pos { x: 0, y: 0 })),
                 },
                 Player {
                     id: 2,
-                    scrap: 0,
-                    cells: 0,
-                    components: 0,
+                    scrap: 500,
+                    cells: 400,
+                    components: 100,
                     alive: true,
                     hero: Some(hero(
                         "Bolt",
@@ -307,6 +395,23 @@ impl Match {
             ],
             neutrals: vec![],
             piles: vec![],
+            towns: vec![
+                Town {
+                    owner: 1,
+                    pos: Pos { x: 0, y: 0 },
+                    garrison: vec![],
+                    buildings: vec!["village_hall"],
+                },
+                Town {
+                    owner: 2,
+                    pos: Pos {
+                        x: MAP_SIZE - 1,
+                        y: MAP_SIZE - 1,
+                    },
+                    garrison: vec![],
+                    buildings: vec!["village_hall"],
+                },
+            ],
             current: 0,
             day: 1,
             winner: None,
@@ -355,6 +460,15 @@ impl Match {
         self.place_pile(Resource::Components, 20, Pos { x: 11, y: 4 });
         self.place_neutral(6, Pos { x: 8, y: 8 });
         self.place_neutral(4, Pos { x: 5, y: 2 });
+        // M3: standard armies carry a ranged element too (composition T1).
+        for p in &mut self.players {
+            if let Some(h) = p.hero.as_mut() {
+                h.army.push(HeroStack {
+                    unit: crate::game::ARCHER,
+                    count: 4,
+                });
+            }
+        }
         self.place_neutral(4, Pos { x: 10, y: 13 });
     }
 
@@ -390,7 +504,14 @@ impl Match {
                         name: h.name.clone(),
                         pos: h.pos,
                         movement_points: h.movement_points,
-                        army_count: h.army_count,
+                        army: h
+                            .army
+                            .iter()
+                            .map(|s| HeroStackView {
+                                kind: s.unit.kind.to_string(),
+                                count: s.count,
+                            })
+                            .collect(),
                     }),
                 })
                 .collect(),
@@ -409,6 +530,23 @@ impl Match {
                 .map(|n| NeutralView {
                     pos: n.pos,
                     count: n.count,
+                })
+                .collect(),
+            towns: self
+                .towns
+                .iter()
+                .map(|t| TownView {
+                    owner: t.owner,
+                    pos: t.pos,
+                    buildings: t.buildings.iter().map(|b| b.to_string()).collect(),
+                    garrison: t
+                        .garrison
+                        .iter()
+                        .map(|s| HeroStackView {
+                            kind: s.unit.kind.to_string(),
+                            count: s.count,
+                        })
+                        .collect(),
                 })
                 .collect(),
         }
@@ -437,6 +575,20 @@ impl Match {
                     blocked.push(h.pos);
                 }
             }
+        }
+        // M3: the enemy town is unnenterable territory this milestone (issue #17) —
+        // not even as an intermediate stop on a longer route.
+        for t in &self.towns {
+            if t.owner != owner && t.pos != from {
+                blocked.push(t.pos);
+            }
+        }
+        if self
+            .towns
+            .iter()
+            .any(|t| t.owner != owner && t.pos == dest && from != dest)
+        {
+            return Err(Reject::EnemyTown);
         }
         let path = shortest_path(from, dest, &blocked).ok_or(Reject::NoPath)?;
         if path.len() > mp as usize {
@@ -488,6 +640,24 @@ impl Match {
                 });
             }
             self.hero_mut(name).pos = to;
+            // M3: stepping onto the OWN town collects the garrison into the army.
+            if !self
+                .towns
+                .iter()
+                .any(|t| t.owner == owner && t.pos == to && !t.garrison.is_empty())
+            {
+                steps.push(to);
+                continue;
+            }
+            let town = self
+                .towns
+                .iter_mut()
+                .find(|t| t.owner == owner && t.pos == to)
+                .unwrap();
+            let collected = std::mem::take(&mut town.garrison);
+            for stack in collected {
+                self.add_units(owner, stack.unit, stack.count);
+            }
             steps.push(to);
         }
         let h = self.hero_mut(name);
@@ -526,6 +696,18 @@ impl Match {
                     h.movement_points = DAILY_MOVEMENT_POINTS;
                 }
             }
+            // M3: town income lands with the day cycle (issue #18).
+            for t in &self.towns {
+                let income = town_income(t);
+                if income > 0 {
+                    let p = self.players.iter_mut().find(|p| p.id == t.owner).unwrap();
+                    p.cells = p.cells.saturating_add(income);
+                    events.push(Event::Income {
+                        player: t.owner,
+                        cells: income,
+                    });
+                }
+            }
             events.push(Event::MovementReset);
         }
         self.current = idx;
@@ -540,17 +722,149 @@ impl Match {
         self.hero_mut(hero).pos = pos;
     }
 
-    /// Stores a player's surviving army size after a battle aftermath.
-    pub fn set_army_count(&mut self, player_id: u8, count: u16) {
+    /// Stores a player's army from a battle aftermath (survivors per kind).
+    /// The 7-slot cap holds: survivors come from ≤ 7 battle stacks already.
+    pub fn set_army(&mut self, player_id: u8, army: Vec<HeroStack>) {
         if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
             if let Some(h) = p.hero.as_mut() {
-                h.army_count = count;
+                h.army = army;
+            }
+        }
+    }
+
+    /// Adds units to a hero's army, merging by kind (one stack per kind, cap 7).
+    pub fn add_units(&mut self, player_id: u8, unit: Unit, count: u16) {
+        if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
+            if let Some(h) = p.hero.as_mut() {
+                if let Some(e) = h.army.iter_mut().find(|e| e.unit.kind == unit.kind) {
+                    e.count += count;
+                } else if h.army.len() < 7 {
+                    h.army.push(HeroStack { unit, count });
+                }
             }
         }
     }
 
     pub fn remove_neutral_at(&mut self, pos: Pos) {
         self.neutrals.retain(|n| n.pos != pos);
+    }
+
+    /// M3 town catalog: (name → cost + prerequisite). Village Hall comes built-in.
+    fn building_spec(name: &str) -> Option<(BuildingCost, Option<&'static str>)> {
+        match name {
+            "town_hall" => Some((vec![(Resource::Scrap, 500), (Resource::Cells, 300)], None)),
+            "capital" => Some((
+                vec![
+                    (Resource::Scrap, 1000),
+                    (Resource::Cells, 800),
+                    (Resource::Components, 300),
+                ],
+                Some("town_hall"),
+            )),
+            "barracks" => Some((vec![(Resource::Scrap, 400), (Resource::Cells, 200)], None)),
+            "archery_range" => Some((
+                vec![
+                    (Resource::Scrap, 600),
+                    (Resource::Cells, 300),
+                    (Resource::Components, 100),
+                ],
+                Some("barracks"),
+            )),
+            _ => None,
+        }
+    }
+
+    fn afford(player: &Player, cost: &[(Resource, u16)]) -> bool {
+        cost.iter().all(|(res, amount)| player.has(*res, *amount))
+    }
+
+    fn pay(player: &mut Player, cost: &[(Resource, u16)]) {
+        for (res, amount) in cost {
+            player.charge(*res, *amount);
+        }
+    }
+
+    /// Builds a town building once, spending the full price (issue #18).
+    pub fn build(&mut self, player_id: u8, building: &str) -> Result<(), Reject> {
+        if self.winner.is_some() {
+            return Err(Reject::GameOver);
+        }
+        if self.current_player() != player_id {
+            return Err(Reject::NotYourTurn);
+        }
+        let Some((cost, prerequisite)) = Self::building_spec(building) else {
+            return Err(Reject::UnknownBuilding);
+        };
+        let town = self
+            .towns
+            .iter_mut()
+            .find(|t| t.owner == player_id)
+            .ok_or(Reject::UnknownBuilding)?;
+        if let Some(pre) = prerequisite {
+            if !town.buildings.contains(&pre) {
+                return Err(Reject::MissingPrerequisite);
+            }
+        }
+        if town.buildings.contains(&building) {
+            return Err(Reject::AlreadyBuilt); // a retry of a finished build
+        }
+        if !Self::afford(
+            self.players.iter().find(|p| p.id == player_id).unwrap(),
+            &cost,
+        ) {
+            return Err(Reject::NotEnoughResources);
+        }
+        let player = self.players.iter_mut().find(|p| p.id == player_id).unwrap();
+        Self::pay(player, &cost);
+        town.buildings.push({
+            // &'static names come straight from the catalog strings.
+            match building {
+                "town_hall" => "town_hall",
+                "capital" => "capital",
+                "barracks" => "barracks",
+                "archery_range" => "archery_range",
+                _ => unreachable!(),
+            }
+        });
+        Ok(())
+    }
+
+    /// Recruits `count` units into the town garrison (cost from the player's cells).
+    pub fn recruit(&mut self, player_id: u8, unit_kind: &str, count: u16) -> Result<(), Reject> {
+        if self.winner.is_some() {
+            return Err(Reject::GameOver);
+        }
+        if self.current_player() != player_id {
+            return Err(Reject::NotYourTurn);
+        }
+        let (price, unlocking) = match unit_kind {
+            "raiders" => (30u16, "barracks"),
+            "archers" => (60u16, "archery_range"),
+            _ => return Err(Reject::UnknownUnit),
+        };
+        // Reject totals the u16 bill cannot represent at full price.
+        if u32::from(price) * u32::from(count) > u32::from(u16::MAX) {
+            return Err(Reject::NotEnoughResources);
+        }
+        let town = self
+            .towns
+            .iter_mut()
+            .find(|t| t.owner == player_id)
+            .ok_or(Reject::UnknownUnit)?;
+        if !town.buildings.contains(&unlocking) {
+            return Err(Reject::NotUnlocked);
+        }
+        let total = price.saturating_mul(count);
+        if !Self::afford(
+            self.players.iter().find(|p| p.id == player_id).unwrap(),
+            &[(Resource::Cells, total)],
+        ) {
+            return Err(Reject::NotEnoughResources);
+        }
+        let player = self.players.iter_mut().find(|p| p.id == player_id).unwrap();
+        Self::pay(player, &[(Resource::Cells, total)]);
+        town.add_to_garrison(unit_kind, count);
+        Ok(())
     }
 
     /// Removes the hero of `player_id` (it lost a battle) and applies elimination.

@@ -26,10 +26,21 @@ type View = {
     scrap: number;
     cells: number;
     components: number;
-    hero: { name: string; pos: Pos; movement_points: number; army_count: number } | null;
+    hero: {
+      name: string;
+      pos: Pos;
+      movement_points: number;
+      army: { kind: string; count: number }[];
+    } | null;
   }[];
   piles: { pos: Pos; resource: string; amount: number }[];
   neutrals: { pos: Pos; count: number }[];
+  towns: {
+    owner: number;
+    pos: Pos;
+    buildings: string[];
+    garrison: { kind: string; count: number }[];
+  }[];
 };
 
 type BattleView = {
@@ -56,6 +67,7 @@ const state = {
   matchId: "",
   scene: null as Phaser.Scene | null,
   shootMode: false,
+  townClosed: true,
   receivedAt: 0,
 };
 
@@ -75,7 +87,8 @@ function hud(): string {
   const turn = v.current_player === v.you ? "YOUR TURN" : `p${v.current_player}'s turn`;
   const left = Math.floor(Math.max(0, state.receivedAt + v.turn_seconds * 1000 - Date.now()) / 1000);
   const me = v.players.find((p) => p.id === v.you) ?? null;
-  const stock = me ? ` · scrap ${me.scrap} · cells ${me.cells} · components ${me.components}` : "";
+  const army = me?.hero?.army.map((s) => `${s.count} ${s.kind.slice(0, 3)}`).join(" · ") ?? "";
+  const stock = me ? ` · scrap ${me.scrap} · cells ${me.cells} · comp ${me.components}${army ? ` · ${army}` : ""}` : "";
   const winner = v.winner ? ` · GAME OVER — p${v.winner} wins` : "";
   return `day ${v.day} · ${turn} (${left}s)${stock}${winner}`;
 }
@@ -118,7 +131,57 @@ function describe(events: Record<string, unknown>[]): string {
   return out.join(" · ");
 }
 
-// odd-r pointy-top hex centers, mirroring the server's render contract.
+// ---- town panel (M3) ----
+const TOWN_BUILDINGS = {
+  town_hall: { label: "Town Hall (300 cells/day)", cost: "500 scrap + 300 cells", need: [] },
+  capital: { label: "Capital (500 cells/day)", cost: "1000 scrap + 800 cells + 300 comp", need: ["town_hall"] },
+  barracks: { label: "Barracks (raiders 30 cells/u)", cost: "400 scrap + 200 cells", need: [] },
+  archery_range: { label: "Archery Range (archers 60 cells/u)", cost: "600 scrap + 300 cells + 100 comp", need: ["barracks"] },
+};
+
+function myTown(): View["towns"][number] | null {
+  const v = state.view;
+  if (!v) return null;
+  return v.towns.find((t) => t.owner === v.you) ?? null;
+}
+
+function townPanelRender(): void {
+  const panel = document.getElementById("townPanel")!;
+  const town = myTown();
+  const meP = state.view?.players.find((p) => p.id === state.view!.you) ?? null;
+  const inTown =
+    !!meP?.hero && !!town && meP.hero.pos.x === town.pos.x && meP.hero.pos.y === town.pos.y;
+  if (!town || state.townClosed || !inTown) {
+    panel.style.display = "none";
+    return;
+  }
+  panel.style.display = "";
+  const b = (document.getElementById("townBldg")!).textContent = town.buildings.join(", ");
+  void b;
+  const g = town.garrison.map((s) => `${s.count} ${s.kind}`).join("; ") || "empty";
+  document.getElementById("townGar")!.textContent = `Garrison: ${g}`;
+  document.getElementById("townTitle")!.textContent = `Town @ (${town.pos.x},${town.pos.y})`;
+  const me = state.view?.players.find((p) => p.id === state.view!.you);
+  for (const name of ["town_hall", "capital", "barracks", "archery_range"]) {
+    const btn = document.getElementById(`build_${name}`) as HTMLButtonElement;
+    const built = town.buildings.includes(name);
+    const spec = TOWN_BUILDINGS[name as keyof typeof TOWN_BUILDINGS];
+    const missing = spec.need.some((n) => !town.buildings.includes(n));
+    btn.disabled = built || missing || !me || !canAfford(me, spec.cost);
+  }
+}
+
+function canAfford(me: { scrap: number; cells: number; components: number }, cost: string): boolean {
+  const parts: Record<string, number> = { scrap: 0, cells: 0, comp: 0 };
+  const tokens = cost.match(/(\d+) (scrap|cells|comp)/g) ?? [];
+  for (const t of tokens) {
+    const m = t.match(/(\d+) (scrap|cells|comp)/)!;
+    parts[m[2]] += Number(m[1]);
+  }
+  return me.scrap >= parts.scrap && me.cells >= parts.cells && me.components >= parts.comp;
+}
+
+// ---- map + battle scenes ----
 function hexCenter(col: number, row: number): { x: number; y: number } {
   return { x: col * TILE + (row % 2) * (TILE / 2) + TILE / 2, y: row * ROWH + ROWH - 10 };
 }
@@ -164,7 +227,17 @@ class GameScene extends Phaser.Scene {
         if (!v || v.winner !== null || v.current_player !== v.you) return;
         const x = Math.floor(pointer.worldX / TILE);
         const y = Math.floor(pointer.worldY / TILE);
-        if (x >= 0 && y >= 0 && x < MAP && y < MAP) send({ type: "move", dest: { x, y } });
+        if (x >= 0 && y >= 0 && x < MAP && y < MAP) {
+          const town = v.towns.find((t) => t.pos.x === x && t.pos.y === y);
+          const me = v.players.find((p) => p.id === v.you);
+          if (town && town.owner === v.you && me?.hero && me.hero.pos.x === x && me.hero.pos.y === y) {
+            // Enter the town screen only when the hero is standing in town.
+            state.townClosed = false;
+            townPanelRender();
+            return;
+          }
+          send({ type: "move", dest: { x, y } });
+        }
         return;
       }
       battleClick(b, pointer.worldX, pointer.worldY);
@@ -214,6 +287,15 @@ function drawMap(): void {
     g.fillCircle(cx, cy, 10);
     scene.add.text(cx + 11, cy - 6, `${stack.count}`, { color: "#f87171", fontSize: "9px" });
   }
+  for (const t of v.towns) {
+    const tx = t.pos.x * TILE + 3;
+    const ty = t.pos.y * TILE + 3;
+    g.fillStyle(t.owner === 1 ? 0x8a6a2b : 0x2b6a8a, 1);
+    g.fillRect(tx, ty, TILE - 6, TILE - 6);
+    g.lineStyle(2, v.current_player === t.owner ? 0xffffff : 0x333333, 1);
+    g.strokeRect(tx, ty, TILE - 6, TILE - 6);
+    scene.add.text(tx + 3, ty + 1, `${t.garrison.reduce((n, s) => n + s.count, 0)}`, { color: "#eee", fontSize: "10px" });
+  }
   for (const p of v.players) {
     if (!p.hero) continue;
     const cx = p.hero.pos.x * TILE + TILE / 2;
@@ -222,7 +304,8 @@ function drawMap(): void {
     g.fillCircle(cx, cy, 13);
     g.lineStyle(2, v.current_player === p.id ? 0xffffff : 0x555555, 1);
     g.strokeCircle(cx, cy, 13);
-    scene.add.text(cx - 10, cy - 6, `${p.hero.army_count}`, { color: "#111", fontSize: "10px" });
+    const total = p.hero.army.reduce((n, s) => n + s.count, 0);
+    scene.add.text(cx - 10, cy - 6, `${total}`, { color: "#111", fontSize: "10px" });
   }
 }
 
@@ -276,6 +359,7 @@ function render(): void {
   for (const id of ["shootBtn", "waitBtn", "defendBtn", "autoBtn"]) {
     (document.getElementById(id) as HTMLElement).style.display = state.battle ? "" : "none";
   }
+  if (!state.battle) townPanelRender();
   document.getElementById("endBtn")!.style.display = state.battle ? "none" : "";
   document.getElementById("turninfo")!.textContent = hud();
   (window as unknown as { RL: unknown }).RL = { view: state.view, battle: state.battle };
@@ -367,6 +451,16 @@ document.getElementById("shootBtn")!.onclick = () => {
 document.getElementById("waitBtn")!.onclick = () => send({ type: "battlewait" });
 document.getElementById("defendBtn")!.onclick = () => send({ type: "battledefend" });
 document.getElementById("autoBtn")!.onclick = () => send({ type: "battleauto" });
+for (const name of ["town_hall", "capital", "barracks", "archery_range"]) {
+  (document.getElementById(`build_${name}`) as HTMLButtonElement).onclick = () =>
+    send({ type: "build", building: name });
+}
+document.getElementById("recRaiderBtn")!.onclick = () => send({ type: "recruit", unit: "raiders", count: 2 });
+document.getElementById("recArcherBtn")!.onclick = () => send({ type: "recruit", unit: "archers", count: 2 });
+document.getElementById("closeTownBtn")!.onclick = () => {
+  state.townClosed = true;
+  document.getElementById("townPanel")!.style.display = "none";
+};
 setInterval(() => {
   if (state.view || state.battle) document.getElementById("turninfo")!.textContent = hud();
 }, 500);

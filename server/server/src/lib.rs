@@ -260,8 +260,31 @@ fn handle_intent(
         | Payload::BattleShoot { .. }
         | Payload::BattleStrike { .. }
         | Payload::BattleWait => handle_battle(lm, my_player, payload),
+        Payload::Build { .. } | Payload::Recruit { .. } => handle_town(lm, my_player, payload),
         payload => handle_adventure(lm, my_player, payload),
     }
+}
+
+/// Town intents (build, recruit): gated by the core turn check; allowed while a
+/// battle runs (the battle state never touches towns). Expired turns advance
+/// first, exactly like adventure intents.
+fn handle_town(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<Envelope> {
+    if lm.battle.is_none() && lm.game.winner.is_none() && Instant::now() >= lm.deadline {
+        if let Ok(events) = lm.game.apply(Intent::EndTurn) {
+            lm.deadline = Instant::now() + Duration::from_secs(lm.turn_seconds.max(1) as u64);
+            broadcast(lm, events);
+        }
+    }
+    let res = match payload {
+        Payload::Build { building } => lm.game.build(my_player, &building),
+        Payload::Recruit { unit, count } => lm.game.recruit(my_player, &unit, count),
+        _ => Ok(()),
+    };
+    if let Err(reject) = res {
+        return Some(error(&format!("{reject:?}")));
+    }
+    broadcast(lm, vec![]);
+    None
 }
 
 /// Battle intents: only the side owning the acting stack may act; when the
@@ -343,19 +366,12 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
 /// Applies battle aftermath to the adventure: survivor effects and eliminations.
 fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Event> {
     let mut events = vec![];
-    // Survivors return to the adventure: the winner's army carries its casualties
-    // (M3 will map per-unit composition; M2 armies are a single rifleman count).
-    let survivors = bs
-        .battle
-        .stacks
-        .iter()
-        .filter(|s| s.side == winner)
-        .map(|s| s.count)
-        .sum::<u16>();
+    // Survivors return to the adventure army PER KIND (M3 composition).
+    let survivors = bs.battle.survivors(winner);
     match bs.encounter {
         Encounter::Neutral { pos } => {
             if winner == 0 {
-                lm.game.set_army_count(bs.attacker_player, survivors);
+                lm.game.set_army(bs.attacker_player, survivors.clone());
                 lm.game.remove_neutral_at(pos);
                 lm.game.finish_move(&bs.attacker_hero, pos);
             } else {
@@ -364,11 +380,11 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
         }
         Encounter::EnemyHero { player, pos } => {
             if winner == 0 {
-                lm.game.set_army_count(bs.attacker_player, survivors);
+                lm.game.set_army(bs.attacker_player, survivors.clone());
                 events.extend(lm.game.kill_hero(player));
                 lm.game.finish_move(&bs.attacker_hero, pos);
             } else {
-                lm.game.set_army_count(player, survivors);
+                lm.game.set_army(player, survivors);
                 events.extend(lm.game.kill_hero(bs.attacker_player));
             }
         }
@@ -446,16 +462,17 @@ fn build_battle(
     pos: Pos,
     kind: EncounterKind,
 ) -> BattleState {
-    let army = |pid: u8| {
+    // The hero's real army (per-kind stacks) deploys — M3 composition.
+    let army_of = |pid: u8| -> Vec<(u16, rustlands_core::game::Unit)> {
         lm.game
             .players
             .iter()
             .find(|p| p.id == pid)
             .and_then(|p| p.hero.as_ref())
-            .map(|h| h.army_count)
-            .unwrap_or(0)
+            .map(|h| h.army.iter().map(|s| (s.count, s.unit)).collect())
+            .unwrap_or_default()
     };
-    let attacker = vec![(army(attacker_player), battle::unit_kind("riflemen"))];
+    let attacker = army_of(attacker_player);
     match kind {
         EncounterKind::NeutralStack => {
             let count = lm
@@ -484,10 +501,7 @@ fn build_battle(
                 .map(|h| h.owner)
                 .unwrap_or(2);
             BattleState {
-                battle: battle::Battle::new(
-                    attacker,
-                    vec![(army(defender_player), battle::unit_kind("riflemen"))],
-                ),
+                battle: battle::Battle::new(attacker, army_of(defender_player)),
                 attacker_hero: attacker_hero.to_string(),
                 attacker_player,
                 defender_player: Some(defender_player),
