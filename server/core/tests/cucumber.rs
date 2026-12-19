@@ -5,6 +5,8 @@ use rustlands_core::game::{Event, Intent, Match, Pos, Resource};
 pub struct GameWorld {
     pub game: Option<Match>,
     pub last: Option<Result<Vec<Event>, rustlands_core::game::Reject>>,
+    pub last_build: Option<Result<(), rustlands_core::game::Reject>>,
+    pub last_recruit: Option<Result<(), rustlands_core::game::Reject>>,
     pub battle: Option<rustlands_core::battle::Battle>,
     pub battle_last: Option<Result<(), rustlands_core::battle::BattleReject>>,
 }
@@ -526,6 +528,127 @@ async fn army_reads(w: &mut GameWorld, name: String, expected: String) {
         .collect::<Vec<_>>()
         .join("; ");
     assert_eq!(got, expected);
+}
+
+#[when(regex = r#"player (\d+) (?:builds|tries to build) the ([a-z_]+)$"#)]
+async fn build_building(w: &mut GameWorld, player: u8, building: String) {
+    let res = w.game.as_mut().unwrap().build(player, &building);
+    w.last_build = Some(res);
+}
+
+#[when(regex = r#"player (\d+) (?:recruits|tries to recruit) (\d+) ([a-z]+)$"#)]
+async fn recruit_units(w: &mut GameWorld, player: u8, count: u16, unit: String) {
+    w.last_recruit = Some(w.game.as_mut().unwrap().recruit(player, &unit, count));
+}
+
+#[given(regex = r#"player (\d+) has (\d+) scrap and (\d+) cells$"#)]
+async fn give_stock(w: &mut GameWorld, player: u8, scrap: u16, cells: u16) {
+    give_stock_full(w, player, scrap, cells, 0);
+}
+
+#[given(regex = r#"player (\d+) has (\d+) scrap and (\d+) cells and (\d+) components"#)]
+async fn give_stock_components(
+    w: &mut GameWorld,
+    player: u8,
+    scrap: u16,
+    cells: u16,
+    components: u16,
+) {
+    give_stock_full(w, player, scrap, cells, components);
+}
+
+fn give_stock_full(w: &mut GameWorld, player: u8, scrap: u16, cells: u16, components: u16) {
+    let p = w
+        .game
+        .as_mut()
+        .unwrap()
+        .players
+        .iter_mut()
+        .find(|p| p.id == player)
+        .unwrap();
+    p.scrap = scrap;
+    p.cells = cells;
+    p.components = components;
+}
+
+#[then("the build is rejected")]
+async fn build_rejected(w: &mut GameWorld) {
+    assert!(w.last_build.as_ref().unwrap().is_err());
+}
+
+#[then("the recruit is rejected")]
+async fn recruit_rejected(w: &mut GameWorld) {
+    assert!(w.last_recruit.as_ref().unwrap().is_err());
+}
+
+#[then(regex = r#"player (\d+) has (\d+) cells$"#)]
+async fn cells_stock(w: &mut GameWorld, player: u8, cells: u16) {
+    assert_eq!(stock_of(w, player).cells, cells, "cells stock");
+}
+
+#[then(regex = r#"player (\d+) has (\d+) scrap and (\d+) cells$"#)]
+async fn stock_is(w: &mut GameWorld, player: u8, scrap: u16, cells: u16) {
+    let p = stock_of(w, player);
+    assert_eq!(p.scrap, scrap, "scrap stock");
+    assert_eq!(p.cells, cells, "cells stock");
+}
+
+#[then(regex = r#"player (\d+) has (\d+) scrap and (\d+) cells and (\d+) components"#)]
+async fn stock_is_components(
+    w: &mut GameWorld,
+    player: u8,
+    scrap: u16,
+    cells: u16,
+    components: u16,
+) {
+    let p = stock_of(w, player);
+    assert_eq!(p.scrap, scrap, "scrap stock");
+    assert_eq!(p.cells, cells, "cells stock");
+    assert_eq!(p.components, components, "components stock");
+}
+
+fn stock_of(w: &GameWorld, player: u8) -> &rustlands_core::game::Player {
+    w.game
+        .as_ref()
+        .unwrap()
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap()
+}
+
+#[then(regex = r#"player (\d+)'s town lists "([^"]+?)""#)]
+async fn town_lists(w: &mut GameWorld, player: u8, expected: String) {
+    let game = w.game.as_ref().unwrap();
+    let t = game.towns.iter().find(|t| t.owner == player).unwrap();
+    assert_eq!(t.buildings.join(", "), expected);
+}
+
+#[then(regex = r#"player (\d+)'s town garrison reads "([^"]+?)""#)]
+async fn garrison_reads(w: &mut GameWorld, player: u8, expected: String) {
+    let game = w.game.as_ref().unwrap();
+    let t = game.towns.iter().find(|t| t.owner == player).unwrap();
+    let got = t
+        .garrison
+        .iter()
+        .map(|s| format!("{} {}", s.count, s.unit.kind))
+        .collect::<Vec<_>>()
+        .join("; ");
+    assert_eq!(got, expected);
+}
+
+#[when("both players end their turns")]
+async fn day_rolls_over(w: &mut GameWorld) {
+    let game = w.game.as_mut().unwrap();
+    game.apply(Intent::EndTurn).unwrap();
+    game.apply(Intent::EndTurn).unwrap();
+}
+
+#[then(regex = r#"player (\d+)'s town earns (\d+) cells a day"#)]
+async fn income_is(w: &mut GameWorld, player: u8, income: u16) {
+    let game = w.game.as_ref().unwrap();
+    let t = game.towns.iter().find(|t| t.owner == player).unwrap();
+    assert_eq!(rustlands_core::game::town_income(t), income);
 }
 
 #[tokio::main]
