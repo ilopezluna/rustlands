@@ -584,6 +584,131 @@ async fn join_rejected(w: &mut WSWorld) {
     );
 }
 
+/// battle-actions-over-wire.feature: one action, one drained inbox; the LAST
+/// snapshot is the post-action state (the transport broadcasts after the
+/// auto-played side), battle attached or settled.
+#[when(regex = r#"player (\d+) battle-moves to \((\d+),(\d+)\)"#)]
+async fn battle_move_wire(w: &mut WSWorld, player: u8, col: u8, row: u8) {
+    let party = party_of(player, &w.creator, &w.joiner);
+    party
+        .send(&Payload::BattleMove {
+            dest: rustlands_core::battle::Hex { col, row },
+        })
+        .await;
+    drain_battle_snapshots(w, player).await;
+}
+
+#[when(regex = r#"player (\d+) battle-shoots at \((\d+),(\d+)\)"#)]
+async fn battle_shoot_wire(w: &mut WSWorld, player: u8, col: u8, row: u8) {
+    let party = party_of(player, &w.creator, &w.joiner);
+    party
+        .send(&Payload::BattleShoot {
+            target: rustlands_core::battle::Hex { col, row },
+        })
+        .await;
+    drain_battle_snapshots(w, player).await;
+}
+
+#[when(regex = r#"player (\d+) battle-strikes at \((\d+),(\d+)\)"#)]
+async fn battle_strike_wire(w: &mut WSWorld, player: u8, col: u8, row: u8) {
+    let party = party_of(player, &w.creator, &w.joiner);
+    party
+        .send(&Payload::BattleStrike {
+            target: rustlands_core::battle::Hex { col, row },
+        })
+        .await;
+    drain_battle_snapshots(w, player).await;
+}
+
+#[when("player 1 battle-waits")]
+async fn battle_wait_wire(w: &mut WSWorld) {
+    party_of(1, &w.creator, &w.joiner)
+        .send(&Payload::BattleWait)
+        .await;
+    drain_battle_snapshots(w, 1).await;
+}
+
+#[when("player 1 battle-defends")]
+async fn battle_defend_wire(w: &mut WSWorld) {
+    party_of(1, &w.creator, &w.joiner)
+        .send(&Payload::BattleDefend)
+        .await;
+    drain_battle_snapshots(w, 1).await;
+}
+
+async fn drain_battle_snapshots(w: &mut WSWorld, player: u8) {
+    let party = party_of(player, &w.creator, &w.joiner);
+    let mut views = vec![];
+    let mut last_battle_seen = false;
+    for _ in 0..5 {
+        match party.recv(Duration::from_secs(2)).await {
+            Some(Payload::Snapshot { view, battle, .. }) => {
+                views.push(view);
+                last_battle_seen = battle.is_some();
+                if let Some(bv) = battle {
+                    w.battle_view = Some(bv);
+                }
+            }
+            Some(Payload::Error { reason, .. }) => panic!("battle action rejected: {reason}"),
+            Some(_) => {}
+            None => break, // inbox drained
+        }
+    }
+    w.views = views.clone();
+    w.last_view = views.last().cloned();
+    w.last_battle_seen = last_battle_seen;
+}
+
+#[then(regex = r#"the acting stack stands at \((\d+),(\d+)\)"#)]
+async fn acting_stands_at(w: &mut WSWorld, col: u8, row: u8) {
+    let bv = w.battle_view.as_ref().expect("no battle view captured");
+    assert!(
+        bv.stacks
+            .iter()
+            .any(|s| s.count > 0 && s.pos.col == col && s.pos.row == row),
+        "no live stack at ({col},{row})"
+    );
+}
+
+#[then(regex = r#"the acting stack is "([^"]+?)""#)]
+async fn acting_is(w: &mut WSWorld, expected: String) {
+    let bv = w.battle_view.as_ref().expect("no battle view captured");
+    assert_eq!(
+        bv.acting.as_deref(),
+        Some(expected.as_str()),
+        "the acting stack does not match"
+    );
+}
+
+#[then(regex = r#"the battle shows round (\d+)"#)]
+async fn battle_round(w: &mut WSWorld, round: u32) {
+    let bv = w.battle_view.as_ref().expect("no battle view captured");
+    assert_eq!(bv.round, round, "unexpected battle round");
+}
+
+#[then(regex = r#"the battle view shows "(\d+) ([^"]+?)" standing at \((\d+),(\d+)\)"#)]
+async fn stack_stands(w: &mut WSWorld, count: u16, kind: String, col: u8, row: u8) {
+    let bv = w.battle_view.as_ref().expect("no battle view captured");
+    assert!(
+        bv.stacks
+            .iter()
+            .any(|s| s.count == count && s.kind == kind && s.pos.col == col && s.pos.row == row),
+        "{count} {kind} not at ({col},{row})"
+    );
+}
+
+#[then(regex = r#"the stack at \((\d+),(\d+)\) carries the defend flag"#)]
+async fn stack_defends(w: &mut WSWorld, col: u8, row: u8) {
+    let bv = w.battle_view.as_ref().expect("no battle view captured");
+    let defending = bv
+        .stacks
+        .iter()
+        .find(|s| s.count > 0 && s.pos.col == col && s.pos.row == row)
+        .map(|s| s.defending)
+        .unwrap_or(false);
+    assert!(defending, "the stack at ({col},{row}) is not defending");
+}
+
 #[tokio::main]
 async fn main() {
     WSWorld::cucumber()
