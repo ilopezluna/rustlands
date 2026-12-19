@@ -1,7 +1,9 @@
 //! Pure, deterministic game logic for rustlands. Zero I/O — transport lives in other crates.
 
+pub mod battle;
 pub mod game;
 
+use crate::battle::{BattleView, Hex};
 use crate::game::{Event, MatchView, Pos};
 use serde::{Deserialize, Serialize};
 
@@ -44,9 +46,27 @@ pub enum Payload {
     },
     /// Player intent: end the current turn.
     EndTurn,
-    /// State push after create/join/intents/timer expiry, with the events that caused it.
+    /// M2: the tactical battle for this match (None when no battle is running).
+    BattleMove {
+        dest: Hex,
+    },
+    BattleStrike {
+        target: Hex,
+    },
+    BattleShoot {
+        target: Hex,
+    },
+    BattleWait,
+    BattleDefend,
+    /// Quick resolve the rest of the battle with the greedy bot.
+    BattleAuto,
+    /// State push after create/join/intents/timer expiry, with the events that
+    /// caused it. Battle startup is NOT a separate message: when a walk reaches a
+    /// defender, the next Snapshot carries `battle` = Some(...) (issue #13).
     Snapshot {
         view: MatchView,
+        #[serde(default)]
+        battle: Option<BattleView>,
         #[serde(default)]
         events: Vec<Event>,
     },
