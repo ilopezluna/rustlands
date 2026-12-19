@@ -716,6 +716,18 @@ async fn stack_stands(w: &mut WSWorld, count: u16, kind: String, col: u8, row: u
     );
 }
 
+#[then(regex = r#"the ([^"]+?) at \((\d+),(\d+)\) are on (\d+) hp"#)]
+async fn stack_hp(w: &mut WSWorld, kind: String, col: u8, row: u8, hp: u64) {
+    let bv = w.battle_view.as_ref().expect("no battle view captured");
+    let got = bv
+        .stacks
+        .iter()
+        .find(|s| s.kind == kind && s.pos.col == col && s.pos.row == row)
+        .map(|s| s.hp)
+        .expect("stack present");
+    assert_eq!(got, hp, "the {kind} stacks hit points are not pinned");
+}
+
 #[tokio::main]
 async fn main() {
     WSWorld::cucumber()

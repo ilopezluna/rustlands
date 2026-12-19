@@ -18,6 +18,7 @@ Feature: The five manual battle actions over the WebSocket
     When player 1 battle-shoots at (10,5)
     Then the battle shows round 2
     And the battle view shows "4 raiders" standing at (10,5)
+    And the raiders at (10,5) are on 32 hp
 
   Scenario: BattleWait requeues the acting stack
     Given a live match with a 60-second per-turn timer
