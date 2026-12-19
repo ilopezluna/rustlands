@@ -3,7 +3,7 @@ Feature: Town buildings pay for themselves
     Given a 16x16 square-tile map
     Then player 1's town earns 100 cells a day
     When both players end their turns
-    Then player 1 has 100 cells
+    Then player 1 has 500 cells
 
   Scenario: Building the barracks pays its price
     Given a 16x16 square-tile map

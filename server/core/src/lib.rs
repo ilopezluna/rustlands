@@ -58,8 +58,17 @@ pub enum Payload {
     },
     BattleWait,
     BattleDefend,
-    /// Quick resolve the rest of the battle with the greedy bot.
+    /// M3: quick resolve the rest of the battle with the greedy bot.
     BattleAuto,
+    /// M3: build a town building (catalog names, e.g. "barracks").
+    Build {
+        building: String,
+    },
+    /// M3: recruit units into the town garrison.
+    Recruit {
+        unit: String,
+        count: u16,
+    },
     /// State push after create/join/intents/timer expiry, with the events that
     /// caused it. Battle startup is NOT a separate message: when a walk reaches a
     /// defender, the next Snapshot carries `battle` = Some(...) (issue #13).

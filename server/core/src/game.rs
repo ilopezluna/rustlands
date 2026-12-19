@@ -266,6 +266,15 @@ pub struct MatchView {
     pub players: Vec<PlayerView>,
     pub piles: Vec<PileView>,
     pub neutrals: Vec<NeutralView>,
+    pub towns: Vec<TownView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TownView {
+    pub owner: u8,
+    pub pos: Pos,
+    pub buildings: Vec<String>,
+    pub garrison: Vec<HeroStackView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -335,6 +344,7 @@ impl MatchView {
             ],
             neutrals: vec![],
             piles: vec![],
+            towns: vec![],
         }
     }
 }
@@ -357,17 +367,17 @@ impl Match {
             players: vec![
                 Player {
                     id: 1,
-                    scrap: 0,
-                    cells: 0,
-                    components: 0,
+                    scrap: 500,
+                    cells: 400,
+                    components: 100,
                     alive: true,
                     hero: Some(hero("Ash", 1, Pos { x: 0, y: 0 })),
                 },
                 Player {
                     id: 2,
-                    scrap: 0,
-                    cells: 0,
-                    components: 0,
+                    scrap: 500,
+                    cells: 400,
+                    components: 100,
                     alive: true,
                     hero: Some(hero(
                         "Bolt",
@@ -516,6 +526,23 @@ impl Match {
                 .map(|n| NeutralView {
                     pos: n.pos,
                     count: n.count,
+                })
+                .collect(),
+            towns: self
+                .towns
+                .iter()
+                .map(|t| TownView {
+                    owner: t.owner,
+                    pos: t.pos,
+                    buildings: t.buildings.iter().map(|b| b.to_string()).collect(),
+                    garrison: t
+                        .garrison
+                        .iter()
+                        .map(|s| HeroStackView {
+                            kind: s.unit.kind.to_string(),
+                            count: s.count,
+                        })
+                        .collect(),
                 })
                 .collect(),
         }

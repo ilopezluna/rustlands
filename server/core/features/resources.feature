@@ -5,7 +5,7 @@ Feature: Resource pickup
     And a cells pile of 100 on (3,3)
     When "Ash" moves onto (3,3)
     Then the pile is gone
-    And player 1 stock for "cells" is 100
+    And player 1 stock for "cells" is 500
 
   Scenario: Walking over a pile keeps the hero moving the full path
     Given a 16x16 square-tile map
@@ -15,4 +15,4 @@ Feature: Resource pickup
     When "Ash" moves to (2,0)
     Then both piles are gone
     And "Ash" is at (2,0)
-    And player 1 stock for "scrap" is 15
+    And player 1 stock for "scrap" is 515

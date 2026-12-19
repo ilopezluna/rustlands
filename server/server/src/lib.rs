@@ -260,8 +260,24 @@ fn handle_intent(
         | Payload::BattleShoot { .. }
         | Payload::BattleStrike { .. }
         | Payload::BattleWait => handle_battle(lm, my_player, payload),
+        Payload::Build { .. } | Payload::Recruit { .. } => handle_town(lm, my_player, payload),
         payload => handle_adventure(lm, my_player, payload),
     }
+}
+
+/// Town intents (build, recruit): gated by the core turn check; allowed while a
+/// battle runs (the battle state never touches towns).
+fn handle_town(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<Envelope> {
+    let res = match payload {
+        Payload::Build { building } => lm.game.build(my_player, &building),
+        Payload::Recruit { unit, count } => lm.game.recruit(my_player, &unit, count),
+        _ => Ok(()),
+    };
+    if let Err(reject) = res {
+        return Some(error(&format!("{reject:?}")));
+    }
+    broadcast(lm, vec![]);
+    None
 }
 
 /// Battle intents: only the side owning the acting stack may act; when the

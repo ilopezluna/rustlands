@@ -316,6 +316,92 @@ async fn army_reads(w: &mut WSWorld, player: u8, expected: String) {
     assert_eq!(got, expected, "surviving army differs after the aftermath");
 }
 
+#[when(regex = r#"player (\d+) builds the ([a-z_]+)$"#)]
+async fn builds_over_wire(w: &mut WSWorld, player: u8, building: String) {
+    let owner = w.creator.as_ref().unwrap();
+    owner.send(&Payload::Build { building }).await;
+    wait_stateless_snapshot(w, player).await;
+}
+
+#[when(regex = r#"player (\d+) recruits (\d+) ([a-z]+)$"#)]
+async fn recruits_over_wire(w: &mut WSWorld, player: u8, count: u16, unit: String) {
+    let owner = w.creator.as_ref().unwrap();
+    owner.send(&Payload::Recruit { unit, count }).await;
+    wait_stateless_snapshot(w, player).await;
+}
+
+/// Reads queued snapshots until the inbox drains; stores the LAST battle-free
+/// one (queued join broadcasts may sit ahead of the intent's own broadcast).
+async fn wait_stateless_snapshot(w: &mut WSWorld, player: u8) {
+    let creator = w.creator.as_ref().unwrap();
+    let mut stale: Option<Payload> = None;
+    for _ in 0..5 {
+        match creator.recv(Duration::from_secs(3)).await {
+            Some(Payload::Snapshot { view, battle, .. }) => {
+                if battle.is_none() {
+                    stale = Some(Payload::Snapshot {
+                        view,
+                        battle: None,
+                        events: vec![],
+                    });
+                    // Keep reading: a newer battle-free broadcast may follow.
+                } else {
+                    stale = Some(Payload::Snapshot {
+                        view: rustlands_core::game::MatchView::test_fixture(0, 0, 0),
+                        battle,
+                        events: vec![],
+                    });
+                }
+            }
+            None => break, // inbox drained
+            Some(other) => {
+                println!("town intent got non-snapshot reply: {other:?}");
+                break;
+            }
+        }
+    }
+    if let Some(Payload::Snapshot { view, .. }) = stale {
+        w.last_view = Some(view);
+    }
+    let _ = player;
+}
+
+#[then(regex = r#"the snapshot lists player (\d+)'s town as "([^"]+?)""#)]
+async fn town_lists_wire(w: &mut WSWorld, player: u8, expected: String) {
+    let v = w.last_view.as_ref().unwrap();
+    let got = v
+        .towns
+        .iter()
+        .find(|t| t.owner == player)
+        .unwrap()
+        .buildings
+        .join(", ");
+    assert_eq!(got, expected);
+}
+
+#[then(regex = r#"the snapshot shows player (\d+)'s garrison holding "([^"]+?)""#)]
+async fn garrison_holding_wire(w: &mut WSWorld, player: u8, expected: String) {
+    let v = w.last_view.as_ref().unwrap();
+    let got = v
+        .towns
+        .iter()
+        .find(|t| t.owner == player)
+        .unwrap()
+        .garrison
+        .iter()
+        .map(|s| format!("{} {}", s.count, s.kind))
+        .collect::<Vec<_>>()
+        .join("; ");
+    assert_eq!(got, expected);
+}
+
+#[then(regex = r#"player (\d+)'s stock reads (\d+) scrap, (\d+) cells"#)]
+async fn stock_wire(w: &mut WSWorld, player: u8, scrap: u16, cells: u16) {
+    let v = w.last_view.as_ref().unwrap();
+    let me = v.players.iter().find(|p| p.id == player).unwrap();
+    assert_eq!((me.scrap, me.cells), (scrap, cells));
+}
+
 #[tokio::main]
 async fn main() {
     WSWorld::cucumber()
