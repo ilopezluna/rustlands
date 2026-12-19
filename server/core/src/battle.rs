@@ -1,6 +1,6 @@
 //! The tactical battle board (M2): pure, deterministic, no wall time — like `game`.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{hash_map, HashMap, VecDeque};
 
 use crate::game::Unit;
 
@@ -90,7 +90,10 @@ pub fn hex_path(from: Hex, to: Hex, blocked: &[Hex]) -> Option<Vec<Hex>> {
             if blocked.contains(&n) {
                 continue;
             }
-            if prev.insert(n, Some(p)).is_none() {
+            // Only the FIRST discovery parents a node; overwriting prev later can
+            // create same-layer cycles in the parent chain (infinite recovery walk).
+            if let hash_map::Entry::Vacant(e) = prev.entry(n) {
+                e.insert(Some(p));
                 queue.push_back(n);
             }
         }
