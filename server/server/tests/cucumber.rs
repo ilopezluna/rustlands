@@ -100,6 +100,7 @@ pub struct WSWorld {
     bot: bool,
     last_join_error: bool,
     last_battle_seen: bool,
+    last_error: Option<String>,
 }
 
 /// Sends on the party whose step text names it — no silent defaults.
@@ -116,15 +117,24 @@ async fn connect_party(w: &mut WSWorld) -> Party {
     Party::connect(w.ws_url.as_ref().unwrap()).await
 }
 
-/// smoke.feature
 #[given("a running server")]
 async fn running_server(w: &mut WSWorld) {
+    running_server_opts(w, true).await;
+}
+
+#[given("a running server without the sweeper")]
+async fn running_server_no_sweeper(w: &mut WSWorld) {
+    running_server_opts(w, false).await;
+}
+
+// expiry.feature
+async fn running_server_opts(w: &mut WSWorld, sweep: bool) {
     if w.ws_url.is_some() {
         return;
     }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, build_router()).await });
+    tokio::spawn(async move { axum::serve(listener, build_router_opts(sweep)).await });
     w.ws_url = Some(format!("ws://{addr}/ws"));
 }
 
@@ -170,32 +180,83 @@ async fn live_match(w: &mut WSWorld, turn_seconds: u16) {
     }
 }
 
-#[when("the turn deadline passes and an intent lands")]
-async fn turn_deadline_passes(w: &mut WSWorld) {
-    // Deterministic race-free on PATH B: the move intent below arrives after the
-    // deadline, so the transport's deadline catch-up advances the turn (that is
-    // exactly the path being verified) and p2's gate then rejects the stale move.
+#[given(regex = r#"the turn deadline has passed"#)]
+async fn deadline_passed(w: &mut WSWorld) {
+    // With the sweeper disabled nothing else can act in this window: waiting
+    // past a 1s deadline is deterministic here (issue #30).
     tokio::time::sleep(Duration::from_millis(1400)).await;
-    let creator = w.creator.as_ref().unwrap();
-    creator
+}
+
+#[when(regex = r#"player (\d+) moves onto \((\d+),(\d+)\)"#)]
+async fn moves_once(w: &mut WSWorld, player: u8, col: u8, row: u8) {
+    let party = party_of(player, &w.creator, &w.joiner);
+    party
         .send(&Payload::Move {
-            dest: rustlands_core::game::Pos { x: 0, y: 1 },
+            dest: rustlands_core::game::Pos { x: col, y: row },
         })
         .await;
     let mut views = vec![];
-    let mut error = false;
+    w.last_error = None;
     for _ in 0..10 {
-        match creator.recv(Duration::from_secs(1)).await {
+        match party.recv(Duration::from_secs(1)).await {
             Some(Payload::Snapshot { view, .. }) => views.push(view),
-            Some(Payload::Error { .. }) => error = true,
+            Some(Payload::Error { reason, .. }) => w.last_error = Some(reason),
             Some(_) => {}
             None => continue,
         }
     }
     w.views = views;
-    if !error {
-        panic!("no Error reply to the move sent past the deadline (catch-up did not reject it)");
+    w.last_view = w.views.last().cloned();
+}
+
+#[then("the move is rejected")]
+async fn move_rejected(w: &mut WSWorld) {
+    assert!(
+        w.last_error.is_some(),
+        "the stale move was not rejected: got {:?}",
+        w.last_error
+    );
+}
+
+#[then(regex = r#"player (\d+)'s hero is still at \((\d+),(\d+)\)"#)]
+async fn hero_still_at(w: &mut WSWorld, player: u8, col: u8, row: u8) {
+    let v = w.last_view.as_ref().expect("no snapshot to check the hero on");
+    let hero = v
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .expect("player in view")
+        .hero
+        .as_ref()
+        .expect("hero alive");
+    assert_eq!(
+        (hero.pos.x, hero.pos.y),
+        (col, row),
+        "the rejected move actually moved the hero"
+    );
+}
+
+#[when("no player acts before the deadline")]
+async fn nothing_acts(w: &mut WSWorld) {
+    // Only the sweeper can advance this turn; wait bounded for its broadcast.
+    let creator = w.creator.as_ref().unwrap();
+    let views = &mut w.views;
+    let deadline = std::time::Instant::now() + Duration::from_secs(6);
+    let mut found = false;
+    while !found && std::time::Instant::now() < deadline {
+        match creator.recv(Duration::from_millis(500)).await {
+            Some(Payload::Snapshot { view, .. }) => {
+                found = view.current_player == 2;
+                views.push(view);
+            }
+            Some(_) => {}
+            None => continue,
+        }
     }
+    assert!(
+        found,
+        "the sweeper never advanced the expired turn (no snapshot with current player 2 in 6s)"
+    );
 }
 
 #[then(regex = r#"player (\d+) becomes the current player"#)]
@@ -325,51 +386,57 @@ async fn army_reads(w: &mut WSWorld, player: u8, expected: String) {
 #[when(regex = r#"player (\d+) builds the ([a-z_]+)$"#)]
 async fn builds_over_wire(w: &mut WSWorld, player: u8, building: String) {
     party_of(player, &w.creator, &w.joiner)
-        .send(&Payload::Build { building })
+        .send(&Payload::Build { building: building.clone() })
         .await;
-    wait_stateless_snapshot(w, player).await;
+    let shown = move |v: &MatchView| {
+        v.towns
+            .iter()
+            .any(|t| t.owner == player && t.buildings.contains(&building))
+    };
+    wait_town_snapshot(w, player, shown).await;
 }
 
 #[when(regex = r#"player (\d+) recruits (\d+) ([a-z]+)$"#)]
 async fn recruits_over_wire(w: &mut WSWorld, player: u8, count: u16, unit: String) {
+    let kind = unit.clone();
     party_of(player, &w.creator, &w.joiner)
         .send(&Payload::Recruit { unit, count })
         .await;
-    wait_stateless_snapshot(w, player).await;
+    wait_town_snapshot(w, player, move |v: &MatchView| {
+        v.towns
+            .iter()
+            .find(|t| t.owner == player)
+            .map(|t| t.garrison.iter().filter(|s| s.kind == kind).map(|s| s.count).sum::<u16>())
+            .unwrap_or(0)
+            >= count
+    })
+    .await;
 }
 
-/// Reads queued snapshots until the inbox drains; stores the LAST battle-free
-/// one (queued join broadcasts may sit ahead of the intent's own broadcast).
-async fn wait_stateless_snapshot(w: &mut WSWorld, player: u8) {
+/// Waits for a snapshot that SHOWS the requested town change (issue #30):
+/// unrelated snapshots are ignored, an action error fails early, and the
+/// timeout is a failure bound, never evidence the action finished.
+async fn wait_town_snapshot(w: &mut WSWorld, player: u8, expect: impl Fn(&MatchView) -> bool) {
     let party = party_of(player, &w.creator, &w.joiner);
-    let mut stale: Option<Payload> = None;
-    for _ in 0..5 {
-        match party.recv(Duration::from_secs(3)).await {
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        if std::time::Instant::now() >= deadline {
+            panic!("expected town snapshot never arrived within 8s");
+        }
+        match party.recv(Duration::from_millis(500)).await {
             Some(Payload::Snapshot { view, battle, .. }) => {
+                if battle.is_none() && expect(&view) {
+                    w.last_view = Some(view);
+                    return;
+                }
                 if battle.is_none() {
-                    stale = Some(Payload::Snapshot {
-                        view,
-                        battle: None,
-                        events: vec![],
-                    });
-                    // Keep reading: a newer battle-free broadcast may follow.
-                } else {
-                    stale = Some(Payload::Snapshot {
-                        view: rustlands_core::game::MatchView::test_fixture(0, 0, 0),
-                        battle,
-                        events: vec![],
-                    });
+                    w.views.push(view);
                 }
             }
-            None => break, // inbox drained
-            Some(other) => {
-                println!("town intent got non-snapshot reply: {other:?}");
-                break;
-            }
+            Some(Payload::Error { reason, .. }) => panic!("town action rejected: {reason}"),
+            Some(_) => {}
+            None => continue,
         }
-    }
-    if let Some(Payload::Snapshot { view, .. }) = stale {
-        w.last_view = Some(view);
     }
 }
 
