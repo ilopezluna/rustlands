@@ -148,7 +148,12 @@ async fn pong(w: &mut WSWorld) {
 async fn live_match(w: &mut WSWorld, turn_seconds: u16) {
     running_server(w).await;
     let creator = connect_party(w).await;
-    creator.send(&Payload::Create { turn_seconds, bot: false }).await;
+    creator
+        .send(&Payload::Create {
+            turn_seconds,
+            bot: false,
+        })
+        .await;
     match creator.recv(Duration::from_secs(2)).await {
         Some(Payload::Created { match_id, .. }) => {
             w.match_id = Some(match_id.clone());
@@ -409,7 +414,12 @@ async fn stock_wire(w: &mut WSWorld, player: u8, scrap: u16, cells: u16) {
 async fn live_bot_match(w: &mut WSWorld, turn_seconds: u16) {
     running_server(w).await;
     let creator = connect_party(w).await;
-    creator.send(&Payload::Create { turn_seconds, bot: true }).await;
+    creator
+        .send(&Payload::Create {
+            turn_seconds,
+            bot: true,
+        })
+        .await;
     match creator.recv(Duration::from_secs(2)).await {
         Some(Payload::Created { match_id, .. }) => {
             w.match_id = Some(match_id);
@@ -447,7 +457,10 @@ async fn ends_turn_wire(w: &mut WSWorld) {
 
 #[then(regex = r#"player (\d+)'s hero has moved off \((\d+),(\d+)\)"#)]
 async fn hero_moved_off(w: &mut WSWorld, player: u8, x: u8, y: u8) {
-    let v = w.last_view.as_ref().expect("no snapshot after the end of the turn");
+    let v = w
+        .last_view
+        .as_ref()
+        .expect("no snapshot after the end of the turn");
     let hero = v
         .players
         .iter()

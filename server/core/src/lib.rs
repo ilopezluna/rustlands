@@ -25,6 +25,9 @@ pub enum Payload {
     /// Creator request: opens a match with a per-turn timer in seconds.
     Create {
         turn_seconds: u16,
+        /// M4: the second seat is a bot player (nobody joins it).
+        #[serde(default)]
+        bot: bool,
     },
     /// Answer to the creator (player 1), right away.
     Created {
