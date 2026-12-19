@@ -648,6 +648,16 @@ mod path_tests {
         assert_eq!(path.last(), Some(&to));
         // Frozen from the engine (detour = 2 extra hops on this grid).
         assert_eq!(path.len(), 4);
+        // Every hop must touch its predecessor — no illegal jumps.
+        // (Also verified pairwise against `hex_neighbors`.)
+        let mut cur = from;
+        for hex in &path {
+            assert!(
+                hex_neighbors(cur).contains(hex),
+                "disconnected hop to {hex:?}"
+            );
+            cur = *hex;
+        }
     }
 
     #[test]

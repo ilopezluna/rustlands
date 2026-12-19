@@ -319,9 +319,12 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
         } else {
             1
         };
-        // Round rebuilds can lead with the non-live side (neutral or bot): play
-        // its turns at ENTRY too, or a live client deadlocks on the gate below.
-        if bs.battle.stacks[bs.battle.queue[0]].side != my_side {
+        // Round rebuilds can lead with the SERVER-CONTROLLED side (neutral or
+        // bot): play its turns at ENTRY too, or a live client deadlocks on the
+        // gate below. A live opponent's front stack keeps its turn.
+        if (bs.defender_player.is_none() || lm.bot && bs.defender_player == Some(BOT_SEAT))
+            && bs.battle.stacks[bs.battle.queue[0]].side != my_side
+        {
             bs.battle.play_side_turns(my_side ^ 1);
             bs.battle.check_winner();
         }
@@ -655,5 +658,26 @@ mod unit {
             reply.is_none(),
             "a defender-led queue must autoplay, not error: {reply:?}"
         );
+        let bs = lm
+            .battle
+            .as_ref()
+            .expect("the battle continues after one defend");
+        // The front MUST now belong to the live client's side: the entry
+        // auto-play consumed the wolf's turn and the defend landed on the
+        // human's stack (an unautoplayed defend would have hit the wolf).
+        assert_eq!(
+            bs.battle.stacks[bs.battle.queue[0]].side, 0,
+            "the queue front never reached the human's stack"
+        );
+        for s in &bs.battle.stacks {
+            if s.side == 1 {
+                assert!(
+                    !s.defending,
+                    "the defend must land on the client's stack, not the wolf"
+                );
+            } else {
+                assert!(s.defending, "the live client's stack did not defend");
+            }
+        }
     }
 }
