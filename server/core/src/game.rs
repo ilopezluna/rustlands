@@ -106,6 +106,14 @@ pub struct NeutralStack {
     pub count: u16,
 }
 
+/// Adventure tile classes: walk cost 1 / 2 / unrouteable (issue #39).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Terrain {
+    Clear,
+    Rough,
+    Blocked,
+}
+
 #[derive(Debug, Clone)]
 pub struct Town {
     pub owner: u8,
@@ -213,6 +221,8 @@ pub enum Reject {
     NoPath,
     EnemyTown,
     NotEnoughMovement,
+    /// A coordinate outside the map grid (#39 review).
+    OutOfBounds,
     UnknownBuilding,
     AlreadyBuilt,
     MissingPrerequisite,
@@ -261,6 +271,8 @@ pub struct Match {
     pub neutrals: Vec<NeutralStack>,
     pub piles: Vec<Pile>,
     pub towns: Vec<Town>,
+    /// Tile classes (issue #39): the seeded map starts all-clear.
+    pub terrain: [[Terrain; MAP_SIZE as usize]; MAP_SIZE as usize],
     current: usize,
     pub day: u32,
     pub winner: Option<u8>,
@@ -285,6 +297,10 @@ pub struct MatchView {
     pub current_player: u8,
     pub turn_seconds: u16,
     pub winner: Option<u8>,
+    /// The adventure terrain, x-major (index x * MAP_SIZE + y):
+    /// '.', '=' (rough), 'x' (blocked).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terrain: Option<String>,
     pub players: Vec<PlayerView>,
     pub piles: Vec<PileView>,
     pub neutrals: Vec<NeutralView>,
@@ -349,6 +365,7 @@ impl MatchView {
             current_player,
             turn_seconds,
             winner: None,
+            terrain: None,
             players: vec![
                 PlayerView {
                     id: 1,
@@ -435,10 +452,42 @@ impl Match {
                     buildings: vec!["village_hall"],
                 },
             ],
+            terrain: [[Terrain::Clear; MAP_SIZE as usize]; MAP_SIZE as usize],
             current: 0,
             day: 1,
             winner: None,
         }
+    }
+
+    /// Places a tile class; a single class per tile (issue #39).
+    pub fn place_terrain(&mut self, x: u8, y: u8, class: Terrain) -> Result<(), Reject> {
+        if x >= MAP_SIZE || y >= MAP_SIZE {
+            return Err(Reject::OutOfBounds);
+        }
+        self.terrain[x as usize][y as usize] = class;
+        Ok(())
+    }
+
+    /// The movement points one step onto this tile costs (Clear 1, Rough 2).
+    pub fn step_cost(&self, pos: Pos) -> Option<u16> {
+        if pos.x >= MAP_SIZE || pos.y >= MAP_SIZE {
+            return None;
+        }
+        match self.terrain[pos.x as usize][pos.y as usize] {
+            Terrain::Clear => Some(1),
+            Terrain::Rough => Some(2),
+            Terrain::Blocked => None,
+        }
+    }
+
+    /// Whether standing on `pos` opens a battle (a neutral or an enemy hero).
+    fn hosts_encounter(&self, pos: Pos) -> bool {
+        self.neutrals.iter().any(|n| n.pos == pos)
+            || self
+                .players
+                .iter()
+                .filter_map(|p| p.hero.as_ref())
+                .any(|h| h.pos == pos)
     }
 
     pub fn current_player(&self) -> u8 {
@@ -514,6 +563,17 @@ impl Match {
             current_player: self.current_player(),
             turn_seconds,
             winner: self.winner,
+            terrain: Some(
+                self.terrain
+                    .iter()
+                    .flat_map(|row| row.iter())
+                    .map(|t| match t {
+                        Terrain::Clear => '.',
+                        Terrain::Rough => '=',
+                        Terrain::Blocked => 'x',
+                    })
+                    .collect(),
+            ),
             players: self
                 .players
                 .iter()
@@ -615,19 +675,32 @@ impl Match {
         {
             return Err(Reject::EnemyTown);
         }
-        let path = shortest_path(from, dest, &blocked).ok_or(Reject::NoPath)?;
-        if path.len() > mp as usize {
+        let (path_cost, path) =
+            shortest_path(from, dest, &blocked, &|p| self.step_cost(p)).ok_or(Reject::NoPath)?;
+        // An arrival that opens a battle only pays for the APPROACH: the
+        // encounter tile's own cost is charged when the walk stops there
+        // (and the win keeps it, issue #39 review).
+        let gate = match path.last().copied() {
+            Some(last) if self.hosts_encounter(last) => {
+                let last_cost = self.step_cost(last).unwrap_or(0);
+                path_cost as u64 - u64::from(last_cost)
+            }
+            _ => path_cost as u64,
+        };
+        if gate > u64::from(mp) {
             return Err(Reject::NotEnoughMovement);
         }
 
         let mut events = vec![];
         let mut steps: Vec<Pos> = vec![];
+        let mut spent: u32 = 0;
         for to in path {
+            let to_cost = u32::from(self.step_cost(to).expect("routed tiles are walkable"));
             // M2: reaching a defender stops the walk and opens a tactical battle
             // (the transport builds it). The steps walked until the defender count:
             // they are deducted from the hero's movement points now.
             if self.neutrals.iter().any(|n| n.pos == to) {
-                self.hero_mut(name).movement_points = mp - steps.len() as u16;
+                self.hero_mut(name).movement_points = mp - spent as u16;
                 events.push(Event::EncounterPending {
                     pos: to,
                     kind: EncounterKind::NeutralStack,
@@ -641,7 +714,7 @@ impl Match {
                 .find(|h| h.pos == to)
                 .map(|h| h.owner);
             if defender.is_some() && defender != Some(owner) {
-                self.hero_mut(name).movement_points = mp - steps.len() as u16;
+                self.hero_mut(name).movement_points = mp - spent as u16;
                 events.push(Event::EncounterPending {
                     pos: to,
                     kind: EncounterKind::EnemyHero,
@@ -664,6 +737,7 @@ impl Match {
                     at: pile.pos,
                 });
             }
+            spent += to_cost;
             self.hero_mut(name).pos = to;
             // M3: stepping onto the OWN town collects the garrison into the army.
             if !self
@@ -686,7 +760,7 @@ impl Match {
             steps.push(to);
         }
         let h = self.hero_mut(name);
-        h.movement_points = mp - steps.len() as u16;
+        h.movement_points = mp - spent as u16;
         let mp_left = h.movement_points;
         events.push(Event::HeroMoved {
             hero: name.to_string(),
@@ -956,48 +1030,78 @@ impl Match {
 }
 
 /// BFS over orthogonal steps on the MAP_SIZE grid; blocked tiles are impassable.
-pub(crate) fn shortest_path(from: Pos, to: Pos, blocked: &[Pos]) -> Option<Vec<Pos>> {
+/// Weighted Dijkstra over orthogonal steps on the MAP_SIZE grid; `blocked`
+/// tiles are impassable and `cost_of` prices a step (None = impassable too).
+/// Returns (total cost, steps). Equal-cost ties keep the first discovery,
+/// keeping the walker's choice deterministic.
+pub(crate) fn shortest_path(
+    from: Pos,
+    to: Pos,
+    blocked: &[Pos],
+    cost_of: &impl Fn(Pos) -> Option<u16>,
+) -> Option<(u32, Vec<Pos>)> {
     if from == to {
-        return Some(vec![]);
+        return Some((0, vec![]));
     }
+    let mut dist: [[u32; 16]; 16] = [[u32::MAX; 16]; 16];
     let mut prev: [[Option<Pos>; 16]; 16] = [[None; 16]; 16];
-    let mut visited = [[false; 16]; 16];
-    let mut queue = std::collections::VecDeque::new();
-    visited[from.x as usize][from.y as usize] = true;
-    queue.push_back(from);
-    while let Some(p) = queue.pop_front() {
+    // Equal-cost ties pop in the former BFS (FIFO) order: the discovery
+    // sequence rides in the heap key.
+    let mut discovered: u32 = 0;
+    let mut heap = std::collections::BinaryHeap::new();
+    dist[from.x as usize][from.y as usize] = 0;
+    discovered += 1;
+    heap.push(std::cmp::Reverse((0u32, discovered - 1, from.x, from.y)));
+    while let Some(std::cmp::Reverse((d, _s, x, y))) = heap.pop() {
+        if d > dist[x as usize][y as usize] {
+            continue; // stale entry
+        }
+        let p = Pos { x, y };
         if p == to {
             break;
         }
         for (dx, dy) in [(-1i8, 0i8), (1, 0), (0, -1), (0, 1)] {
-            let nx = p.x as i8 + dx;
-            let ny = p.y as i8 + dy;
-            if (0..MAP_SIZE as i8).contains(&nx) && (0..MAP_SIZE as i8).contains(&ny) {
-                let nxt = Pos {
-                    x: nx as u8,
-                    y: ny as u8,
-                };
-                if !visited[nxt.x as usize][nxt.y as usize]
-                    && (!blocked.contains(&nxt) || nxt == to)
-                {
-                    visited[nxt.x as usize][nxt.y as usize] = true;
-                    prev[nxt.x as usize][nxt.y as usize] = Some(p);
-                    queue.push_back(nxt);
-                }
+            let nx = x as i8 + dx;
+            let ny = y as i8 + dy;
+            if !(0..MAP_SIZE as i8).contains(&nx) || !(0..MAP_SIZE as i8).contains(&ny) {
+                continue;
+            }
+            let nxt = Pos {
+                x: nx as u8,
+                y: ny as u8,
+            };
+            if visited_blocked(nxt, blocked) && nxt != to {
+                continue;
+            }
+            let Some(sc) = cost_of(nxt) else {
+                continue;
+            };
+            let nd = d + u32::from(sc);
+            if nd < dist[nx as usize][ny as usize] {
+                dist[nx as usize][ny as usize] = nd;
+                prev[nx as usize][ny as usize] = Some(p);
+                discovered += 1;
+                heap.push(std::cmp::Reverse((nd, discovered - 1, nx as u8, ny as u8)));
             }
         }
     }
-    if !visited[to.x as usize][to.y as usize] {
+    if dist[to.x as usize][to.y as usize] == u32::MAX {
         return None;
     }
+    let cost = dist[to.x as usize][to.y as usize];
     let mut path = vec![];
     let mut cur = to;
     while cur != from {
         path.push(cur);
-        cur = prev[cur.x as usize][cur.y as usize].unwrap();
+        // A gap in the parent chain would loop over the grid: bail out.
+        cur = prev[cur.x as usize][cur.y as usize]?;
     }
     path.reverse();
-    Some(path)
+    Some((cost, path))
+}
+
+fn visited_blocked(p: Pos, blocked: &[Pos]) -> bool {
+    blocked.contains(&p)
 }
 
 #[cfg(test)]

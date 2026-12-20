@@ -9,6 +9,7 @@ pub struct GameWorld {
     pub last_recruit: Option<Result<(), rustlands_core::game::Reject>>,
     pub battle: Option<rustlands_core::battle::Battle>,
     pub battle_last: Option<Result<(), rustlands_core::battle::BattleReject>>,
+    pub last_view: Option<rustlands_core::game::MatchView>,
 }
 
 fn set_hero(w: &mut GameWorld, name: &str, x: u8, y: u8, mp: u16) {
@@ -788,6 +789,53 @@ async fn level_up_event(w: &mut GameWorld, name: String, level: u16) {
         e,
         Event::HeroLeveledUp { hero, level: lvl } if hero == &name && *lvl == level
     )));
+}
+
+// --- M5 terrain ---
+
+#[given(regex = r#"a rough tile at \((\d+),(\d+)\)"#)]
+async fn rough_tile(w: &mut GameWorld, x: u8, y: u8) {
+    w.game
+        .as_mut()
+        .unwrap()
+        .place_terrain(x, y, rustlands_core::game::Terrain::Rough)
+        .expect("in-bounds terrain");
+}
+
+#[given(regex = r#"a blocked tile at \((\d+),(\d+)\)"#)]
+async fn blocked_tile(w: &mut GameWorld, x: u8, y: u8) {
+    w.game
+        .as_mut()
+        .unwrap()
+        .place_terrain(x, y, rustlands_core::game::Terrain::Blocked)
+        .expect("in-bounds terrain");
+}
+
+#[when("the view for player 1 is built")]
+async fn build_view(w: &mut GameWorld) {
+    let v = w.game.as_ref().unwrap().view_for("t", 60, 1);
+    w.last_view = Some(v);
+}
+
+#[then(regex = r#"the view's terrain encodes (\d+) rough and (\d+) blocked tile"#)]
+async fn view_terrain_counts(w: &mut GameWorld, rough: usize, blocked: usize) {
+    let terrain = w
+        .last_view
+        .as_ref()
+        .expect("a built view")
+        .terrain
+        .clone()
+        .expect("terrain in the view");
+    assert_eq!(
+        terrain.matches('=').count(),
+        rough,
+        "rough tiles in the view"
+    );
+    assert_eq!(
+        terrain.matches('x').count(),
+        blocked,
+        "blocked tiles in the view"
+    );
 }
 
 #[tokio::main]

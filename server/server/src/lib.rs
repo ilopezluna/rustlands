@@ -422,6 +422,7 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
                 lm.game.set_army(bs.attacker_player, survivors.clone());
                 lm.game.remove_neutral_at(pos);
                 lm.game.finish_move(&bs.attacker_hero, pos);
+                charge_entry(lm, &bs.attacker_hero, pos);
             } else {
                 events.extend(lm.game.kill_hero(bs.attacker_player));
             }
@@ -431,6 +432,7 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
                 lm.game.set_army(bs.attacker_player, survivors.clone());
                 events.extend(lm.game.kill_hero(player));
                 lm.game.finish_move(&bs.attacker_hero, pos);
+                charge_entry(lm, &bs.attacker_hero, pos);
             } else {
                 lm.game.set_army(player, survivors);
                 events.extend(lm.game.kill_hero(bs.attacker_player));
@@ -445,6 +447,20 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
     // The adventure turn timer pauses for the battle's whole duration.
     lm.deadline += Instant::now() - bs.paused_at;
     events
+}
+
+/// A hero that settles onto a tile pays that tile's entry cost (issue #39).
+fn charge_entry(lm: &mut LiveMatch, hero: &str, pos: Pos) {
+    let cost = lm.game.step_cost(pos).unwrap_or_default();
+    let game = &mut lm.game;
+    if let Some(h) = game
+        .players
+        .iter_mut()
+        .find(|p| p.hero.as_ref().is_some_and(|h| h.name == hero))
+        .and_then(|p| p.hero.as_mut())
+    {
+        h.movement_points = h.movement_points.saturating_sub(cost);
+    }
 }
 
 /// The bot seat resolves its turn at once whenever the turn hands it over

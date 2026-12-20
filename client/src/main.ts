@@ -20,6 +20,7 @@ type View = {
   current_player: number;
   turn_seconds: number;
   winner: number | null;
+  terrain?: string;
   players: {
     id: number;
     alive: boolean;
@@ -282,8 +283,21 @@ function drawMap(): void {
   scene.children.removeAll();
   const g = scene.add.graphics();
   g.fillStyle(COL.grid, 1);
-  for (let y = 0; y < MAP; y++) {
-    for (let x = 0; x < MAP; x++) g.fillRect(x * TILE + 1, y * TILE + 1, TILE - 2, TILE - 2);
+  // Terrain: '.' clear, '=' rough, 'x' blocked (row-major x-then-y, index x*MAP+y).
+  const terrain = v.terrain ?? "";
+  for (let x = 0; x < MAP; x++) {
+    for (let y = 0; y < MAP; y++) {
+      const mark = terrain[x * MAP + y] ?? ".";
+      g.fillStyle(
+        mark === "x" ? 0x0c0c0c : mark === "=" ? 0x3f3323 : COL.grid,
+        1,
+      );
+      g.fillRect(x * TILE + 1, y * TILE + 1, TILE - 2, TILE - 2);
+      if (mark === "x") {
+        g.lineStyle(1, 0x523, 1);
+        g.strokeRect(x * TILE + 4, y * TILE + 4, TILE - 8, TILE - 8);
+      }
+    }
   }
   for (const pile of v.piles) {
     const cx = pile.pos.x * TILE + TILE / 2;
