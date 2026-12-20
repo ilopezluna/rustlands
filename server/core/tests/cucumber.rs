@@ -739,6 +739,11 @@ async fn attacker_hero_level(w: &mut GameWorld, level: u16) {
         .expect("side 0 is a valid battle side");
 }
 
+#[when(regex = r#"the attacker's level is set on side (\d+)"#)]
+async fn set_level_on_side(w: &mut GameWorld, side: u8) {
+    w.battle_last = Some(w.battle.as_mut().unwrap().set_hero_level(side, 2));
+}
+
 #[then(regex = r#"the ([^"]+?) stand on (\d+) hp"#)]
 async fn stack_hp_core(w: &mut GameWorld, kind: String, hp: u64) {
     let b = w.battle.as_ref().unwrap();
@@ -844,7 +849,7 @@ async fn view_terrain_counts(w: &mut GameWorld, rough: usize, blocked: usize) {
 async fn exact_reject(w: &mut GameWorld, action: String, want: String) {
     let got = match action.as_str() {
         "move" => format!("{:?}", w.last.as_ref().unwrap().as_ref().unwrap_err()),
-        "walk" | "shoot" | "strike" => {
+        "walk" | "shoot" | "strike" | "empower" => {
             format!(
                 "{:?}",
                 w.battle_last.as_ref().unwrap().as_ref().unwrap_err()

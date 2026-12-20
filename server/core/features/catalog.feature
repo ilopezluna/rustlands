@@ -14,20 +14,23 @@ Feature: The full building and unit catalog
     When player 1 tries to build the capital
     Then the build is rejected with MissingPrerequisite
 
-  Scenario: capital pays and earns 500 a day
+  Scenario: capital pays in full and earns 500 a day
     Given a 16x16 square-tile map
     And player 1 has 4100 scrap and 1900 cells and 500 components
     When player 1 builds the town_hall
     And player 1 builds the capital
-    Then player 1's town earns 500 cells a day
+    Then player 1 has 2600 scrap and 800 cells and 200 components
+    And player 1's town earns 500 cells a day
 
   Scenario: archery_range unlocks archers
     Given a 16x16 square-tile map
     And player 1 has 3000 scrap and 900 cells and 300 components
     When player 1 builds the barracks
     And player 1 builds the archery_range
+    Then player 1 has 2000 scrap and 400 cells and 200 components
     And player 1 recruits 2 archers
-    Then player 1's town garrison holds "2 archers"
+    Then player 1 has 2000 scrap and 280 cells and 200 components
+    And player 1's town garrison holds "2 archers"
 
   Scenario: Rebuilding a built hall is AlreadyBuilt
     Given a 16x16 square-tile map
