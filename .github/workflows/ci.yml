@@ -18,6 +18,11 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      # Coverage (issue #43): informational, printed to the run log — no gate.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - run: cargo llvm-cov --summary-only
 
   client:
     runs-on: ubuntu-latest
