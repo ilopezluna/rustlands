@@ -2,7 +2,7 @@
 
 Post-apocalyptic, turn-based strategy in the browser, inspired by *Heroes of Might and Magic III*. No campaigns, no single-player story: **multiplayer is the whole game** — humans vs humans, humans vs AI. Open source, small increments, tests first.
 
-**Status:** M0-M4 **merged**: skeleton; playable slice (map, movement, pickup, async turns with timer); tactical combat (hex board, rounds, retaliation, ranged, quick-resolve, wired over WS with the browser battle screen); army composition (multi-kind armies fighting as deployed stacks) plus towns & economy (towns on the map, garrison, buildings with prerequisites and prices, daily income, recruitment, town panel in the client); AI players (deterministic greedy bot on the adventure map, bot matches over WS with instant turn resolution, create-with-bot and AI badge in the client). Next: **M5 — polish**.
+**Status:** all five milestone slices **merged** — M0 skeleton, M1 playable slice (map, movement, pickup, async turns with timer), M2 tactical combat (hex board, rounds, retaliation, ranged, quick-resolve, wired over WS with the browser battle screen), M3 army composition + towns & economy (multi-kind armies, towns on the map, garrison, buildings with prerequisites and prices, daily income, recruitment, town panel in the client), M4 AI players (deterministic greedy bot, bot matches over WS with instant turn resolution) and M5 polish (hero progression with XP and level-ups, adventure-map terrain classes with weighted pathing, battle hit-point strips, CC0 Kenney sprite pass with procedural fallback). Two test-hardening rounds back the suites: 61 core + 19 wire cucumber scenarios, informational coverage in CI, sprites credited in [CREDITS.md](CREDITS.md).
 
 ## Pillars (the constraints)
 
