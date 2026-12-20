@@ -74,6 +74,7 @@ const state = {
   townClosed: true,
   receivedAt: 0,
   botMatch: false,
+  dirtyMap: false,
 };
 
 function log(text: string): void {
@@ -213,6 +214,7 @@ const SPRITE_KEYS = [
   "unit_wolves",
 ] as const;
 type SpriteKey = (typeof SPRITE_KEYS)[number];
+const MOVE_TWEEN_MS = 300;
 
 function sprite(
   scene: Phaser.Scene,
@@ -230,6 +232,78 @@ function sprite(
     bg.fillStyle(fallbackColor, 1);
     bg.fillRect(cx - size / 2, cy - size / 2, size, size);
   }
+}
+
+// ---- persistent map objects (M6-T1) ----
+// Map entities are keyed persistent game objects reconciled in place per
+// snapshot — never remove-all+repainted — so heroes tween instead of
+// teleporting and vanished piles pop out. Depths: bg 0, overlays 5, text 6.
+type MapSprite = Phaser.GameObjects.Image | Phaser.GameObjects.Rectangle;
+
+function ensureSprite(
+  scene: Phaser.Scene,
+  name: string,
+  cx: number,
+  cy: number,
+  key: SpriteKey,
+  fallbackColor: number,
+  size: number,
+  tint = 0xffffff,
+): MapSprite {
+  const ex = scene.children.getByName(name) as MapSprite | null;
+  if (ex) {
+    if (ex.type === "Image") {
+      const img = ex as Phaser.GameObjects.Image;
+      if (img.texture.key !== key && scene.textures.exists(key)) img.setTexture(key);
+      return ex;
+    }
+    if (!scene.textures.exists(key)) return ex;
+    // Late texture arrival: replace the fallback rectangle with the real sprite.
+    ex.destroy();
+  }
+  if (scene.textures.exists(key)) {
+    return scene.add
+      .image(cx, cy, key)
+      .setDisplaySize(size, size)
+      .setOrigin(0.5, 0.5)
+      .setTint(tint)
+      .setName(name);
+  }
+  return scene.add.rectangle(cx, cy, size, size, fallbackColor).setName(name);
+}
+
+function ensureText(
+  scene: Phaser.Scene,
+  name: string,
+  x: number,
+  y: number,
+  content: string,
+  color: string,
+  size = 9,
+): Phaser.GameObjects.Text {
+  const ex = scene.children.getByName(name) as Phaser.GameObjects.Text | null;
+  if (ex) {
+    ex.setText(content);
+    return ex;
+  }
+  return scene.add.text(x, y, content, { color, fontSize: `${size}px` }).setDepth(6).setName(name);
+}
+
+function popAndDestroy(scene: Phaser.Scene, o: { setData(k: string, v: unknown): void; getData(k: string): unknown; destroy(): void }): void {
+  if (o.getData("dying")) return;
+  o.setData("dying", true);
+  scene.tweens.add({
+    targets: o,
+    scale: 0.1,
+    alpha: 0,
+    duration: 180,
+    ease: "Quad.easeIn",
+    onComplete: () => o.destroy(),
+  });
+}
+
+function pileSprite(resource: string): SpriteKey {
+  return resource === "scrap" ? "pile_scrap" : resource === "cells" ? "pile_cells" : "pile_components";
 }
 
 // ---- map + battle scenes ----
@@ -277,6 +351,8 @@ class GameScene extends Phaser.Scene {
       const img = new Image();
       img.onload = () => {
         if (!this.textures.exists(key)) this.textures.addImage(key, img);
+        // A late texture landing must swap the drawn fallback shapes once.
+        state.dirtyMap = true;
         render();
       };
       img.onerror = () => {
@@ -341,86 +417,168 @@ function drawMap(): void {
   const scene = state.scene;
   const v = state.view;
   if (!scene || !v) return;
-  scene.children.removeAll();
-  // bg (depth 0) carries the fills and sprite-fallback shapes; line (depth 5)
-  // carries the overlays so sprites never hide rings or health strips.
-  const bg = scene.add.graphics();
-  const line = scene.add.graphics();
-  line.setDepth(5);
-  // Terrain: '.' clear, '=' rough, 'x' blocked (row-major x-then-y, index x*MAP+y).
-  const terrain = v.terrain ?? "";
-  for (let x = 0; x < MAP; x++) {
-    for (let y = 0; y < MAP; y++) {
-      const mark = terrain[x * MAP + y] ?? ".";
-      const key: SpriteKey | null =
-        mark === "x" ? "terrain_blocked" : mark === "=" ? "terrain_rough" : "terrain_clear";
-      const cx = x * TILE + TILE / 2;
-      const cy = y * TILE + TILE / 2;
-      if (key)
-        sprite(
-          scene,
-          key,
-          cx,
-          cy,
-          mark === "x" ? 0x0c0c0c : mark === "=" ? 0x3f3323 : COL.grid,
-          bg,
-          TILE,
-        );
-      else bg.fillRect(x * TILE + 1, y * TILE + 1, TILE - 2, TILE - 2);
+  let bg = scene.children.getByName("map:bg") as Phaser.GameObjects.Graphics | null;
+  let line = scene.children.getByName("map:line") as Phaser.GameObjects.Graphics | null;
+  if (!bg || !line || state.dirtyMap) {
+    // Full rebuild only after a battle repaint, a new match, or a late texture
+    // landing; otherwise entities reconcile in place across snapshots.
+    scene.children.removeAll();
+    state.dirtyMap = false;
+    bg = scene.add.graphics().setDepth(0).setName("map:bg");
+    line = scene.add.graphics().setDepth(5).setName("map:line");
+    // Terrain: '.' clear, '=' rough, 'x' blocked (row-major x-then-y, index x*MAP+y).
+    const terrain = v.terrain ?? "";
+    for (let x = 0; x < MAP; x++) {
+      for (let y = 0; y < MAP; y++) {
+        const mark = terrain[x * MAP + y] ?? ".";
+        const key: SpriteKey =
+          mark === "x" ? "terrain_blocked" : mark === "=" ? "terrain_rough" : "terrain_clear";
+        const cx = x * TILE + TILE / 2;
+        const cy = y * TILE + TILE / 2;
+        if (scene.textures.exists(key)) {
+          scene.add
+            .image(cx, cy, key)
+            .setDisplaySize(TILE, TILE)
+            .setOrigin(0.5, 0.5)
+            .setName(`terr:${x},${y}`);
+        } else {
+          bg.fillStyle(
+            mark === "x" ? 0x0c0c0c : mark === "=" ? 0x3f3323 : COL.grid,
+            1,
+          );
+          bg.fillRect(x * TILE + 1, y * TILE + 1, TILE - 2, TILE - 2);
+        }
+      }
     }
   }
+  if (!line) return;
+  reconcileMap(scene, v, line);
+}
+
+function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Graphics): void {
+  const centre = (x: number, y: number) => ({ x: x * TILE + TILE / 2, y: y * TILE + TILE / 2 });
+  const want = {
+    pile: new Set<string>(),
+    neu: new Set<string>(),
+    town: new Set<string>(),
+    hero: new Set<string>(),
+  };
+
   for (const pile of v.piles) {
-    const cx = pile.pos.x * TILE + TILE / 2;
-    const cy = pile.pos.y * TILE + TILE / 2;
-    const key: SpriteKey = pile.resource === "scrap" ? "pile_scrap" : pile.resource === "cells" ? "pile_cells" : "pile_components";
-    sprite(scene, key, cx, cy, COL.pile, bg, 20);
-    scene.add
-      .text(cx + 10, cy - 6, `${pile.amount}`, { color: "#6ee7a8", fontSize: "9px" })
-      .setDepth(6);
+    const k = `pile:${pile.pos.x},${pile.pos.y}`;
+    want.pile.add(`${k}:img`);
+    want.pile.add(`${k}:txt`);
+    const c = centre(pile.pos.x, pile.pos.y);
+    ensureSprite(scene, `${k}:img`, c.x, c.y, pileSprite(pile.resource), COL.pile, 20);
+    ensureText(scene, `${k}:txt`, c.x + 10, c.y - 6, `${pile.amount}`, "#6ee7a8");
   }
   for (const stack of v.neutrals) {
-    const cx = stack.pos.x * TILE + TILE / 2;
-    const cy = stack.pos.y * TILE + TILE / 2;
-    sprite(scene, "unit_raiders", cx, cy, COL.stack, bg, 22);
-    scene.add
-      .text(cx + 11, cy - 6, `${stack.count}`, { color: "#f87171", fontSize: "9px" })
-      .setDepth(6);
+    const k = `neu:${stack.pos.x},${stack.pos.y}`;
+    want.neu.add(`${k}:img`);
+    want.neu.add(`${k}:txt`);
+    const c = centre(stack.pos.x, stack.pos.y);
+    ensureSprite(scene, `${k}:img`, c.x, c.y, "unit_raiders", COL.stack, 22);
+    ensureText(scene, `${k}:txt`, c.x + 11, c.y - 6, `${stack.count}`, "#f87171");
   }
   for (const t of v.towns) {
+    const k = `town:${t.pos.x},${t.pos.y}`;
     const tx = t.pos.x * TILE + 3;
     const ty = t.pos.y * TILE + 3;
     // The town tile mirrors the strongest built hall (village_hall is the
     // seeded default, so an empty buildings list still has a sprite), tinted
     // by owner; smaller built facilities show as corner badges.
-    const key: SpriteKey = t.buildings.includes("capital")
+    const tier: SpriteKey = t.buildings.includes("capital")
       ? "town_capital"
       : t.buildings.includes("town_hall")
       ? "town_town_hall"
       : "town_village_hall";
-    sprite(scene, key, tx + TILE / 2 - 3, ty + TILE / 2 - 3, 0x8a6a2b, bg, TILE - 4, t.owner === 1 ? 0xffe2a8 : 0xaad8ff);
+    want.town.add(`${k}:img`);
+    want.town.add(`${k}:txt`);
+    ensureSprite(
+      scene,
+      `${k}:img`,
+      tx + TILE / 2 - 3,
+      ty + TILE / 2 - 3,
+      tier,
+      0x8a6a2b,
+      TILE - 4,
+      t.owner === 1 ? 0xffe2a8 : 0xaad8ff,
+    );
     if (t.buildings.includes("barracks")) {
-      sprite(scene, "town_barracks", tx + TILE - 9, ty + TILE - 9, 0x8a6a2b, bg, 14, 0xffffff);
+      want.town.add(`${k}:badge:barracks`);
+      ensureSprite(scene, `${k}:badge:barracks`, tx + TILE - 9, ty + TILE - 9, "town_barracks", 0x8a6a2b, 14);
     }
     if (t.buildings.includes("archery_range")) {
-      sprite(scene, "town_archery_range", tx + TILE - 23, ty + TILE - 9, 0x8a6a2b, bg, 14, 0xffffff);
+      want.town.add(`${k}:badge:archery_range`);
+      ensureSprite(scene, `${k}:badge:archery_range`, tx + TILE - 23, ty + TILE - 9, "town_archery_range", 0x8a6a2b, 14);
     }
-    line.lineStyle(2, v.current_player === t.owner ? 0xffffff : 0x333333, 1);
-    line.strokeRect(tx, ty, TILE - 6, TILE - 6);
-    scene.add
-      .text(tx + 3, ty + 1, `${t.garrison.reduce((n, s) => n + s.count, 0)}`, { color: "#eee", fontSize: "10px" })
-      .setDepth(6);
+    ensureText(
+      scene,
+      `${k}:txt`,
+      tx + 3,
+      ty + 1,
+      `${t.garrison.reduce((n, s) => n + s.count, 0)}`,
+      "#eee",
+      10,
+    );
   }
   for (const p of v.players) {
     if (!p.hero) continue;
-    const cx = p.hero.pos.x * TILE + TILE / 2;
-    const cy = p.hero.pos.y * TILE + TILE / 2;
-    sprite(scene, "unit_riflemen", cx, cy, p.id === 1 ? COL.p1 : COL.p2, bg, 24, p.id === 1 ? 0xffd27a : 0x9dd3ff);
-    line.lineStyle(2, v.current_player === p.id ? 0xffffff : 0x555555, 1);
-    line.strokeCircle(cx, cy, 13);
+    const k = `hero:${p.id}`;
+    want.hero.add(`${k}:img`);
+    want.hero.add(`${k}:txt`);
+    const c = centre(p.hero.pos.x, p.hero.pos.y);
+    const pre = scene.children.getByName(`${k}:img`);
     const total = p.hero.army.reduce((n, s) => n + s.count, 0);
-    scene.add
-      .text(cx - 10, cy - 6, `${total}`, { color: "#111", fontSize: "10px" })
-      .setDepth(6);
+    const img = ensureSprite(
+      scene,
+      `${k}:img`,
+      c.x,
+      c.y,
+      "unit_riflemen",
+      p.id === 1 ? COL.p1 : COL.p2,
+      24,
+      p.id === 1 ? 0xffd27a : 0x9dd3ff,
+    );
+    const txt = ensureText(scene, `${k}:txt`, c.x - 10, c.y - 6, `${total}`, "#111", 10);
+    if (pre && (img.x !== c.x || img.y !== c.y)) {
+      // Slide to the authoritative tile instead of teleporting; the newest
+      // snapshot always wins, so a retween simply restarts from here.
+      scene.tweens.killTweensOf([img, txt]);
+      scene.tweens.add({ targets: img, x: c.x, y: c.y, duration: MOVE_TWEEN_MS, ease: "Sine.easeInOut" });
+      scene.tweens.add({ targets: txt, x: c.x - 10, y: c.y - 6, duration: MOVE_TWEEN_MS, ease: "Sine.easeInOut" });
+    }
+  }
+
+  // Orphans: entities the snapshot no longer contains. Piles pop out (they are
+  // what a hero picks up); neutrals/heroes/towns are torn down plainly.
+  for (const o of scene.children.list.slice()) {
+    const n = o.name;
+    if (!n || n === "map:bg" || n === "map:line" || n.startsWith("terr:")) continue;
+    if (n.startsWith("pile:")) {
+      if (!want.pile.has(n)) popAndDestroy(scene, o);
+    } else if (n.startsWith("neu:")) {
+      if (!want.neu.has(n)) o.destroy();
+    } else if (n.startsWith("town:")) {
+      if (!want.town.has(n)) o.destroy();
+    } else if (n.startsWith("hero:")) {
+      if (!want.hero.has(n)) o.destroy();
+    }
+  }
+
+  // Overlay rings live on the shared depth-5 graphics, cleared + redrawn.
+  line.clear();
+  for (const t of v.towns) {
+    const tx = t.pos.x * TILE + 3;
+    const ty = t.pos.y * TILE + 3;
+    line.lineStyle(2, v.current_player === t.owner ? 0xffffff : 0x333333, 1);
+    line.strokeRect(tx, ty, TILE - 6, TILE - 6);
+  }
+  for (const p of v.players) {
+    if (!p.hero) continue;
+    const c = centre(p.hero.pos.x, p.hero.pos.y);
+    line.lineStyle(2, v.current_player === p.id ? 0xffffff : 0x555555, 1);
+    line.strokeCircle(c.x, c.y, 13);
   }
 }
 
@@ -510,6 +668,7 @@ function render(): void {
   (window as unknown as { RL: unknown }).RL = {
     view: state.view,
     battle: state.battle,
+    scene: state.scene,
     // Live handles survive reconnects (a rendered snapshot is not required).
     get ws() {
       return state.ws;
