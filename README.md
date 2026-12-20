@@ -16,6 +16,14 @@ Post-apocalyptic, turn-based strategy in the browser, inspired by *Heroes of Mig
 8. **TDD** — red/green/refactor; when a spec is ambiguous, questions are *batched* and asked once instead of blocking.
 9. **GitHub Issues** as the only issue tracker.
 
+## Run locally
+
+One command starts the whole stack — builds the server, installs client deps when missing, clears stale ports, opens the browser:
+
+```sh
+scripts/dev.sh              # NO_OPEN=1 skips the browser; PORT/VITE_PORT override ports
+```
+
 ## Architecture
 
 - **Server (Rust)** — authoritative, deterministic simulation. The single source of truth; clients never simulate rules.
