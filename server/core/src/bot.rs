@@ -3,7 +3,7 @@
 //! The ladder below is the whole bot: same state in, same intents out.
 //! Encounters stay pending in the core — the transport settles them.
 
-use crate::battle::{unit_kind, Battle};
+use crate::battle::Battle;
 use crate::game::{Event, Intent, Match, Pos, Unit};
 
 /// Runs the bot's full turn: act on the ladder until nothing is worth doing,
@@ -74,7 +74,7 @@ fn next_intent(m: &Match, player: u8) -> Option<Intent> {
     }
     if candidates.is_empty() {
         for n in &m.neutrals {
-            let defender = [(n.count, unit_kind("raiders"))];
+            let defender = [(n.count, n.unit)];
             if !wins_against(m, player, &defender) {
                 continue;
             }
@@ -160,7 +160,7 @@ fn route_is_clean(m: &Match, player: u8, path: &[Pos]) -> bool {
     path.iter().all(|step| {
         !m.neutrals
             .iter()
-            .any(|n| n.pos == *step && !wins_against(m, player, &[(n.count, unit_kind("raiders"))]))
+            .any(|n| n.pos == *step && !wins_against(m, player, &[(n.count, n.unit)]))
     })
 }
 
