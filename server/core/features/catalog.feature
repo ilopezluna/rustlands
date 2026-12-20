@@ -28,7 +28,7 @@ Feature: The full building and unit catalog
     When player 1 builds the barracks
     And player 1 builds the archery_range
     Then player 1 has 2000 scrap and 400 cells and 200 components
-    And player 1 recruits 2 archers
+    When player 1 recruits 2 archers
     Then player 1 has 2000 scrap and 280 cells and 200 components
     And player 1's town garrison holds "2 archers"
 

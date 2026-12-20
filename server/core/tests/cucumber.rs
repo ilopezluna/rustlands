@@ -845,7 +845,9 @@ async fn view_terrain_counts(w: &mut GameWorld, rough: usize, blocked: usize) {
 
 // --- T43 exact rejects ---
 
-#[then(regex = r#"the (move|walk|shoot|strike|build|recruit) is rejected with ([A-Za-z]+)"#)]
+#[then(
+    regex = r#"the (move|walk|shoot|strike|build|recruit|empower) is rejected with ([A-Za-z]+)"#
+)]
 async fn exact_reject(w: &mut GameWorld, action: String, want: String) {
     let got = match action.as_str() {
         "move" => format!("{:?}", w.last.as_ref().unwrap().as_ref().unwrap_err()),
