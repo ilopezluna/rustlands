@@ -144,9 +144,13 @@ async fn hero_army_mixed(w: &mut GameWorld, name: String, player: u8, army: Stri
         .collect();
 }
 
-#[given(regex = r#"a neutral stack of (\d+) raiders on \((\d+),(\d+)\)"#)]
-async fn add_neutral(w: &mut GameWorld, count: u16, x: u8, y: u8) {
-    w.game.as_mut().unwrap().place_neutral(count, Pos { x, y });
+#[given(regex = r#"a neutral stack of (\d+) (raiders|archers|riflemen|wolves) on \((\d+),(\d+)\)"#)]
+async fn add_neutral(w: &mut GameWorld, count: u16, kind: String, x: u8, y: u8) {
+    let unit = rustlands_core::battle::unit_kind(&kind);
+    w.game
+        .as_mut()
+        .unwrap()
+        .place_neutral(unit, count, Pos { x, y });
 }
 
 #[then("combat resolves automatically")]

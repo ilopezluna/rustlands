@@ -36,7 +36,7 @@ type View = {
     } | null;
   }[];
   piles: { pos: Pos; resource: string; amount: number }[];
-  neutrals: { pos: Pos; count: number }[];
+  neutrals: { pos: Pos; count: number; kind: string }[];
   towns: {
     owner: number;
     pos: Pos;
@@ -198,8 +198,11 @@ function canAfford(me: { scrap: number; cells: number; components: number }, cos
 // ---- sprites (CC0 Kenney; procedural fallback when a texture is missing) ----
 const SPRITE_KEYS = [
   "terrain_clear",
+  "terrain_clear_b",
   "terrain_rough",
+  "terrain_rough_b",
   "terrain_blocked",
+  "hero_avatar",
   "town_village_hall",
   "town_barracks",
   "town_town_hall",
@@ -304,6 +307,33 @@ function popAndDestroy(scene: Phaser.Scene, o: { setData(k: string, v: unknown):
 
 function pileSprite(resource: string): SpriteKey {
   return resource === "scrap" ? "pile_scrap" : resource === "cells" ? "pile_cells" : "pile_components";
+}
+
+// Neutrals render the sprite of their wire-declared kind; colors are per kind
+// so the no-texture fallback still separates stack types (T2 #49).
+function neutralSprite(kind: string): SpriteKey {
+  return kind === "archers"
+    ? "unit_archers"
+    : kind === "wolves"
+    ? "unit_wolves"
+    : kind === "riflemen"
+    ? "unit_riflemen"
+    : "unit_raiders";
+}
+
+const NEUTRAL_FALLBACK: Record<string, number> = {
+  raiders: 0xf87171,
+  archers: 0x6ec7f5,
+  wolves: 0xf0a35e,
+  riflemen: 0x6ee7a8,
+};
+
+function terrainSprite(base: string, x: number, y: number, scene: Phaser.Scene): SpriteKey {
+  // Deterministic variant pick (no randomness): odd hash tiles take variant B.
+  const variant = `${base}_b` as SpriteKey;
+  return (x * 7 + y * 13) % 2 === 1 && scene.textures.exists(variant)
+    ? variant
+    : (base as SpriteKey);
 }
 
 // ---- map + battle scenes ----
@@ -432,7 +462,9 @@ function drawMap(): void {
       for (let y = 0; y < MAP; y++) {
         const mark = terrain[x * MAP + y] ?? ".";
         const key: SpriteKey =
-          mark === "x" ? "terrain_blocked" : mark === "=" ? "terrain_rough" : "terrain_clear";
+          mark === "x"
+            ? "terrain_blocked"
+            : terrainSprite(mark === "=" ? "terrain_rough" : "terrain_clear", x, y, scene);
         const cx = x * TILE + TILE / 2;
         const cy = y * TILE + TILE / 2;
         if (scene.textures.exists(key)) {
@@ -477,7 +509,7 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
     want.neu.add(`${k}:img`);
     want.neu.add(`${k}:txt`);
     const c = centre(stack.pos.x, stack.pos.y);
-    ensureSprite(scene, `${k}:img`, c.x, c.y, "unit_raiders", COL.stack, 22);
+    ensureSprite(scene, `${k}:img`, c.x, c.y, neutralSprite(stack.kind), NEUTRAL_FALLBACK[stack.kind] ?? COL.stack, 22);
     ensureText(scene, `${k}:txt`, c.x + 11, c.y - 6, `${stack.count}`, "#f87171");
   }
   for (const t of v.towns) {
@@ -539,7 +571,7 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
       `${k}:img`,
       c.x,
       c.y,
-      "unit_riflemen",
+      "hero_avatar",
       p.id === 1 ? COL.p1 : COL.p2,
       24,
       p.id === 1 ? 0xffd27a : 0x9dd3ff,

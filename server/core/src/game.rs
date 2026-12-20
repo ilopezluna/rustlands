@@ -103,6 +103,8 @@ pub struct Pile {
 #[derive(Debug, Clone)]
 pub struct NeutralStack {
     pub pos: Pos,
+    /// What actually fights the encounter (and renders on the map, T2 #49).
+    pub unit: Unit,
     pub count: u16,
 }
 
@@ -353,6 +355,9 @@ pub struct PileView {
 pub struct NeutralView {
     pub pos: Pos,
     pub count: u16,
+    /// Map-identifiable unit kind; `#[serde(default)]` keeps old payloads valid.
+    #[serde(default)]
+    pub kind: String,
 }
 
 impl MatchView {
@@ -519,8 +524,8 @@ impl Match {
         });
     }
 
-    pub fn place_neutral(&mut self, count: u16, pos: Pos) {
-        self.neutrals.push(NeutralStack { pos, count });
+    pub fn place_neutral(&mut self, unit: Unit, count: u16, pos: Pos) {
+        self.neutrals.push(NeutralStack { pos, unit, count });
     }
 
     /// Standard deterministic encounter seeding for live matches; tests that need
@@ -530,8 +535,8 @@ impl Match {
         self.place_pile(Resource::Cells, 50, Pos { x: 10, y: 10 });
         self.place_pile(Resource::Scrap, 30, Pos { x: 4, y: 10 });
         self.place_pile(Resource::Components, 20, Pos { x: 11, y: 4 });
-        self.place_neutral(6, Pos { x: 8, y: 8 });
-        self.place_neutral(4, Pos { x: 5, y: 2 });
+        self.place_neutral(ARCHER, 6, Pos { x: 8, y: 8 });
+        self.place_neutral(RAIDER, 4, Pos { x: 5, y: 2 });
         // M3: standard armies carry a ranged element too (composition T1).
         for p in &mut self.players {
             if let Some(h) = p.hero.as_mut() {
@@ -541,7 +546,7 @@ impl Match {
                 });
             }
         }
-        self.place_neutral(4, Pos { x: 10, y: 13 });
+        self.place_neutral(WOLF, 4, Pos { x: 10, y: 13 });
     }
 
     pub fn apply(&mut self, intent: Intent) -> Result<Vec<Event>, Reject> {
@@ -615,6 +620,7 @@ impl Match {
                 .map(|n| NeutralView {
                     pos: n.pos,
                     count: n.count,
+                    kind: n.unit.kind.to_string(),
                 })
                 .collect(),
             towns: self
@@ -1125,5 +1131,26 @@ mod numeric_bounds_tests {
         // A zero count must not bypass the gating: village_hell... village_hall
         // unlocks nothing, so raiders stay locked even at zero cost.
         assert_eq!(m.recruit(1, "raiders", 0), Err(Reject::NotUnlocked));
+    }
+
+    #[test]
+    fn neutral_stacks_carry_their_unit_kind_to_the_view() {
+        let mut m = Match::new_two_players();
+        m.place_neutral(WOLF, 3, Pos { x: 3, y: 3 });
+        let v = m.view_for("f", 30, 1);
+        assert_eq!(v.neutrals[0].kind, "wolves");
+        assert_eq!(v.neutrals[0].count, 3);
+    }
+
+    #[test]
+    fn seed_standard_variates_neutral_kinds() {
+        let mut m = Match::new_two_players();
+        m.seed_standard();
+        let v = m.view_for("f", 30, 1);
+        let kinds: Vec<&str> = v.neutrals.iter().map(|n| n.kind.as_str()).collect();
+        assert!(kinds.contains(&"raiders"), "got {kinds:?}");
+        assert!(kinds.contains(&"wolves"), "got {kinds:?}");
+        assert!(kinds.contains(&"archers"), "got {kinds:?}");
+        assert_eq!(kinds.len(), 3, "three seeded neutrals, got {kinds:?}");
     }
 }
