@@ -19,10 +19,13 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       # Coverage (issue #43): informational, printed to the run log — no gate.
-      - uses: taiki-e/install-action@v2
+      # Pinned to the v2.91.4 release commit (Sourcery: don't float a supply chain).
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df
         with:
           tool: cargo-llvm-cov
+        continue-on-error: true
       - run: cargo llvm-cov --summary-only
+        continue-on-error: true
 
   client:
     runs-on: ubuntu-latest

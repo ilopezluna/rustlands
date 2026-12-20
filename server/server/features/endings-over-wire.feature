@@ -10,6 +10,7 @@ Feature: PvP and the end of the match over the WebSocket
     And player 1 ends their turn
     When player 1 walks onto the seeded neutral at (5,2)
     Then a battle has started
+    And the defending side fields an army, not neutrals
     When player 1 quick-resolves the battle
     Then the game is over with player 2 the winner
     When further actions are attempted after the game ended

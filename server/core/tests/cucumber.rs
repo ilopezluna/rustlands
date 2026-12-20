@@ -911,7 +911,10 @@ async fn match_winner(w: &mut GameWorld, player: u8) {
 #[then(regex = r#"then player (\d+) is eliminated"#)]
 async fn eliminated_check(w: &mut GameWorld, player: u8) {
     let game = w.game.as_ref().unwrap();
-    assert!(!game.players.iter().find(|p| p.id == player).unwrap().alive);
+    let p = game.players.iter().find(|p| p.id == player).unwrap();
+    assert!(!p.alive, "an eliminated player must not be alive");
+    // The hero and every board trace of the loser go with the match's end.
+    assert!(p.hero.is_none(), "an eliminated player must have no hero");
 }
 
 #[tokio::main]

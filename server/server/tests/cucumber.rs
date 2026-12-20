@@ -328,6 +328,23 @@ async fn battle_started(w: &mut WSWorld) {
     );
 }
 
+#[then("the defending side fields an army, not neutrals")]
+async fn defender_is_an_army(w: &mut WSWorld) {
+    let bv = w.battle_view.as_ref().expect("no battle view captured");
+    let kinds: Vec<&str> = bv
+        .stacks
+        .iter()
+        .filter(|s| s.side == 1 && s.count > 0)
+        .map(|s| s.kind.as_str())
+        .collect();
+    for want in ["riflemen", "archers"] {
+        assert!(
+            kinds.contains(&want),
+            "the defending side must field the bot's {want}"
+        );
+    }
+}
+
 #[when("player 1 quick-resolves the battle")]
 async fn quick_resolve(w: &mut WSWorld) {
     let creator = w.creator.as_ref().unwrap();
@@ -591,9 +608,10 @@ async fn join_rejected(w: &mut WSWorld) {
 async fn joins_named_match(w: &mut WSWorld, match_id: String) {
     let joiner = connect_party(w).await;
     joiner.send(&Payload::Join { match_id }).await;
+    // The transport must ANSWER the rejection; silence is a failure, not a pass.
     w.last_join_error = matches!(
         joiner.recv(Duration::from_secs(2)).await,
-        Some(Payload::Error { .. }) | None
+        Some(Payload::Error { .. })
     );
 }
 
@@ -672,19 +690,27 @@ async fn first_player_disconnects(w: &mut WSWorld) {
 async fn sweeper_serves_survivor(w: &mut WSWorld) {
     let joiner = w.joiner.as_mut().expect("player 2 still connected");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    // One-second turns: several sweeps must happen in the window, so the
+    // advance to player 2 cannot be a queued pre-disconnect snapshot.
+    let mut seen_other_turn = false;
+    let mut seen_p2 = false;
     loop {
         match tokio::time::timeout_at(deadline, joiner.recv(Duration::from_secs(2))).await {
             Ok(Some(Payload::Snapshot { view, .. })) => {
-                // Any earlier buffered snapshot (the join reply included)
-                // belongs to player 1's first turn: keep draining for the
-                // sweeper's advance.
                 if view.current_player == 2 {
-                    return;
+                    seen_p2 = true;
+                } else {
+                    seen_other_turn = true;
+                }
+                if seen_p2 && seen_other_turn {
+                    return; // the sweeper handed the turn over and kept cycling
                 }
             }
             Ok(Some(_)) => continue,
             Ok(None) | Err(_) => {
-                panic!("no sweeper snapshot reached the surviving player");
+                panic!(
+                    "no sweeper snapshot reached the surviving player (p2={seen_p2}, other={seen_other_turn})"
+                );
             }
         }
     }
