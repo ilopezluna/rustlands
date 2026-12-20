@@ -194,6 +194,36 @@ function canAfford(me: { scrap: number; cells: number; components: number }, cos
   return me.scrap >= parts.scrap && me.cells >= parts.cells && me.components >= parts.comp;
 }
 
+// ---- sprites (CC0 Kenney; procedural fallback when a texture is missing) ----
+const SPRITE_KEYS = [
+  "terrain_clear",
+  "terrain_rough",
+  "terrain_blocked",
+  "town_village_hall",
+  "town_barracks",
+  "town_town_hall",
+  "town_capital",
+  "town_archery_range",
+  "pile_scrap",
+  "pile_cells",
+  "pile_components",
+  "unit_raiders",
+  "unit_riflemen",
+  "unit_archers",
+] as const;
+type SpriteKey = (typeof SPRITE_KEYS)[number];
+
+function sprite(scene: Phaser.Scene, key: SpriteKey, cx: number, cy: number, fallbackColor: number, size = 26): void {
+  if (scene.textures.exists(key)) {
+    const img = scene.add.image(cx, cy, key).setDisplaySize(size, size);
+    img.setOrigin(0.5, 0.5);
+  } else {
+    const g = scene.add.graphics();
+    g.fillStyle(fallbackColor, 1);
+    g.fillRect(cx - size / 2, cy - size / 2, size, size);
+  }
+}
+
 // ---- map + battle scenes ----
 function hexCenter(col: number, row: number): { x: number; y: number } {
   return { x: col * TILE + (row % 2) * (TILE / 2) + TILE / 2, y: row * ROWH + ROWH - 10 };
@@ -229,6 +259,12 @@ function actingStack(b: BattleView): BattleView["stacks"][number] | null {
 class GameScene extends Phaser.Scene {
   constructor() {
     super("game");
+  }
+
+  preload(): void {
+    for (const key of SPRITE_KEYS) {
+      this.load.image(key, `sprites/${key}.png`);
+    }
   }
 
   create(): void {
@@ -288,36 +324,43 @@ function drawMap(): void {
   for (let x = 0; x < MAP; x++) {
     for (let y = 0; y < MAP; y++) {
       const mark = terrain[x * MAP + y] ?? ".";
-      g.fillStyle(
-        mark === "x" ? 0x0c0c0c : mark === "=" ? 0x3f3323 : COL.grid,
-        1,
-      );
-      g.fillRect(x * TILE + 1, y * TILE + 1, TILE - 2, TILE - 2);
-      if (mark === "x") {
-        g.lineStyle(1, 0x523, 1);
-        g.strokeRect(x * TILE + 4, y * TILE + 4, TILE - 8, TILE - 8);
-      }
+      const key: SpriteKey | null =
+        mark === "x" ? "terrain_blocked" : mark === "=" ? "terrain_rough" : "terrain_clear";
+      const cx = x * TILE + TILE / 2;
+      const cy = y * TILE + TILE / 2;
+      if (key) sprite(scene, key, cx, cy, COL.grid, TILE);
+      else g.fillRect(x * TILE + 1, y * TILE + 1, TILE - 2, TILE - 2);
     }
   }
   for (const pile of v.piles) {
     const cx = pile.pos.x * TILE + TILE / 2;
     const cy = pile.pos.y * TILE + TILE / 2;
-    g.fillStyle(COL.pile, 1);
-    g.fillTriangle(cx, cy - 9, cx - 9, cy + 9, cx + 9, cy + 9);
+    const key: SpriteKey = pile.resource === "scrap" ? "pile_scrap" : pile.resource === "cells" ? "pile_cells" : "pile_components";
+    sprite(scene, key, cx, cy, COL.pile, 20);
     scene.add.text(cx + 10, cy - 6, `${pile.amount}`, { color: "#6ee7a8", fontSize: "9px" });
   }
   for (const stack of v.neutrals) {
     const cx = stack.pos.x * TILE + TILE / 2;
     const cy = stack.pos.y * TILE + TILE / 2;
-    g.fillStyle(COL.stack, 1);
-    g.fillCircle(cx, cy, 10);
+    sprite(scene, "unit_raiders", cx, cy, COL.stack, 22);
     scene.add.text(cx + 11, cy - 6, `${stack.count}`, { color: "#f87171", fontSize: "9px" });
   }
   for (const t of v.towns) {
     const tx = t.pos.x * TILE + 3;
     const ty = t.pos.y * TILE + 3;
-    g.fillStyle(t.owner === 1 ? 0x8a6a2b : 0x2b6a8a, 1);
-    g.fillRect(tx, ty, TILE - 6, TILE - 6);
+    // The town tile mirrors the strongest built hall (village_hall is the
+    // seeded default, so an empty buildings list still has a sprite).
+    const key: SpriteKey = t.buildings.includes("capital")
+      ? "town_capital"
+      : t.buildings.includes("town_hall")
+      ? "town_town_hall"
+      : "town_village_hall";
+    if (scene.textures.exists(key)) {
+      sprite(scene, key, tx + TILE / 2 - 3, ty + TILE / 2 - 3, 0x8a6a2b, TILE - 4);
+    } else {
+      g.fillStyle(t.owner === 1 ? 0x8a6a2b : 0x2b6a8a, 1);
+      g.fillRect(tx, ty, TILE - 6, TILE - 6);
+    }
     g.lineStyle(2, v.current_player === t.owner ? 0xffffff : 0x333333, 1);
     g.strokeRect(tx, ty, TILE - 6, TILE - 6);
     scene.add.text(tx + 3, ty + 1, `${t.garrison.reduce((n, s) => n + s.count, 0)}`, { color: "#eee", fontSize: "10px" });
@@ -326,8 +369,7 @@ function drawMap(): void {
     if (!p.hero) continue;
     const cx = p.hero.pos.x * TILE + TILE / 2;
     const cy = p.hero.pos.y * TILE + TILE / 2;
-    g.fillStyle(p.id === 1 ? COL.p1 : COL.p2, 1);
-    g.fillCircle(cx, cy, 13);
+    sprite(scene, "unit_riflemen", cx, cy, p.id === 1 ? COL.p1 : COL.p2, 24);
     g.lineStyle(2, v.current_player === p.id ? 0xffffff : 0x555555, 1);
     g.strokeCircle(cx, cy, 13);
     const total = p.hero.army.reduce((n, s) => n + s.count, 0);
@@ -357,9 +399,14 @@ function drawBattle(): void {
       g.lineStyle(3, 0xffffff, 1);
       g.strokeCircle(c.x, c.y, 17);
     }
-    g.fillStyle(color, 1);
-    g.fillCircle(c.x, c.y, 13);
-    g.lineStyle(2, s.defending ? 0x8ac5ff : 0x111111, 1);
+    const key: SpriteKey | null =
+      s.kind === "raiders" ? "unit_raiders" : s.kind === "archers" ? "unit_archers" : s.kind === "riflemen" ? "unit_riflemen" : null;
+    if (key) sprite(scene, key, c.x, c.y, color, 22);
+    else {
+      g.fillStyle(color, 1);
+      g.fillCircle(c.x, c.y, 13);
+    }
+    g.lineStyle(2, s.defending ? 0x8ac5ff : mine ? 0xffd27a : 0x111111, 1);
     g.strokeCircle(c.x, c.y, 13);
     scene.add.text(c.x - (s.count > 9 ? 8 : 4), c.y - 6, `${s.count}`, { color: "#111", fontSize: "10px" });
     if (s.ranged) scene.add.text(c.x - 2, c.y - 16, "→", { color: "#eee", fontSize: "8px" });
@@ -401,7 +448,12 @@ function render(): void {
   if (!state.battle) townPanelRender();
   document.getElementById("endBtn")!.style.display = state.battle ? "none" : "";
   document.getElementById("turninfo")!.textContent = hud();
-  (window as unknown as { RL: unknown }).RL = { view: state.view, battle: state.battle };
+  (window as unknown as { RL: unknown }).RL = {
+    view: state.view,
+    battle: state.battle,
+    // Debug handle: lets probes send on the live socket.
+    ws: state.ws,
+  };
 }
 
 type WireMsg = {
