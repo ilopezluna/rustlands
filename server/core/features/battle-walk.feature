@@ -9,4 +9,4 @@ Feature: Walking on the board
     Given a battle with attacker stacks "10 riflemen (speed 4)" and defender stacks "5 raiders"
     And the raiders are placed at (14,5)
     When the riflemen try to walk to (13,5)
-    Then the walk is rejected
+    Then the walk is rejected with TooFar

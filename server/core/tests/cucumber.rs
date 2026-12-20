@@ -739,6 +739,11 @@ async fn attacker_hero_level(w: &mut GameWorld, level: u16) {
         .expect("side 0 is a valid battle side");
 }
 
+#[when(regex = r#"the attacker's level is set on side (\d+)"#)]
+async fn set_level_on_side(w: &mut GameWorld, side: u8) {
+    w.battle_last = Some(w.battle.as_mut().unwrap().set_hero_level(side, 2));
+}
+
 #[then(regex = r#"the ([^"]+?) stand on (\d+) hp"#)]
 async fn stack_hp_core(w: &mut GameWorld, kind: String, hp: u64) {
     let b = w.battle.as_ref().unwrap();
@@ -836,6 +841,58 @@ async fn view_terrain_counts(w: &mut GameWorld, rough: usize, blocked: usize) {
         blocked,
         "blocked tiles in the view"
     );
+}
+
+// --- T43 exact rejects ---
+
+#[then(
+    regex = r#"the (move|walk|shoot|strike|build|recruit|empower) is rejected with ([A-Za-z]+)"#
+)]
+async fn exact_reject(w: &mut GameWorld, action: String, want: String) {
+    let got = match action.as_str() {
+        "move" => format!("{:?}", w.last.as_ref().unwrap().as_ref().unwrap_err()),
+        "walk" | "shoot" | "strike" | "empower" => {
+            format!(
+                "{:?}",
+                w.battle_last.as_ref().unwrap().as_ref().unwrap_err()
+            )
+        }
+        "build" => format!("{:?}", w.last_build.as_ref().unwrap().as_ref().unwrap_err()),
+        "recruit" => format!(
+            "{:?}",
+            w.last_recruit.as_ref().unwrap().as_ref().unwrap_err()
+        ),
+        other => panic!("no such action {other}"),
+    };
+    assert_eq!(got, want, "wrong reject for {action}");
+}
+
+#[when(regex = r#"a blocked tile is attempted at \((\d+),(\d+)\)"#)]
+async fn out_of_bounds_tile(w: &mut GameWorld, x: u8, y: u8) {
+    w.last_build = Some(w.game.as_mut().unwrap().place_terrain(
+        x,
+        y,
+        rustlands_core::game::Terrain::Blocked,
+    ));
+}
+
+#[then(regex = r#"the placement is rejected with ([A-Za-z]+)"#)]
+async fn placement_rejected(w: &mut GameWorld, want: String) {
+    let got = format!("{:?}", w.last_build.as_ref().unwrap().as_ref().unwrap_err());
+    assert_eq!(got, want, "wrong placement reject");
+}
+
+#[then(regex = r#"player (\d+)'s town garrison holds "([^"]+?)""#)]
+async fn garrison_holds_string(w: &mut GameWorld, player: u8, expected: String) {
+    let game = w.game.as_ref().unwrap();
+    let t = game.towns.iter().find(|t| t.owner == player).unwrap();
+    let got: String = t
+        .garrison
+        .iter()
+        .map(|s| format!("{} {}", s.count, s.unit.kind))
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert_eq!(got, expected, "the garrison contents differ");
 }
 
 #[tokio::main]

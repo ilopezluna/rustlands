@@ -10,7 +10,7 @@ Feature: Hero movement on the adventure map
     Given a 16x16 square-tile map
     And hero "Ash" at (0,0) with 1 movement point
     When "Ash" tries to move to (2,0)
-    Then the move is rejected
+    Then the move is rejected with NotEnoughMovement
     And "Ash" is still at (0,0)
 
   Scenario: A diagonal destination is reached via orthogonal steps
