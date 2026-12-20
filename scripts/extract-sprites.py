@@ -43,7 +43,9 @@ except ImportError as exc:  # pragma: no cover - dependency guidance
 # (file, [(key, (col, row) or tile-number, scale)]) — 17px pitch on the RPG sheet.
 RPG = [
     ("terrain_clear", (5, 0), 2),
+    ("terrain_clear_b", (9, 1), 2),
     ("terrain_rough", (6, 0), 2),
+    ("terrain_rough_b", (6, 1), 2),
     ("pile_scrap", (25, 2), 2),
     ("pile_cells", (45, 10), 2),
     ("pile_components", (50, 15), 2),
@@ -51,7 +53,7 @@ RPG = [
 # The two tents are 2x2 tiles on the sheet: key → the union's top-left tile.
 RPG_2X2 = {"town_barracks": (46, 10), "town_village_hall": (48, 10)}
 TINY = {"town_town_hall": 90, "town_capital": 91, "town_archery_range": 95, "terrain_blocked": 97}
-MICRO = {"unit_raiders": 9, "unit_riflemen": 10, "unit_archers": 7, "unit_wolves": 21}
+MICRO = {"unit_raiders": 9, "unit_riflemen": 10, "unit_archers": 7, "unit_wolves": 21, "hero_avatar": 4}
 
 
 def main() -> None:

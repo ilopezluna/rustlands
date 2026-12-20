@@ -601,15 +601,15 @@ fn build_battle(
     let attacker = army_of(attacker_player);
     let mut state = match kind {
         EncounterKind::NeutralStack => {
-            let count = lm
+            let (count, unit) = lm
                 .game
                 .neutrals
                 .iter()
                 .find(|n| n.pos == pos)
-                .map(|n| n.count)
-                .unwrap_or(0);
+                .map(|n| (n.count, n.unit))
+                .unwrap_or((0, battle::unit_kind("raiders")));
             BattleState {
-                battle: battle::Battle::new(attacker, vec![(count, battle::unit_kind("raiders"))]),
+                battle: battle::Battle::new(attacker, vec![(count, unit)]),
                 attacker_hero: attacker_hero.to_string(),
                 attacker_player,
                 defender_player: None,
