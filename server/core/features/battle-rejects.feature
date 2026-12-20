@@ -18,7 +18,7 @@ Feature: Battle rejects are exact
 
   Scenario: A far strike is NotAdjacent
     Given a battle with attacker stacks "10 riflemen" and defender stacks "4 raiders"
-    And the raiders are placed at (1,5)
+    And the raiders are placed at (14,5)
     And the riflemen are placed at (0,5)
     When the riflemen strike at (14,5)
     Then the strike is rejected with NotAdjacent

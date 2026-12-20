@@ -845,10 +845,16 @@ async fn exact_reject(w: &mut GameWorld, action: String, want: String) {
     let got = match action.as_str() {
         "move" => format!("{:?}", w.last.as_ref().unwrap().as_ref().unwrap_err()),
         "walk" | "shoot" | "strike" => {
-            format!("{:?}", w.battle_last.as_ref().unwrap().as_ref().unwrap_err())
+            format!(
+                "{:?}",
+                w.battle_last.as_ref().unwrap().as_ref().unwrap_err()
+            )
         }
         "build" => format!("{:?}", w.last_build.as_ref().unwrap().as_ref().unwrap_err()),
-        "recruit" => format!("{:?}", w.last_recruit.as_ref().unwrap().as_ref().unwrap_err()),
+        "recruit" => format!(
+            "{:?}",
+            w.last_recruit.as_ref().unwrap().as_ref().unwrap_err()
+        ),
         other => panic!("no such action {other}"),
     };
     assert_eq!(got, want, "wrong reject for {action}");
@@ -856,12 +862,11 @@ async fn exact_reject(w: &mut GameWorld, action: String, want: String) {
 
 #[when(regex = r#"a blocked tile is attempted at \((\d+),(\d+)\)"#)]
 async fn out_of_bounds_tile(w: &mut GameWorld, x: u8, y: u8) {
-    w.last_build = Some(
-        w.game
-            .as_mut()
-            .unwrap()
-            .place_terrain(x, y, rustlands_core::game::Terrain::Blocked),
-    );
+    w.last_build = Some(w.game.as_mut().unwrap().place_terrain(
+        x,
+        y,
+        rustlands_core::game::Terrain::Blocked,
+    ));
 }
 
 #[then(regex = r#"the placement is rejected with ([A-Za-z]+)"#)]
