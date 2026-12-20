@@ -12,7 +12,7 @@ Feature: Ranged fire, wait and defend
     And the archers are placed at (1,5)
     And the raiders are placed at (2,5)
     When the archers try to shoot at (2,5)
-    Then the shoot is rejected
+    Then the shoot is rejected with MustMelee
 
   Scenario: Defend expires after the stack's next real action
     Given a battle with attacker stacks "10 riflemen" and defender stacks "7 raiders"
