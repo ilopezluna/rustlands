@@ -494,6 +494,10 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
       : "town_village_hall";
     want.town.add(`${k}:img`);
     want.town.add(`${k}:txt`);
+    // Owner change: recreate the sprite so it re-tints (tier-only changes still
+    // swap the texture in place inside ensureSprite).
+    const preMain = scene.children.getByName(`${k}:img`) as MapSprite | null;
+    if (preMain && preMain.getData("owner") !== t.owner) preMain.destroy();
     ensureSprite(
       scene,
       `${k}:img`,
@@ -503,7 +507,7 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
       0x8a6a2b,
       TILE - 4,
       t.owner === 1 ? 0xffe2a8 : 0xaad8ff,
-    );
+    ).setData("owner", t.owner);
     if (t.buildings.includes("barracks")) {
       want.town.add(`${k}:badge:barracks`);
       ensureSprite(scene, `${k}:badge:barracks`, tx + TILE - 9, ty + TILE - 9, "town_barracks", 0x8a6a2b, 14);
@@ -541,12 +545,18 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
       p.id === 1 ? 0xffd27a : 0x9dd3ff,
     );
     const txt = ensureText(scene, `${k}:txt`, c.x - 10, c.y - 6, `${total}`, "#111", 10);
-    if (pre && (img.x !== c.x || img.y !== c.y)) {
-      // Slide to the authoritative tile instead of teleporting; the newest
-      // snapshot always wins, so a retween simply restarts from here.
-      scene.tweens.killTweensOf([img, txt]);
-      scene.tweens.add({ targets: img, x: c.x, y: c.y, duration: MOVE_TWEEN_MS, ease: "Sine.easeInOut" });
-      scene.tweens.add({ targets: txt, x: c.x - 10, y: c.y - 6, duration: MOVE_TWEEN_MS, ease: "Sine.easeInOut" });
+    const targetKey = `${c.x},${c.y}`;
+    if (pre) {
+      // Retween only when the destination CHANGED: repeated snapshots agreeing
+      // with the tween's target must not restart it (the hero finishes moving).
+      if (img.getData("mto") !== targetKey) {
+        img.setData("mto", targetKey);
+        scene.tweens.killTweensOf([img, txt]);
+        scene.tweens.add({ targets: img, x: c.x, y: c.y, duration: MOVE_TWEEN_MS, ease: "Sine.easeInOut" });
+        scene.tweens.add({ targets: txt, x: c.x - 10, y: c.y - 6, duration: MOVE_TWEEN_MS, ease: "Sine.easeInOut" });
+      }
+    } else {
+      img.setData("mto", targetKey);
     }
   }
 
