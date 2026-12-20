@@ -824,8 +824,16 @@ async fn view_terrain_counts(w: &mut GameWorld, rough: usize, blocked: usize) {
         .terrain
         .clone()
         .expect("terrain in the view");
-    assert_eq!(terrain.matches('=').count(), rough, "rough tiles in the view");
-    assert_eq!(terrain.matches('x').count(), blocked, "blocked tiles in the view");
+    assert_eq!(
+        terrain.matches('=').count(),
+        rough,
+        "rough tiles in the view"
+    );
+    assert_eq!(
+        terrain.matches('x').count(),
+        blocked,
+        "blocked tiles in the view"
+    );
 }
 
 #[tokio::main]

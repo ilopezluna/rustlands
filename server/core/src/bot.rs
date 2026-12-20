@@ -47,6 +47,7 @@ pub fn play_turn(m: &mut Match, player: u8) -> Vec<Event> {
 /// has nothing left for this turn.
 fn next_intent(m: &Match, player: u8) -> Option<Intent> {
     let (name, from, mp) = bot_hero(m, player)?;
+    let cost_of = |p: Pos| m.step_cost(p);
     let blocked = blocked_for(m, player, from);
 
     let mut candidates: Vec<((usize, u8, u8), Pos)> = vec![];
@@ -62,13 +63,14 @@ fn next_intent(m: &Match, player: u8) -> Option<Intent> {
         {
             continue;
         }
-        let Some(path) = crate::game::shortest_path(from, pile.pos, &blocked) else {
+        let Some((cost, path)) = crate::game::shortest_path(from, pile.pos, &blocked, &cost_of)
+        else {
             continue;
         };
-        if path.len() > mp || !route_is_clean(m, player, &path) {
+        if cost > mp as u32 || !route_is_clean(m, player, &path) {
             continue;
         }
-        candidates.push(((path.len(), pile.pos.x, pile.pos.y), pile.pos));
+        candidates.push(((cost as usize, pile.pos.x, pile.pos.y), pile.pos));
     }
     if candidates.is_empty() {
         for n in &m.neutrals {
@@ -76,13 +78,14 @@ fn next_intent(m: &Match, player: u8) -> Option<Intent> {
             if !wins_against(m, player, &defender) {
                 continue;
             }
-            let Some(path) = crate::game::shortest_path(from, n.pos, &blocked) else {
+            let Some((cost, path)) = crate::game::shortest_path(from, n.pos, &blocked, &cost_of)
+            else {
                 continue;
             };
-            if path.len() > mp || !route_is_clean(m, player, &path) {
+            if cost > mp as u32 || !route_is_clean(m, player, &path) {
                 continue;
             }
-            candidates.push(((path.len(), n.pos.x, n.pos.y), n.pos));
+            candidates.push(((cost as usize, n.pos.x, n.pos.y), n.pos));
         }
         for e in &m.players {
             let Some(defender) = e.hero.as_ref().filter(|h| h.owner != player) else {
@@ -93,13 +96,18 @@ fn next_intent(m: &Match, player: u8) -> Option<Intent> {
             if !wins_against(m, player, &stacks) {
                 continue;
             }
-            let Some(path) = crate::game::shortest_path(from, defender.pos, &blocked) else {
+            let Some((cost, path)) =
+                crate::game::shortest_path(from, defender.pos, &blocked, &cost_of)
+            else {
                 continue;
             };
-            if path.len() > mp || !route_is_clean(m, player, &path) {
+            if cost > mp as u32 || !route_is_clean(m, player, &path) {
                 continue;
             }
-            candidates.push(((path.len(), defender.pos.x, defender.pos.y), defender.pos));
+            candidates.push((
+                (cost as usize, defender.pos.x, defender.pos.y),
+                defender.pos,
+            ));
         }
     }
 

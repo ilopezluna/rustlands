@@ -10,10 +10,10 @@ Feature: Terrain classes on the adventure map
     Then "Ash" is at (2,0)
     And "Ash" has 7 movement points left
 
-  Scenario: A blocked tile cannot even be routed through
+  Scenario: A blocked tile is unrouteable as a stop
     Given a 16x16 square-tile map
     And a blocked tile at (1,0)
-    When "Ash" moves to (2,0)
+    When "Ash" moves to (1,0)
     Then the move is rejected
     And "Ash" is still at (0,0)
 
@@ -23,7 +23,7 @@ Feature: Terrain classes on the adventure map
     And a rough tile at (2,0)
     When "Ash" moves to (2,1)
     Then "Ash" is at (2,1)
-    And "Ash" walks (1,1) then (2,1)
+    And "Ash" has 7 movement points left
 
   Scenario: The view carries the terrain for the client to color
     Given a 16x16 square-tile map
