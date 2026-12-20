@@ -210,17 +210,25 @@ const SPRITE_KEYS = [
   "unit_raiders",
   "unit_riflemen",
   "unit_archers",
+  "unit_wolves",
 ] as const;
 type SpriteKey = (typeof SPRITE_KEYS)[number];
 
-function sprite(scene: Phaser.Scene, key: SpriteKey, cx: number, cy: number, fallbackColor: number, size = 26): void {
+function sprite(
+  scene: Phaser.Scene,
+  key: SpriteKey,
+  cx: number,
+  cy: number,
+  fallbackColor: number,
+  bg: Phaser.GameObjects.Graphics,
+  size = 26,
+  tint = 0xffffff,
+): void {
   if (scene.textures.exists(key)) {
-    const img = scene.add.image(cx, cy, key).setDisplaySize(size, size);
-    img.setOrigin(0.5, 0.5);
+    scene.add.image(cx, cy, key).setDisplaySize(size, size).setOrigin(0.5, 0.5).setTint(tint);
   } else {
-    const g = scene.add.graphics();
-    g.fillStyle(fallbackColor, 1);
-    g.fillRect(cx - size / 2, cy - size / 2, size, size);
+    bg.fillStyle(fallbackColor, 1);
+    bg.fillRect(cx - size / 2, cy - size / 2, size, size);
   }
 }
 
@@ -261,14 +269,31 @@ class GameScene extends Phaser.Scene {
     super("game");
   }
 
-  preload(): void {
+  // Sprite loading is ASYNC and never blocks the scene boot (a hung sprite
+  // host would otherwise stall create() forever): <img> with an 8s abort,
+  // each texture added when it lands and the scene re-rendered.
+  kickSpriteLoad(): void {
     for (const key of SPRITE_KEYS) {
-      this.load.image(key, `sprites/${key}.png`);
+      const img = new Image();
+      img.onload = () => {
+        if (!this.textures.exists(key)) this.textures.addImage(key, img);
+        render();
+      };
+      img.onerror = () => {
+        /* the procedural fallback shapes stay in place */
+      };
+      const drop = setTimeout(() => {
+        img.onload = null;
+        img.src = "";
+      }, 8000);
+      img.addEventListener("load", () => clearTimeout(drop), { once: true });
+      img.src = `sprites/${key}.png`;
     }
   }
 
   create(): void {
     state.scene = this;
+    this.kickSpriteLoad();
     this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => {
       const b = state.battle;
       if (!b) {
@@ -317,8 +342,11 @@ function drawMap(): void {
   const v = state.view;
   if (!scene || !v) return;
   scene.children.removeAll();
-  const g = scene.add.graphics();
-  g.fillStyle(COL.grid, 1);
+  // bg (depth 0) carries the fills and sprite-fallback shapes; line (depth 5)
+  // carries the overlays so sprites never hide rings or health strips.
+  const bg = scene.add.graphics();
+  const line = scene.add.graphics();
+  line.setDepth(5);
   // Terrain: '.' clear, '=' rough, 'x' blocked (row-major x-then-y, index x*MAP+y).
   const terrain = v.terrain ?? "";
   for (let x = 0; x < MAP; x++) {
@@ -328,52 +356,71 @@ function drawMap(): void {
         mark === "x" ? "terrain_blocked" : mark === "=" ? "terrain_rough" : "terrain_clear";
       const cx = x * TILE + TILE / 2;
       const cy = y * TILE + TILE / 2;
-      if (key) sprite(scene, key, cx, cy, COL.grid, TILE);
-      else g.fillRect(x * TILE + 1, y * TILE + 1, TILE - 2, TILE - 2);
+      if (key)
+        sprite(
+          scene,
+          key,
+          cx,
+          cy,
+          mark === "x" ? 0x0c0c0c : mark === "=" ? 0x3f3323 : COL.grid,
+          bg,
+          TILE,
+        );
+      else bg.fillRect(x * TILE + 1, y * TILE + 1, TILE - 2, TILE - 2);
     }
   }
   for (const pile of v.piles) {
     const cx = pile.pos.x * TILE + TILE / 2;
     const cy = pile.pos.y * TILE + TILE / 2;
     const key: SpriteKey = pile.resource === "scrap" ? "pile_scrap" : pile.resource === "cells" ? "pile_cells" : "pile_components";
-    sprite(scene, key, cx, cy, COL.pile, 20);
-    scene.add.text(cx + 10, cy - 6, `${pile.amount}`, { color: "#6ee7a8", fontSize: "9px" });
+    sprite(scene, key, cx, cy, COL.pile, bg, 20);
+    scene.add
+      .text(cx + 10, cy - 6, `${pile.amount}`, { color: "#6ee7a8", fontSize: "9px" })
+      .setDepth(6);
   }
   for (const stack of v.neutrals) {
     const cx = stack.pos.x * TILE + TILE / 2;
     const cy = stack.pos.y * TILE + TILE / 2;
-    sprite(scene, "unit_raiders", cx, cy, COL.stack, 22);
-    scene.add.text(cx + 11, cy - 6, `${stack.count}`, { color: "#f87171", fontSize: "9px" });
+    sprite(scene, "unit_raiders", cx, cy, COL.stack, bg, 22);
+    scene.add
+      .text(cx + 11, cy - 6, `${stack.count}`, { color: "#f87171", fontSize: "9px" })
+      .setDepth(6);
   }
   for (const t of v.towns) {
     const tx = t.pos.x * TILE + 3;
     const ty = t.pos.y * TILE + 3;
     // The town tile mirrors the strongest built hall (village_hall is the
-    // seeded default, so an empty buildings list still has a sprite).
+    // seeded default, so an empty buildings list still has a sprite), tinted
+    // by owner; smaller built facilities show as corner badges.
     const key: SpriteKey = t.buildings.includes("capital")
       ? "town_capital"
       : t.buildings.includes("town_hall")
       ? "town_town_hall"
       : "town_village_hall";
-    if (scene.textures.exists(key)) {
-      sprite(scene, key, tx + TILE / 2 - 3, ty + TILE / 2 - 3, 0x8a6a2b, TILE - 4);
-    } else {
-      g.fillStyle(t.owner === 1 ? 0x8a6a2b : 0x2b6a8a, 1);
-      g.fillRect(tx, ty, TILE - 6, TILE - 6);
+    sprite(scene, key, tx + TILE / 2 - 3, ty + TILE / 2 - 3, 0x8a6a2b, bg, TILE - 4, t.owner === 1 ? 0xffe2a8 : 0xaad8ff);
+    if (t.buildings.includes("barracks")) {
+      sprite(scene, "town_barracks", tx + TILE - 9, ty + TILE - 9, 0x8a6a2b, bg, 14, 0xffffff);
     }
-    g.lineStyle(2, v.current_player === t.owner ? 0xffffff : 0x333333, 1);
-    g.strokeRect(tx, ty, TILE - 6, TILE - 6);
-    scene.add.text(tx + 3, ty + 1, `${t.garrison.reduce((n, s) => n + s.count, 0)}`, { color: "#eee", fontSize: "10px" });
+    if (t.buildings.includes("archery_range")) {
+      sprite(scene, "town_archery_range", tx + TILE - 23, ty + TILE - 9, 0x8a6a2b, bg, 14, 0xffffff);
+    }
+    line.lineStyle(2, v.current_player === t.owner ? 0xffffff : 0x333333, 1);
+    line.strokeRect(tx, ty, TILE - 6, TILE - 6);
+    scene.add
+      .text(tx + 3, ty + 1, `${t.garrison.reduce((n, s) => n + s.count, 0)}`, { color: "#eee", fontSize: "10px" })
+      .setDepth(6);
   }
   for (const p of v.players) {
     if (!p.hero) continue;
     const cx = p.hero.pos.x * TILE + TILE / 2;
     const cy = p.hero.pos.y * TILE + TILE / 2;
-    sprite(scene, "unit_riflemen", cx, cy, p.id === 1 ? COL.p1 : COL.p2, 24);
-    g.lineStyle(2, v.current_player === p.id ? 0xffffff : 0x555555, 1);
-    g.strokeCircle(cx, cy, 13);
+    sprite(scene, "unit_riflemen", cx, cy, p.id === 1 ? COL.p1 : COL.p2, bg, 24, p.id === 1 ? 0xffd27a : 0x9dd3ff);
+    line.lineStyle(2, v.current_player === p.id ? 0xffffff : 0x555555, 1);
+    line.strokeCircle(cx, cy, 13);
     const total = p.hero.army.reduce((n, s) => n + s.count, 0);
-    scene.add.text(cx - 10, cy - 6, `${total}`, { color: "#111", fontSize: "10px" });
+    scene.add
+      .text(cx - 10, cy - 6, `${total}`, { color: "#111", fontSize: "10px" })
+      .setDepth(6);
   }
 }
 
@@ -382,13 +429,15 @@ function drawBattle(): void {
   const b = state.battle;
   if (!scene || !b) return;
   scene.children.removeAll();
-  const g = scene.add.graphics();
-  g.fillStyle(0x181818, 1);
-  g.fillRect(0, 0, B_COLS * TILE + TILE, B_ROWS * ROWH + 30);
+  const bg = scene.add.graphics();
+  const line = scene.add.graphics();
+  line.setDepth(5);
+  bg.fillStyle(0x181818, 1);
+  bg.fillRect(0, 0, B_COLS * TILE + TILE, B_ROWS * ROWH + 30);
   for (let row = 0; row < B_ROWS; row++) {
     for (let col = 0; col < B_COLS; col++) {
       const c = hexCenter(col, row);
-      drawHex(g, c.x, c.y);
+      drawHex(bg, c.x, c.y);
     }
   }
   for (const s of b.stacks) {
@@ -396,20 +445,30 @@ function drawBattle(): void {
     const mine = s.side === b.your_side;
     const color = mine ? COL.p1 : COL.p2;
     if (s.kind === b.acting) {
-      g.lineStyle(3, 0xffffff, 1);
-      g.strokeCircle(c.x, c.y, 17);
+      line.lineStyle(3, 0xffffff, 1);
+      line.strokeCircle(c.x, c.y, 17);
     }
     const key: SpriteKey | null =
-      s.kind === "raiders" ? "unit_raiders" : s.kind === "archers" ? "unit_archers" : s.kind === "riflemen" ? "unit_riflemen" : null;
-    if (key) sprite(scene, key, c.x, c.y, color, 22);
+      s.kind === "raiders"
+        ? "unit_raiders"
+        : s.kind === "archers"
+        ? "unit_archers"
+        : s.kind === "riflemen"
+        ? "unit_riflemen"
+        : s.kind === "wolves"
+        ? "unit_wolves"
+        : null;
+    if (key) sprite(scene, key, c.x, c.y, color, bg, 22, mine ? 0xffd27a : 0x9dd3ff);
     else {
-      g.fillStyle(color, 1);
-      g.fillCircle(c.x, c.y, 13);
+      bg.fillStyle(color, 1);
+      bg.fillCircle(c.x, c.y, 13);
     }
-    g.lineStyle(2, s.defending ? 0x8ac5ff : mine ? 0xffd27a : 0x111111, 1);
-    g.strokeCircle(c.x, c.y, 13);
-    scene.add.text(c.x - (s.count > 9 ? 8 : 4), c.y - 6, `${s.count}`, { color: "#111", fontSize: "10px" });
-    if (s.ranged) scene.add.text(c.x - 2, c.y - 16, "→", { color: "#eee", fontSize: "8px" });
+    line.lineStyle(2, s.defending ? 0x8ac5ff : mine ? 0xffd27a : 0x111111, 1);
+    line.strokeCircle(c.x, c.y, 13);
+    scene.add
+      .text(c.x - (s.count > 9 ? 8 : 4), c.y - 6, `${s.count}`, { color: "#111", fontSize: "10px" })
+      .setDepth(6);
+    if (s.ranged) scene.add.text(c.x - 2, c.y - 16, "→", { color: "#eee", fontSize: "8px" }).setDepth(6);
     // Hit-point strip through the lower circle half: 16px wide, 3px tall,
     // scaled by the stack's OWN deployment pool, one pixel min while alive
     // (per the #36 review: recomputing by the battle's biggest stack always
@@ -418,10 +477,10 @@ function drawBattle(): void {
     if ((s.hp ?? 0) > 0) {
       const scale = (s.hp_max && s.hp_max > 0 ? s.hp_max : s.hp) ?? 1;
       const w = Math.min(16, Math.max(1, Math.round((16 * (s.hp ?? 0)) / scale)));
-      g.fillStyle(0x111111, 1);
-      g.fillRect(c.x - 8, c.y + 5, 16, 3);
-      g.fillStyle(0x6ee7a8, 1);
-      g.fillRect(c.x - 8, c.y + 5, w, 3);
+      bg.fillStyle(0x111111, 1);
+      bg.fillRect(c.x - 8, c.y + 5, 16, 3);
+      bg.fillStyle(0x6ee7a8, 1);
+      bg.fillRect(c.x - 8, c.y + 5, w, 3);
     }
   }
 }
@@ -451,8 +510,10 @@ function render(): void {
   (window as unknown as { RL: unknown }).RL = {
     view: state.view,
     battle: state.battle,
-    // Debug handle: lets probes send on the live socket.
-    ws: state.ws,
+    // Live handles survive reconnects (a rendered snapshot is not required).
+    get ws() {
+      return state.ws;
+    },
   };
 }
 

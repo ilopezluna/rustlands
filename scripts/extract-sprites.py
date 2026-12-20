@@ -15,12 +15,30 @@ Runs offline once the zips are present; every output sprite is 32x32
 """
 from pathlib import Path
 
-from PIL import Image
+import os
 
-RPG_SHEET = "/tmp/rpgpack/Spritesheet/roguelikeSheet_transparent.png"
-TINY_DIR = "/tmp/townt/Tiles"
-MICRO_DIR = "/tmp/micro/Tiles/Colored"
+try:
+    from PIL import Image
+except ImportError as exc:  # pragma: no cover - dependency guidance
+    raise SystemExit(
+        "extract-sprites.py needs Pillow: python3 -m pip install pillow"
+    ) from exc
+
+# Paths can be overridden (e.g. packs unpacked elsewhere):
+#   RUSTLANDS_RPG_SHEET, RUSTLANDS_TINY_TILES, RUSTLANDS_MICRO_TILES
+RPG_SHEET = os.environ.get(
+    "RUSTLANDS_RPG_SHEET", "/tmp/rpgpack/Spritesheet/roguelikeSheet_transparent.png"
+)
+TINY_DIR = os.environ.get("RUSTLANDS_TINY_TILES", "/tmp/townt/Tiles")
+MICRO_DIR = os.environ.get("RUSTLANDS_MICRO_TILES", "/tmp/micro/Tiles/Colored")
 OUT = Path("client/public/sprites")
+
+try:
+    from PIL import Image
+except ImportError as exc:  # pragma: no cover - dependency guidance
+    raise SystemExit(
+        "extract-sprites.py needs Pillow: python3 -m pip install pillow"
+    ) from exc
 
 # (file, [(key, (col, row) or tile-number, scale)]) — 17px pitch on the RPG sheet.
 RPG = [
@@ -33,7 +51,7 @@ RPG = [
 # The two tents are 2x2 tiles on the sheet: key → the union's top-left tile.
 RPG_2X2 = {"town_barracks": (46, 10), "town_village_hall": (48, 10)}
 TINY = {"town_town_hall": 90, "town_capital": 91, "town_archery_range": 95, "terrain_blocked": 97}
-MICRO = {"unit_raiders": 9, "unit_riflemen": 10, "unit_archers": 7}
+MICRO = {"unit_raiders": 9, "unit_riflemen": 10, "unit_archers": 7, "unit_wolves": 21}
 
 
 def main() -> None:
