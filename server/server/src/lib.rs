@@ -305,6 +305,9 @@ fn handle_town(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<En
 /// Battle intents: only the side owning the acting stack may act; when the
 /// battle is against a neutral stack, the server greedily plays its turns.
 fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<Envelope> {
+    if lm.game.winner.is_some() {
+        return Some(error("GameOver"));
+    }
     if lm
         .battle
         .as_ref()

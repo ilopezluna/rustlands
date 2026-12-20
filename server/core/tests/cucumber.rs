@@ -895,6 +895,28 @@ async fn garrison_holds_string(w: &mut GameWorld, player: u8, expected: String) 
     assert_eq!(got, expected, "the garrison contents differ");
 }
 
+// --- T43 endings over the wire ---
+
+#[when(regex = r#"the aftermath slays player (\d+)'s hero"#)]
+async fn aftermath_slays(w: &mut GameWorld, player: u8) {
+    let game = w.game.as_mut().unwrap();
+    w.last = Some(Ok(game.kill_hero(player)));
+}
+
+#[then(regex = r#"the match is over with player (\d+) the winner"#)]
+async fn match_winner(w: &mut GameWorld, player: u8) {
+    assert_eq!(w.game.as_ref().unwrap().winner, Some(player));
+}
+
+#[then(regex = r#"then player (\d+) is eliminated"#)]
+async fn eliminated_check(w: &mut GameWorld, player: u8) {
+    let game = w.game.as_ref().unwrap();
+    let p = game.players.iter().find(|p| p.id == player).unwrap();
+    assert!(!p.alive, "an eliminated player must not be alive");
+    // The hero and every board trace of the loser go with the match's end.
+    assert!(p.hero.is_none(), "an eliminated player must have no hero");
+}
+
 #[tokio::main]
 async fn main() {
     GameWorld::cucumber()

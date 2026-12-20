@@ -328,6 +328,23 @@ async fn battle_started(w: &mut WSWorld) {
     );
 }
 
+#[then("the defending side fields an army, not neutrals")]
+async fn defender_is_an_army(w: &mut WSWorld) {
+    let bv = w.battle_view.as_ref().expect("no battle view captured");
+    let kinds: Vec<&str> = bv
+        .stacks
+        .iter()
+        .filter(|s| s.side == 1 && s.count > 0)
+        .map(|s| s.kind.as_str())
+        .collect();
+    for want in ["riflemen", "archers"] {
+        assert!(
+            kinds.contains(&want),
+            "the defending side must field the bot's {want}"
+        );
+    }
+}
+
 #[when("player 1 quick-resolves the battle")]
 async fn quick_resolve(w: &mut WSWorld) {
     let creator = w.creator.as_ref().unwrap();
@@ -583,6 +600,120 @@ async fn join_rejected(w: &mut WSWorld) {
         w.last_join_error,
         "the bot's seat was handed to a live client"
     );
+}
+
+// --- T43 endings over the wire ---
+
+#[when(regex = r#"another client tries to join the match "([^"]+?)""#)]
+async fn joins_named_match(w: &mut WSWorld, match_id: String) {
+    let joiner = connect_party(w).await;
+    joiner.send(&Payload::Join { match_id }).await;
+    // The transport must ANSWER the rejection; silence is a failure, not a pass.
+    w.last_join_error = matches!(
+        joiner.recv(Duration::from_secs(2)).await,
+        Some(Payload::Error { .. })
+    );
+}
+
+/// A battle action sent where no battle runs: the error is the expectation.
+#[when(regex = r#"player (\d+) attempts a battle (\w+)"#)]
+async fn attempts_battle_action(w: &mut WSWorld, player: u8, action: String) {
+    let party = party_of(player, &w.creator, &w.joiner);
+    let payload = match action.as_str() {
+        "move" => Payload::BattleMove {
+            dest: rustlands_core::battle::Hex { col: 2, row: 4 },
+        },
+        other => panic!("unlisted battle attempt {other}"),
+    };
+    party.send(&payload).await;
+    w.last_error = None;
+    for _ in 0..4 {
+        match party.recv(Duration::from_secs(2)).await {
+            Some(Payload::Error { reason, .. }) => {
+                w.last_error = Some(reason);
+                return;
+            }
+            Some(_) => {}
+            None => break,
+        }
+    }
+}
+
+#[then(regex = r#"the action is rejected with "([^"]+?)""#)]
+async fn action_rejected_with(w: &mut WSWorld, want: String) {
+    let got = w
+        .last_error
+        .as_ref()
+        .expect("no error answered the action")
+        .clone();
+    assert_eq!(got, want, "the transport answered something else");
+}
+
+#[then(regex = r#"the game is over with player (\d+) the winner"#)]
+async fn wire_game_over(w: &mut WSWorld, player: u8) {
+    let v = w
+        .last_view
+        .as_ref()
+        .expect("the match never sent its final snapshot");
+    assert_eq!(
+        v.winner,
+        Some(player),
+        "the match ended with the wrong winner"
+    );
+}
+
+#[when("further actions are attempted after the game ended")]
+async fn act_after_game_over(w: &mut WSWorld) {
+    let party = party_of(1, &w.creator, &w.joiner);
+    party.send(&Payload::EndTurn).await;
+    w.last_error = None;
+    for _ in 0..3 {
+        match party.recv(Duration::from_secs(2)).await {
+            Some(Payload::Error { reason, .. }) => {
+                w.last_error = Some(reason);
+                return;
+            }
+            Some(_) => {}
+            None => break,
+        }
+    }
+}
+
+#[when("the first player disconnects")]
+async fn first_player_disconnects(w: &mut WSWorld) {
+    // Dropping the party closes the socket; the server removes its
+    // connection and the sweeper keeps serving player 2.
+    w.creator = None;
+}
+
+#[then("the remaining player receives the sweeper's turn advance")]
+async fn sweeper_serves_survivor(w: &mut WSWorld) {
+    let joiner = w.joiner.as_mut().expect("player 2 still connected");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    // One-second turns: several sweeps must happen in the window, so the
+    // advance to player 2 cannot be a queued pre-disconnect snapshot.
+    let mut seen_other_turn = false;
+    let mut seen_p2 = false;
+    loop {
+        match tokio::time::timeout_at(deadline, joiner.recv(Duration::from_secs(2))).await {
+            Ok(Some(Payload::Snapshot { view, .. })) => {
+                if view.current_player == 2 {
+                    seen_p2 = true;
+                } else {
+                    seen_other_turn = true;
+                }
+                if seen_p2 && seen_other_turn {
+                    return; // the sweeper handed the turn over and kept cycling
+                }
+            }
+            Ok(Some(_)) => continue,
+            Ok(None) | Err(_) => {
+                panic!(
+                    "no sweeper snapshot reached the surviving player (p2={seen_p2}, other={seen_other_turn})"
+                );
+            }
+        }
+    }
 }
 
 /// battle-actions-over-wire.feature: one action, one drained inbox; the LAST
