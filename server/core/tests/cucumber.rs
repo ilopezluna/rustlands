@@ -798,7 +798,8 @@ async fn rough_tile(w: &mut GameWorld, x: u8, y: u8) {
     w.game
         .as_mut()
         .unwrap()
-        .place_terrain(x, y, rustlands_core::game::Terrain::Rough);
+        .place_terrain(x, y, rustlands_core::game::Terrain::Rough)
+        .expect("in-bounds terrain");
 }
 
 #[given(regex = r#"a blocked tile at \((\d+),(\d+)\)"#)]
@@ -806,7 +807,8 @@ async fn blocked_tile(w: &mut GameWorld, x: u8, y: u8) {
     w.game
         .as_mut()
         .unwrap()
-        .place_terrain(x, y, rustlands_core::game::Terrain::Blocked);
+        .place_terrain(x, y, rustlands_core::game::Terrain::Blocked)
+        .expect("in-bounds terrain");
 }
 
 #[when("the view for player 1 is built")]

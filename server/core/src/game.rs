@@ -221,6 +221,8 @@ pub enum Reject {
     NoPath,
     EnemyTown,
     NotEnoughMovement,
+    /// A coordinate outside the map grid (#39 review).
+    OutOfBounds,
     UnknownBuilding,
     AlreadyBuilt,
     MissingPrerequisite,
@@ -295,7 +297,8 @@ pub struct MatchView {
     pub current_player: u8,
     pub turn_seconds: u16,
     pub winner: Option<u8>,
-    /// The adventure terrain, row-major: '.', '=' (rough), 'x' (blocked).
+    /// The adventure terrain, x-major (index x * MAP_SIZE + y):
+    /// '.', '=' (rough), 'x' (blocked).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terrain: Option<String>,
     pub players: Vec<PlayerView>,
@@ -457,17 +460,34 @@ impl Match {
     }
 
     /// Places a tile class; a single class per tile (issue #39).
-    pub fn place_terrain(&mut self, x: u8, y: u8, class: Terrain) {
+    pub fn place_terrain(&mut self, x: u8, y: u8, class: Terrain) -> Result<(), Reject> {
+        if x >= MAP_SIZE || y >= MAP_SIZE {
+            return Err(Reject::OutOfBounds);
+        }
         self.terrain[x as usize][y as usize] = class;
+        Ok(())
     }
 
     /// The movement points one step onto this tile costs (Clear 1, Rough 2).
     pub fn step_cost(&self, pos: Pos) -> Option<u16> {
+        if pos.x >= MAP_SIZE || pos.y >= MAP_SIZE {
+            return None;
+        }
         match self.terrain[pos.x as usize][pos.y as usize] {
             Terrain::Clear => Some(1),
             Terrain::Rough => Some(2),
             Terrain::Blocked => None,
         }
+    }
+
+    /// Whether standing on `pos` opens a battle (a neutral or an enemy hero).
+    fn hosts_encounter(&self, pos: Pos) -> bool {
+        self.neutrals.iter().any(|n| n.pos == pos)
+            || self
+                .players
+                .iter()
+                .filter_map(|p| p.hero.as_ref())
+                .any(|h| h.pos == pos)
     }
 
     pub fn current_player(&self) -> u8 {
@@ -657,7 +677,17 @@ impl Match {
         }
         let (path_cost, path) =
             shortest_path(from, dest, &blocked, &|p| self.step_cost(p)).ok_or(Reject::NoPath)?;
-        if path_cost > u32::from(mp) {
+        // An arrival that opens a battle only pays for the APPROACH: the
+        // encounter tile's own cost is charged when the walk stops there
+        // (and the win keeps it, issue #39 review).
+        let gate = match path.last().copied() {
+            Some(last) if self.hosts_encounter(last) => {
+                let last_cost = self.step_cost(last).unwrap_or(0);
+                path_cost as u64 - u64::from(last_cost)
+            }
+            _ => path_cost as u64,
+        };
+        if gate > u64::from(mp) {
             return Err(Reject::NotEnoughMovement);
         }
 
@@ -670,7 +700,7 @@ impl Match {
             // (the transport builds it). The steps walked until the defender count:
             // they are deducted from the hero's movement points now.
             if self.neutrals.iter().any(|n| n.pos == to) {
-                self.hero_mut(name).movement_points = mp - spent.min(u32::from(mp)) as u16;
+                self.hero_mut(name).movement_points = mp - spent as u16;
                 events.push(Event::EncounterPending {
                     pos: to,
                     kind: EncounterKind::NeutralStack,
@@ -684,7 +714,7 @@ impl Match {
                 .find(|h| h.pos == to)
                 .map(|h| h.owner);
             if defender.is_some() && defender != Some(owner) {
-                self.hero_mut(name).movement_points = mp - spent.min(u32::from(mp)) as u16;
+                self.hero_mut(name).movement_points = mp - spent as u16;
                 events.push(Event::EncounterPending {
                     pos: to,
                     kind: EncounterKind::EnemyHero,
@@ -1015,10 +1045,14 @@ pub(crate) fn shortest_path(
     }
     let mut dist: [[u32; 16]; 16] = [[u32::MAX; 16]; 16];
     let mut prev: [[Option<Pos>; 16]; 16] = [[None; 16]; 16];
+    // Equal-cost ties pop in the former BFS (FIFO) order: the discovery
+    // sequence rides in the heap key.
+    let mut discovered: u32 = 0;
     let mut heap = std::collections::BinaryHeap::new();
     dist[from.x as usize][from.y as usize] = 0;
-    heap.push(std::cmp::Reverse((0u32, from.y, from.x)));
-    while let Some(std::cmp::Reverse((d, y, x))) = heap.pop() {
+    discovered += 1;
+    heap.push(std::cmp::Reverse((0u32, discovered - 1, from.x, from.y)));
+    while let Some(std::cmp::Reverse((d, _s, x, y))) = heap.pop() {
         if d > dist[x as usize][y as usize] {
             continue; // stale entry
         }
@@ -1046,8 +1080,8 @@ pub(crate) fn shortest_path(
             if nd < dist[nx as usize][ny as usize] {
                 dist[nx as usize][ny as usize] = nd;
                 prev[nx as usize][ny as usize] = Some(p);
-                let (uy, ux) = (ny as u8, nx as u8);
-                heap.push(std::cmp::Reverse((nd, uy, ux)));
+                discovered += 1;
+                heap.push(std::cmp::Reverse((nd, discovered - 1, nx as u8, ny as u8)));
             }
         }
     }
