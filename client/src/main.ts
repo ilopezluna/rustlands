@@ -79,6 +79,7 @@ const state = {
   hover: null as { x: number; y: number } | null,
   impactAt: 0,
   inTown: false,
+  audioOn: true,
   townScene: null as Phaser.Scene | null,
   townCards: [] as { x: number; y: number; w: number; h: number; name: string; clickable: boolean }[],
   townButtons: [] as { x: number; y: number; unit: string; delta: number }[],
@@ -88,6 +89,47 @@ const state = {
 function log(text: string): void {
   const el = document.getElementById("log")!;
   el.textContent = `${new Date().toLocaleTimeString()} · ${text}\n${el.textContent}`;
+}
+
+// ---- sound (M8-T2): CC0/CC-BY one-shots + ambience loop, see CREDITS.md ----
+const SFX = {
+  hit: "audio/hit.ogg",
+  bell: "audio/bell.ogg",
+  blip: "audio/blip.ogg",
+  coin: "audio/coin.ogg",
+  win: "audio/win.ogg",
+  lose: "audio/lose.ogg",
+} as const;
+
+let lastHitAt = 0;
+
+function sfx(key: keyof typeof SFX, volume = 0.5): void {
+  if (!state.audioOn) return;
+  const a = new Audio(SFX[key]);
+  a.volume = volume;
+  a.play().catch(() => {}); // autoplay policy: ignored before the first user gesture
+}
+
+let ambient: HTMLAudioElement | null = null;
+
+function ambientOn(): void {
+  if (ambient) return;
+  const a = new Audio("audio/ambience.ogg");
+  a.loop = true;
+  a.volume = 0.22;
+  a.muted = !state.audioOn;
+  a.play().then(() => { ambient = a; }).catch(() => {}); // retried on the next user gesture
+}
+
+function registerAudioBtn(): void {
+  const btn = document.getElementById("audioBtn");
+  if (!btn) return;
+  btn.onclick = () => {
+    state.audioOn = !state.audioOn;
+    btn.textContent = state.audioOn ? "🔊" : "🔇";
+    if (ambient) ambient.muted = !state.audioOn;
+    else if (state.audioOn) ambientOn();
+  };
 }
 
 function send(payload: Record<string, unknown>): void {
@@ -127,9 +169,11 @@ function describe(events: Record<string, unknown>[]): string {
     switch (e.type) {
       case "combatResolved":
         out.push(`⚔ combat: ${e.attacker_won ? "hero wins" : "hero lost"}`);
+        sfx(e.attacker_won ? "win" : "lose", 0.6);
         break;
       case "pickedUp":
         out.push(`+${e.amount as number} ${String(e.resource)}`);
+        sfx("coin");
         break;
       case "playerEliminated":
         out.push(`p${Number(e.player)} eliminated`);
@@ -139,9 +183,11 @@ function describe(events: Record<string, unknown>[]): string {
         break;
       case "gameOver":
         out.push(`p${Number(e.winner)} wins!`);
+        sfx("win", 0.6);
         break;
       case "encounterPending":
         out.push("⚔ battle starts");
+        sfx("bell", 0.6);
         break;
       case "movementReset":
         out.push("new day");
@@ -396,6 +442,7 @@ function townClick(town: Phaser.Scene, wx: number, wy: number): void {
   }
   for (const c of state.townCards) {
     if (c.clickable && wx >= c.x && wx <= c.x + c.w && wy >= c.y && wy <= c.y + c.h) {
+      sfx("blip");
       send({ type: "build", building: c.name });
       return;
     }
@@ -410,6 +457,7 @@ function townClick(town: Phaser.Scene, wx: number, wy: number): void {
       return;
     }
     if (b.delta === 0 && wx >= b.x && wx <= b.x + 96 && wy >= b.y && wy <= b.y + 30) {
+      sfx("blip");
       send({ type: "recruit", unit: b.unit, count: state.recr[b.unit] || 1 });
       return;
     }
@@ -549,6 +597,11 @@ function damageFloat(scene: Phaser.Scene, x: number, y: number, text: string): v
   // values at creation, so a delayed tween would show alpha=1 early).
   const delay = floatDelay();
   const spawn = (): void => {
+    const now = Date.now();
+    if (now - lastHitAt > 120) {
+      lastHitAt = now;
+      sfx("hit", 0.4);
+    }
     const t = scene.add
       .text(x, y, text, { color: "#ff6b6b", fontSize: "13px", fontStyle: "bold" })
       .setDepth(7);
@@ -681,6 +734,7 @@ class GameScene extends Phaser.Scene {
     this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => {
       const b = state.battle;
       if (!b) {
+        ambientOn(); // first user gesture may be a map click: start the loop
         if (state.inTown) return; // the town scene owns the pointer
         const v = state.view;
         if (!v || v.winner !== null || v.current_player !== v.you) return;
@@ -1384,6 +1438,7 @@ function take(msg: WireMsg): void {
 function startMatch(create: boolean): void {
   if (state.matchId) return log("already in a match");
   if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return log("ws not open");
+  ambientOn();
   if (create) {
     const bot = (document.getElementById("botToggle") as HTMLInputElement).checked;
     state.botMatch = bot;
@@ -1425,6 +1480,7 @@ setInterval(() => {
   if (state.inTown && state.townScene) twRender(state.townScene);
 }, 500);
 
+registerAudioBtn();
 connect();
 new Phaser.Game({
   type: Phaser.AUTO,
