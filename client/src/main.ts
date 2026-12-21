@@ -77,6 +77,7 @@ const state = {
   dirtyMap: false,
   dirtyBattle: false,
   hover: null as { x: number; y: number } | null,
+  impactAt: 0,
 };
 
 function log(text: string): void {
@@ -386,19 +387,31 @@ function popAndDestroy(scene: Phaser.Scene, o: { setData(k: string, v: unknown):
 }
 
 // Rising damage float over a hex (M7-T2): pure client-side feedback derived
-// from the hp/count diff between consecutive battle snapshots.
+// from the hp/count diff between consecutive battle snapshots. The delay
+// waits out the in-flight lunge/projectile so damage lands ON impact.
+function floatDelay(): number {
+  return Math.max(0, state.impactAt - Date.now());
+}
+
 function damageFloat(scene: Phaser.Scene, x: number, y: number, text: string): void {
-  const t = scene.add
-    .text(x, y, text, { color: "#ff6b6b", fontSize: "13px", fontStyle: "bold" })
-    .setDepth(7);
-  scene.tweens.add({
-    targets: t,
-    y: y - 26,
-    alpha: 0,
-    duration: 700,
-    ease: "Sine.easeOut",
-    onComplete: () => t.destroy(),
-  });
+  // Nothing exists before the impact moment (Phaser applies tween `start`
+  // values at creation, so a delayed tween would show alpha=1 early).
+  const delay = floatDelay();
+  const spawn = (): void => {
+    const t = scene.add
+      .text(x, y, text, { color: "#ff6b6b", fontSize: "13px", fontStyle: "bold" })
+      .setDepth(7);
+    scene.tweens.add({
+      targets: t,
+      y: y - 26,
+      alpha: 0,
+      duration: 700,
+      ease: "Sine.easeOut",
+      onComplete: () => t.destroy(),
+    });
+  };
+  if (delay > 0) scene.time.delayedCall(delay, spawn);
+  else spawn();
 }
 
 // Ranged shot: a short streak crossing from the shooter to the clicked hex.
@@ -577,6 +590,7 @@ function battleClick(b: BattleView, wx: number, wy: number): void {
         const home = hexCenter(actor.pos.col, actor.pos.row);
         const tgt = hexCenter(hex.col, hex.row);
         scene.tweens.killTweensOf(img);
+        state.impactAt = Date.now() + 250;
         scene.tweens.add({
           targets: img,
           x: tgt.x,
@@ -591,7 +605,15 @@ function battleClick(b: BattleView, wx: number, wy: number): void {
       }
       send({ type: "battlestrike", target: { col: hex.col, row: hex.row } });
     } else if (actor.ranged && state.shootMode) {
-      if (scene) fireProjectile(scene, hexCenter(actor.pos.col, actor.pos.row), hexCenter(hex.col, hex.row));
+      if (scene) {
+        // A ranged stack with an adjacent enemy MUST melee — the server will
+        // reject the shot, so no projectile flies.
+        const locked = b.stacks.some(
+          (s) => s.count > 0 && s.side !== actor.side && hexDistance(s.pos, actor.pos) === 1,
+        );
+        state.impactAt = Date.now() + 280;
+        if (!locked) fireProjectile(scene, hexCenter(actor.pos.col, actor.pos.row), hexCenter(hex.col, hex.row));
+      }
       send({ type: "battleshoot", target: { col: hex.col, row: hex.row } });
     } else log("too far to strike — walk closer first (or use shoot mode)");
     return;
@@ -921,21 +943,26 @@ const battlePrev = new Map<string, { hp?: number; count: number; pos: { col: num
 
 function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
   // Diff against the previous snapshot FIRST (before battlePrev is replaced).
-  const diffs = new Map<string, { dmg: number; posChanged: boolean }>();
+  const diffs = new Map<string, { posChanged: boolean }>();
   for (const s of b.stacks) {
     const k = `bst:${s.kind}:${s.side}`;
     const prev = battlePrev.get(k);
     if (!prev) {
-      diffs.set(k, { dmg: 0, posChanged: false });
+      diffs.set(k, { posChanged: false });
       continue;
     }
-    const hpDelta =
-      prev.hp !== undefined && s.hp !== undefined ? prev.hp - s.hp : prev.count - s.count;
-    diffs.set(k, { dmg: hpDelta > 0 ? hpDelta : 0, posChanged: prev.pos.col !== s.pos.col || prev.pos.row !== s.pos.row });
+    const hpDelta = prev.hp !== undefined ? prev.hp - (s.hp ?? 0) : prev.count - s.count;
+    diffs.set(k, { posChanged: prev.pos.col !== s.pos.col || prev.pos.row !== s.pos.row });
     if (hpDelta > 0) {
       const c = hexCenter(s.pos.col, s.pos.row);
       damageFloat(scene, c.x - 10, c.y - 18, `-${hpDelta}`);
     }
+  }
+  // Stacks REMOVED outright (wiped from the view) float from their last hex.
+  for (const [k, prev] of battlePrev) {
+    if (b.stacks.some((st) => `bst:${st.kind}:${st.side}` === k)) continue;
+    const c = hexCenter(prev.pos.col, prev.pos.row);
+    damageFloat(scene, c.x - 10, c.y - 18, `-${prev.hp ?? prev.count}`);
   }
   battlePrev.clear();
   const want = new Set<string>();
