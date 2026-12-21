@@ -72,13 +72,17 @@ const state = {
   matchId: "",
   scene: null as Phaser.Scene | null,
   shootMode: false,
-  townClosed: true,
   receivedAt: 0,
   botMatch: false,
   dirtyMap: false,
   dirtyBattle: false,
   hover: null as { x: number; y: number } | null,
   impactAt: 0,
+  inTown: false,
+  townScene: null as Phaser.Scene | null,
+  townCards: [] as { x: number; y: number; w: number; h: number; name: string; clickable: boolean }[],
+  townButtons: [] as { x: number; y: number; unit: string; delta: number }[],
+  recr: {} as Record<string, number>,
 };
 
 function log(text: string): void {
@@ -226,43 +230,189 @@ function hudTopRender(): void {
   }
 }
 
-// ---- town panel (M3) ----
+// ---- town screen (M8-T1): a second scene layered over the map ----
 const TOWN_BUILDINGS = {
-  town_hall: { label: "Town Hall (300 cells/day)", cost: "500 scrap + 300 cells", need: [] },
-  capital: { label: "Capital (500 cells/day)", cost: "1000 scrap + 800 cells + 300 comp", need: ["town_hall"] },
-  barracks: { label: "Barracks (raiders 30 cells/u)", cost: "400 scrap + 200 cells", need: [] },
-  archery_range: { label: "Archery Range (archers 60 cells/u)", cost: "600 scrap + 300 cells + 100 comp", need: ["barracks"] },
-};
+  town_hall: { name: "Town Hall", cost: "500 scrap + 300 cells", need: [] },
+  capital: { name: "Capital", cost: "1000 scrap + 800 cells + 300 comp", need: ["town_hall"] },
+  barracks: { name: "Barracks", cost: "400 scrap + 200 cells", need: [] },
+  archery_range: { name: "Archery Range", cost: "600 scrap + 300 cells + 100 comp", need: ["barracks"] },
+} as const;
+const TOWN_CARDS: (keyof typeof TOWN_BUILDINGS)[] = ["town_hall", "capital", "barracks", "archery_range"];
 
-function myTown(): View["towns"][number] | null {
-  const v = state.view;
-  if (!v) return null;
-  return v.towns.find((t) => t.owner === v.you) ?? null;
+class TownScene extends Phaser.Scene {
+  constructor() {
+    super("town");
+  }
+
+  create(): void {
+    state.townScene = this;
+    this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => townClick(this, pointer.worldX, pointer.worldY));
+    this.input.keyboard?.on("keydown-ESC", () => {
+      state.inTown = false;
+      this.scene.stop("town");
+    });
+  }
 }
 
-function townPanelRender(): void {
-  const panel = document.getElementById("townPanel")!;
-  const town = myTown();
-  const meP = state.view?.players.find((p) => p.id === state.view!.you) ?? null;
-  const inTown =
-    !!meP?.hero && !!town && meP.hero.pos.x === town.pos.x && meP.hero.pos.y === town.pos.y;
-  if (!town || state.townClosed || !inTown) {
-    panel.style.display = "none";
+function townSprite(name: string): SpriteKey {
+  return name === "capital"
+    ? "town_capital"
+    : name === "town_hall"
+    ? "town_town_hall"
+    : name === "barracks"
+    ? "town_barracks"
+    : name === "archery_range"
+    ? "town_archery_range"
+    : "town_village_hall";
+}
+
+function enterTown(): void {
+  state.inTown = true;
+  state.recr = { raiders: 1, archers: 1 };
+  state.townCards = [];
+  if (state.scene) {
+    // Phaser 4 boots only the first configured scene; launch on demand.
+    (state.scene as Phaser.Scene).scene.launch("town");
+  }
+}
+
+function closeTown(town: Phaser.Scene): void {
+  state.inTown = false;
+  town.scene.stop("town");
+}
+
+function twRender(town: Phaser.Scene): void {
+  if (!state.inTown) return;
+  const v = state.view;
+  if (!v) return;
+  town.children.removeAll();
+  state.townCards = [];
+  state.townButtons = [];
+  const tw = v.towns.find((t) => t.owner === v.you);
+  const me = v.players.find((p) => p.id === v.you);
+  if (!tw || !me || !me.hero || me.hero.pos.x !== tw.pos.x || me.hero.pos.y !== tw.pos.y) {
+    // Leaving the tile (a rejected intent can move the hero) closes the screen.
+    state.inTown = false;
+    town.scene.stop("town");
     return;
   }
-  panel.style.display = "";
-  const b = (document.getElementById("townBldg")!).textContent = town.buildings.join(", ");
-  void b;
-  const g = town.garrison.map((s) => `${s.count} ${s.kind}`).join("; ") || "empty";
-  document.getElementById("townGar")!.textContent = `Garrison: ${g}`;
-  document.getElementById("townTitle")!.textContent = `Town @ (${town.pos.x},${town.pos.y})`;
-  const me = state.view?.players.find((p) => p.id === state.view!.you);
-  for (const name of ["town_hall", "capital", "barracks", "archery_range"]) {
-    const btn = document.getElementById(`build_${name}`) as HTMLButtonElement;
-    const built = town.buildings.includes(name);
-    const spec = TOWN_BUILDINGS[name as keyof typeof TOWN_BUILDINGS];
-    const missing = spec.need.some((n) => !town.buildings.includes(n));
-    btn.disabled = built || missing || !me || !canAfford(me, spec.cost);
+  for (let i = 0; i < 4; i++) {
+    const x = 30 + i * 140;
+    const y = 46;
+    const built = tw.buildings.includes(TOWN_CARDS[i]);
+    const spec = TOWN_BUILDINGS[TOWN_CARDS[i]];
+    const missing = spec.need.some((n) => !tw.buildings.includes(n));
+    const affordable = canAfford(me, spec.cost);
+    const clickable = !built && !missing && affordable;
+    const color = built ? 0x6ee7a8 : missing ? 0x666666 : affordable ? 0xf5b942 : 0x8a4444;
+    const g = town.add.graphics().setDepth(1).setName(`tw:card:${TOWN_CARDS[i]}`);
+    g.fillStyle(0x161616, 0.92);
+    g.fillRect(x, y, 130, 126);
+    g.lineStyle(2, color, 1);
+    g.strokeRect(x, y, 130, 126);
+    if (built && town.textures.exists(townSprite(TOWN_CARDS[i]))) {
+      town.add
+        .image(x + 65, y + 44, townSprite(TOWN_CARDS[i]))
+        .setDisplaySize(56, 56)
+        .setDepth(1)
+        .setName(`tw:img:${TOWN_CARDS[i]}`);
+    }
+    town.add
+      .text(x + 8, y + 84, spec.name, { color: "#eee", fontSize: "12px" })
+      .setDepth(1)
+      .setName(`tw:lbl:${TOWN_CARDS[i]}`);
+    town.add
+      .text(x + 8, y + 100, spec.cost, { color: "#aaa", fontSize: "9px" })
+      .setDepth(1)
+      .setName(`tw:cost:${TOWN_CARDS[i]}`);
+    town.add
+      .text(x + 8, y + 112, built ? "✓ built" : missing ? `🔒 needs ${spec.need[0]}` : affordable ? "▶ click to build" : "✗ cannot afford", { color: built ? "#6ee7a8" : missing ? "#888" : affordable ? "#f5b942" : "#d98", fontSize: "9px" })
+      .setDepth(1)
+      .setName(`tw:st:${TOWN_CARDS[i]}`);
+    if (clickable) state.townCards.push({ x, y, w: 130, h: 126, name: TOWN_CARDS[i], clickable: true });
+  }
+  town.add
+    .text(30, 214, `Garrison: ${tw.garrison.map((g) => `${g.count} ${g.kind}`).join("; ") || "empty"}`, { color: "#8c8", fontSize: "11px" })
+    .setDepth(1)
+    .setName("tw:gar");
+  const rows: [string, string, string][] = [
+    ["raiders", "unit_raiders", "30 cells each"],
+    ["archers", "unit_archers", "60 cells each"],
+  ];
+  rows.forEach(([unit, key, cost], r) => {
+    const y = 250 + r * 64;
+    const g = town.add.graphics().setDepth(1).setName(`tw:row:${unit}`);
+    g.fillStyle(0x161616, 0.92);
+    g.fillRect(30, y, 380, 52);
+    g.lineStyle(1, 0x465, 1);
+    g.strokeRect(30, y, 380, 52);
+    if (town.textures.exists(key as SpriteKey)) {
+      town.add
+        .image(58, y + 26, key as SpriteKey)
+        .setDisplaySize(38, 38)
+        .setDepth(1)
+        .setName(`tw:rimg:${unit}`);
+    }
+    town.add
+      .text(86, y + 8, `${unit} · ${cost}`, { color: "#ddd", fontSize: "11px" })
+      .setDepth(1)
+      .setName(`tw:rlb:${unit}`);
+    town.add
+      .text(86, y + 28, `${state.recr[unit] || 1}`, { color: "#f5b942", fontSize: "14px" })
+      .setDepth(1)
+      .setName(`tw:rn:${unit}`);
+    town.add
+      .text(152, y + 20, "−", { color: "#eee", fontSize: "16px" })
+      .setDepth(1)
+      .setName(`tw:btn:${unit}:minus`);
+    town.add
+      .text(252, y + 20, "+", { color: "#eee", fontSize: "16px" })
+      .setDepth(1)
+      .setName(`tw:btn:${unit}:plus`);
+    const g2 = town.add.graphics().setDepth(1).setName(`tw:rbtn:${unit}`);
+    g2.fillStyle(0x243, 1);
+    g2.fillRect(296, y + 10, 96, 30);
+    g2.lineStyle(1, 0x465, 1);
+    g2.strokeRect(296, y + 10, 96, 30);
+    town.add
+      .text(316, y + 19, `Recruit ×${state.recr[unit] || 1}`, { color: "#eee", fontSize: "11px" })
+      .setDepth(1)
+      .setName(`tw:rbtnlbl:${unit}`);
+    state.townButtons.push({ x: 150, y: y + 14, unit, delta: -1 });
+    state.townButtons.push({ x: 250, y: y + 14, unit, delta: 1 });
+    state.townButtons.push({ x: 296, y: y + 10, unit, delta: 0 });
+  });
+    town.add
+      .text(552, 6, "✕ close", { color: "#eee", fontSize: "11px" })
+      .setDepth(1)
+      .setName("tw:close");
+}
+
+function townClick(town: Phaser.Scene, wx: number, wy: number): void {
+  if (!state.inTown) return;
+  if (wx >= 540 && wx <= 592 && wy <= 24) {
+    closeTown(town);
+    return;
+  }
+  for (const c of state.townCards) {
+    if (c.clickable && wx >= c.x && wx <= c.x + c.w && wy >= c.y && wy <= c.y + c.h) {
+      send({ type: "build", building: c.name });
+      return;
+    }
+  }
+  for (const b of state.townButtons) {
+    if (wx >= b.x && wx <= b.x + 26 && wy >= b.y && wy <= b.y + 22 && b.delta !== 0) {
+      const next = Math.max(1, (state.recr[b.unit] || 1) + b.delta);
+      if (next !== state.recr[b.unit]) {
+        state.recr[b.unit] = next;
+        if (state.townScene) twRender(state.townScene);
+      }
+      return;
+    }
+    if (b.delta === 0 && wx >= b.x && wx <= b.x + 96 && wy >= b.y && wy <= b.y + 30) {
+      send({ type: "recruit", unit: b.unit, count: state.recr[b.unit] || 1 });
+      return;
+    }
   }
 }
 
@@ -531,6 +681,7 @@ class GameScene extends Phaser.Scene {
     this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => {
       const b = state.battle;
       if (!b) {
+        if (state.inTown) return; // the town scene owns the pointer
         const v = state.view;
         if (!v || v.winner !== null || v.current_player !== v.you) return;
         const x = Math.floor(pointer.worldX / TILE);
@@ -540,8 +691,8 @@ class GameScene extends Phaser.Scene {
           const me = v.players.find((p) => p.id === v.you);
           if (town && town.owner === v.you && me?.hero && me.hero.pos.x === x && me.hero.pos.y === y) {
             // Enter the town screen only when the hero is standing in town.
-            state.townClosed = false;
-            townPanelRender();
+            state.inTown = true;
+            state.recr = { raiders: 1, archers: 1 };
             return;
           }
           send({ type: "move", dest: { x, y } });
@@ -1159,10 +1310,10 @@ function drawHex(g: Phaser.GameObjects.Graphics, cx: number, cy: number): void {
 function render(): void {
   if (state.battle) drawBattle();
   else drawMap();
+  if (!state.battle && state.inTown && state.townScene) twRender(state.townScene);
   for (const id of ["shootBtn", "waitBtn", "defendBtn", "autoBtn"]) {
     (document.getElementById(id) as HTMLElement).style.display = state.battle ? "" : "none";
   }
-  if (!state.battle) townPanelRender();
   document.getElementById("endBtn")!.style.display = state.battle ? "none" : "";
   document.getElementById("turninfo")!.textContent = hud();
   hudTopRender();
@@ -1270,18 +1421,9 @@ document.getElementById("shootBtn")!.onclick = () => {
 document.getElementById("waitBtn")!.onclick = () => send({ type: "battlewait" });
 document.getElementById("defendBtn")!.onclick = () => send({ type: "battledefend" });
 document.getElementById("autoBtn")!.onclick = () => send({ type: "battleauto" });
-for (const name of ["town_hall", "capital", "barracks", "archery_range"]) {
-  (document.getElementById(`build_${name}`) as HTMLButtonElement).onclick = () =>
-    send({ type: "build", building: name });
-}
-document.getElementById("recRaiderBtn")!.onclick = () => send({ type: "recruit", unit: "raiders", count: 2 });
-document.getElementById("recArcherBtn")!.onclick = () => send({ type: "recruit", unit: "archers", count: 2 });
-document.getElementById("closeTownBtn")!.onclick = () => {
-  state.townClosed = true;
-  document.getElementById("townPanel")!.style.display = "none";
-};
 setInterval(() => {
   if (state.view || state.battle) document.getElementById("turninfo")!.textContent = hud();
+  if (state.inTown && state.townScene) twRender(state.townScene);
 }, 500);
 
 connect();
@@ -1291,5 +1433,5 @@ new Phaser.Game({
   width: B_COLS * TILE + TILE,
   height: MAP * TILE,
   backgroundColor: "#111111",
-  scene: GameScene as unknown as typeof Phaser.Scene,
+  scene: [GameScene, TownScene] as unknown as Phaser.Scene[],
 });

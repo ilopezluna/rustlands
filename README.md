@@ -49,6 +49,9 @@ scripts/dev.sh              # NO_OPEN=1 skips the browser; PORT/VITE_PORT overri
 | **M3** | Towns & economy | Town screen, buildings, resource costs, unit recruitment |
 | **M4** | AI players | Rule-based bot for async play, its behavior written as Gherkin specs |
 | **M5** | Polish | Hero progression, terrain variety, open-asset art pass, balance, UX |
+| **M6** | Adventure map look & feel | Persistent animated map entities, per-kind map art, HoMM-style top bar and toasts, steering path arrow |
+| **M7** | Battle screen look & feel | Textured board, persistent unit stacks, strike/move/shoot animations with damage floats, hero panels, round queue strip |
+| **M8** | Town screen and sound | In-canvas town screen, CC0 sound effects and ambience |
 
 ## Why not build on an existing HoMM engine?
 
