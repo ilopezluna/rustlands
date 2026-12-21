@@ -126,7 +126,7 @@ function registerAudioBtn(): void {
   if (!btn) return;
   btn.onclick = () => {
     state.audioOn = !state.audioOn;
-    btn.textContent = state.audioOn ? "🔊" : "🔇";
+    btn.textContent = state.audioOn ? "♪ on" : "♪ off";
     if (ambient) ambient.muted = !state.audioOn;
     else if (state.audioOn) ambientOn();
   };
