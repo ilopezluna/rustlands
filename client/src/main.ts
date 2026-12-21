@@ -126,7 +126,7 @@ function describe(events: Record<string, unknown>[]): string {
       case "playerEliminated":
         out.push(`p${Number(e.player)} eliminated`);
         break;
-      case "heroLevelUp":
+      case "heroLeveledUp":
         out.push(`${String(e.hero)} reached level ${Number(e.level)}`);
         break;
       case "gameOver":
@@ -173,7 +173,21 @@ function hudTopRender(): void {
   set("dayLabel", `Day ${v.day}`);
   const banner = document.getElementById("turnBanner");
   if (!banner) return;
-  if (v.winner) {
+  const b = state.battle;
+  if (b) {
+    // While a battle runs, the ACTING side owns the banner — the adventure
+    // current player is meaningless mid-battle.
+    if (b.winner !== null) {
+      banner.classList.remove("mine");
+      banner.textContent = "battle over";
+    } else if (b.acting_side === b.your_side) {
+      banner.classList.add("mine");
+      banner.textContent = "YOUR TURN";
+    } else {
+      banner.classList.remove("mine");
+      banner.textContent = "enemy acting";
+    }
+  } else if (v.winner) {
     banner.classList.remove("mine");
     banner.textContent = `GAME OVER — p${v.winner} wins`;
   } else if (v.current_player === v.you) {
@@ -181,12 +195,19 @@ function hudTopRender(): void {
     banner.textContent = "YOUR TURN";
   } else {
     banner.classList.remove("mine");
-    banner.textContent = `p${v.current_player}${state.botMatch && v.current_player === 2 ? " (AI)" : ""}'s turn`;
+    const opp = v.players.find((p) => p.id === v.current_player);
+    banner.textContent = `${opp?.hero?.name ?? `p${v.current_player}`}${state.botMatch && v.current_player === 2 ? " (AI)" : ""}'s turn`;
   }
-  const hero = me?.hero;
-  set("heroName", hero ? `${hero.name} · L${hero.level ?? 1}` : "no hero");
   const row = document.getElementById("armyRow");
-  if (!row || !hero) return;
+  if (!row) return;
+  const hero = me?.hero;
+  if (!hero) {
+    // A defeated hero must also clear the stale army chips.
+    set("heroName", "no hero");
+    row.replaceChildren();
+    return;
+  }
+  set("heroName", `${hero.name} · L${hero.level ?? 1}`);
   row.replaceChildren();
   for (const s of hero.army) {
     const chip = document.createElement("span");
