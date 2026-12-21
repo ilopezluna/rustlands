@@ -75,6 +75,7 @@ const state = {
   receivedAt: 0,
   botMatch: false,
   dirtyMap: false,
+  dirtyBattle: false,
   hover: null as { x: number; y: number } | null,
 };
 
@@ -300,8 +301,14 @@ const MOVE_TWEEN_MS = 300;
 // Battle count plate at the hex's bottom-right (the HoMM3 signature): a
 // static per-stack plaque drawn once; the text updates per snapshot.
 function ensurePlate(scene: Phaser.Scene, name: string, x: number, y: number): void {
-  if (scene.children.getByName(name)) return;
-  const g = scene.add.graphics().setName(name);
+  const ex = scene.children.getByName(name) as Phaser.GameObjects.Graphics | null;
+  if (ex) {
+    ex.clear();
+    return;
+  }
+  // Depth 1 keeps the plaque over any late-landing sprite (falling back from
+  // a rectangle to the real texture appends the image last).
+  const g = scene.add.graphics().setDepth(1).setName(name);
   g.fillStyle(0x111111, 0.9);
   g.fillRect(x, y, 16, 9);
   g.lineStyle(1, 0x555555, 1);
@@ -454,6 +461,7 @@ class GameScene extends Phaser.Scene {
         if (!this.textures.exists(key)) this.textures.addImage(key, img);
         // A late texture landing must swap the drawn fallback shapes once.
         state.dirtyMap = true;
+        state.dirtyBattle = true;
         render();
       };
       img.onerror = () => {
@@ -541,6 +549,7 @@ function drawMap(): void {
   if (!bg || !line || state.dirtyMap) {
     // Full rebuild only after a battle repaint, a new match, or a late texture
     // landing; otherwise entities reconcile in place across snapshots.
+    killBoardPulse(scene);
     scene.children.removeAll();
     state.dirtyMap = false;
     bg = scene.add.graphics().setDepth(0).setName("map:bg");
@@ -807,11 +816,14 @@ function drawBattle(): void {
   const scene = state.scene;
   const b = state.battle;
   if (!scene || !b) return;
-  if (!scene.children.getByName("btl:bg")) {
-    // The board builds once per battle: ground + grid are static; stacks
-    // reconcile in place afterwards (M7-T1). The wipe also clears the
-    // adventure map's objects — drawMap rebuilds them when the battle ends.
+  if (!scene.children.getByName("btl:bg") || state.dirtyBattle) {
+    // The board builds once per battle (or again after a late texture
+    // landing): ground + grid are static; stacks reconcile in place
+    // afterwards (M7-T1). The wipe also clears the adventure map's objects —
+    // drawMap rebuilds them when the battle ends.
+    killBoardPulse(scene);
     scene.children.removeAll();
+    state.dirtyBattle = false;
     state.hover = null;
     const W = B_COLS * TILE + TILE;
     const H = B_ROWS * ROWH + 30;
@@ -852,6 +864,15 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
     want.add(`${k}:plate:txt`);
     if (s.ranged) want.add(`${k}:mark`);
     const c = hexCenter(s.pos.col, s.pos.row);
+    const moved = scene.children.getByName(`${k}:img`) as Phaser.GameObjects.Image | null;
+    if (moved && (moved.x !== c.x || moved.y !== c.y)) {
+      // Battle stacks do not tween in this slice — snap the whole per-stack
+      // group (M7-T2 turns the snap into a move tween).
+      for (const suffix of [":img", ":plate", ":plate:txt", ":mark"]) {
+        const o = scene.children.getByName(`${k}${suffix}`);
+        if (o) o.destroy();
+      }
+    }
     const mine = s.side === b.your_side;
     ensureSprite(
       scene,
@@ -901,11 +922,11 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
     scene.tweens.killTweensOf(prev);
     prev.destroy();
   }
-  if (actingKey) {
+  if (actingKey && !scene.children.getByName("bst:pulse")) {
     const s = b.stacks.find((st) => st.kind === b.acting && st.side === b.acting_side && st.count > 0);
     if (s) {
       const c = hexCenter(s.pos.col, s.pos.row);
-      const pulse = scene.add.graphics().setName("bst:pulse");
+      const pulse = scene.add.graphics().setDepth(2).setName("bst:pulse");
       pulse.lineStyle(3, 0xffffff, 1);
       pulse.strokeCircle(0, 0, 18);
       pulse.setPosition(c.x, c.y);
@@ -913,6 +934,12 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
       scene.tweens.add({ targets: pulse, alpha: 0.25, duration: 450, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
     }
   }
+}
+
+function killBoardPulse(scene: Phaser.Scene): void {
+  // A removed-and-forgotten pulse keeps its repeating tween alive forever.
+  const pulse = scene.children.getByName("bst:pulse");
+  if (pulse) scene.tweens.killTweensOf(pulse);
 }
 
 function drawHex(g: Phaser.GameObjects.Graphics, cx: number, cy: number): void {
