@@ -332,6 +332,16 @@ function twRender(town: Phaser.Scene): void {
   const v = state.view;
   if (!v) return;
   town.children.removeAll();
+  // M9-T3: a settlement scene under the cards (async-loaded texture,
+  // re-added per render like the rest of the screen — the texture is cached).
+  if (town.textures.exists("town_bg")) {
+    town.add
+      .image(288, 288, "town_bg")
+      .setDisplaySize(TILE * 22.4, TILE * 16)
+      .setAlpha(0.8)
+      .setDepth(0)
+      .setName("tw:bg");
+  }
   state.townCards = [];
   state.townButtons = [];
   const tw = v.towns.find((t) => t.owner === v.you);
@@ -741,9 +751,26 @@ class GameScene extends Phaser.Scene {
     }
   }
 
+  // M9-T3: full-size screen art (the town backdrop) loads the same async way.
+  kickScreenLoad(): void {
+    const img = new Image();
+    img.onload = () => {
+      if (!this.textures.exists("town_bg")) this.textures.addImage("town_bg", img);
+      state.dirtyMap = true;
+    };
+    img.onerror = () => {};
+    const drop = setTimeout(() => {
+      img.onload = null;
+      img.src = "";
+    }, 8000);
+    img.addEventListener("load", () => clearTimeout(drop), { once: true });
+    img.src = "screens/town-bg.png";
+  }
+
   create(): void {
     state.scene = this;
     this.kickSpriteLoad();
+    this.kickScreenLoad();
     this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => {
       const b = state.battle;
       if (!b) {
