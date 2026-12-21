@@ -75,6 +75,7 @@ const state = {
   receivedAt: 0,
   botMatch: false,
   dirtyMap: false,
+  hover: null as { x: number; y: number } | null,
 };
 
 function log(text: string): void {
@@ -499,6 +500,18 @@ class GameScene extends Phaser.Scene {
       }
       battleClick(b, pointer.worldX, pointer.worldY);
     });
+    // Hover steering (M6-T4): the arrow is advisory; the click path below is
+    // byte-identical to before this slice.
+    this.input.on("pointermove", (pointer: Phaser.Input.Pointer) => {
+      const x = Math.floor(pointer.worldX / TILE);
+      const y = Math.floor(pointer.worldY / TILE);
+      state.hover = x >= 0 && y >= 0 && x < MAP && y < MAP ? { x, y } : null;
+      redrawArrow();
+    });
+    this.input.on("pointerout", () => {
+      state.hover = null;
+      redrawArrow();
+    });
     render();
   }
 }
@@ -533,6 +546,7 @@ function drawMap(): void {
     state.dirtyMap = false;
     bg = scene.add.graphics().setDepth(0).setName("map:bg");
     line = scene.add.graphics().setDepth(5).setName("map:line");
+    scene.add.graphics().setDepth(5).setName("map:arrow");
     // Terrain: '.' clear, '=' rough, 'x' blocked (row-major x-then-y, index x*MAP+y).
     const terrain = v.terrain ?? "";
     for (let x = 0; x < MAP; x++) {
@@ -562,6 +576,92 @@ function drawMap(): void {
   }
   if (!line) return;
   reconcileMap(scene, v, line);
+  redrawArrow();
+}
+
+// ---- steering arrow (M6-T4) ----
+// Advisory BFS on the snapshot terrain only (movement POINTS stay in the
+// server's rules): blocked tiles — and any STACK on a non-goal tile — are
+// impassable, matching the encounter-opener contract. Never authoritative.
+function hoverPath(v: View, goal: { x: number; y: number }): Pos[] | null {
+  const hero = v.players.find((p) => p.id === v.you)?.hero;
+  if (!hero) return null;
+  const terrain = v.terrain ?? "";
+  const occupied = (x: number, y: number): boolean =>
+    v.neutrals.some((n) => n.pos.x === x && n.pos.y === y) ||
+    (v.players.some((p) => p.hero && p.id !== v.you && p.hero.pos.x === x && p.hero.pos.y === y) ?? false);
+  const passable = (x: number, y: number, isGoal: boolean): boolean =>
+    terrain[x * MAP + y] !== "x" && (!occupied(x, y) || isGoal);
+  const prev = new Map<string, string>();
+  const key = (p: { x: number; y: number }): string => `${p.x},${p.y}`;
+  const start = { x: hero.pos.x, y: hero.pos.y };
+  const queue: Pos[] = [start];
+  prev.set(key(start), "start");
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur.x === goal.x && cur.y === goal.y) break;
+    for (const [dx, dy] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const) {
+      const nx = cur.x + dx;
+      const ny = cur.y + dy;
+      if (nx < 0 || ny < 0 || nx >= MAP || ny >= MAP) continue;
+      const k = key({ x: nx, y: ny });
+      if (prev.has(k) || !passable(nx, ny, nx === goal.x && ny === goal.y)) continue;
+      prev.set(k, key(cur));
+      queue.push({ x: nx, y: ny });
+    }
+  }
+  if (!prev.has(key(goal))) return null;
+  const path: Pos[] = [];
+  let cur: { x: number; y: number } = goal;
+  while (!(cur.x === start.x && cur.y === start.y)) {
+    path.push(cur);
+    const [px, py] = prev.get(key(cur))!.split(",").map(Number);
+    cur = { x: px, y: py };
+  }
+  path.push(start);
+  return path.reverse();
+}
+
+function redrawArrow(): void {
+  const scene = state.scene;
+  const v = state.view;
+  if (!scene || !v) return;
+  const arrow = scene.children.getByName("map:arrow") as Phaser.GameObjects.Graphics | null;
+  if (!arrow) return;
+  arrow.clear();
+  if (!state.hover || state.battle || v.winner !== null || v.current_player !== v.you) return;
+  const hero = v.players.find((p) => p.id === v.you)?.hero;
+  if (!hero || (state.hover.x === hero.pos.x && state.hover.y === hero.pos.y)) return;
+  const centreOf = (p: { x: number; y: number }) => ({ x: p.x * TILE + TILE / 2, y: p.y * TILE + TILE / 2 });
+  const path = hoverPath(v, state.hover);
+  const steps = path ? path.length - 1 : Infinity;
+  const pts = (path ?? [hero.pos, state.hover]).map(centreOf);
+  const color = path && steps <= hero.movement_points ? 0xffffff : 0xcc5544;
+  arrow.lineStyle(4, color, 1);
+  arrow.strokePoints(
+    pts.map((p) => new Phaser.Math.Vector2(p.x, p.y)),
+    false,
+  );
+  if (pts.length >= 2) {
+    const a = pts[pts.length - 2];
+    const b = pts[pts.length - 1];
+    const ang = Math.atan2(b.y - a.y, b.x - a.x);
+    const wing = 7;
+    arrow.fillStyle(color, 1);
+    arrow.fillTriangle(
+      b.x + Math.cos(ang) * wing,
+      b.y + Math.sin(ang) * wing,
+      b.x + Math.cos(ang + 2.4) * wing,
+      b.y + Math.sin(ang + 2.4) * wing,
+      b.x + Math.cos(ang - 2.4) * wing,
+      b.y + Math.sin(ang - 2.4) * wing,
+    );
+  }
 }
 
 function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Graphics): void {
