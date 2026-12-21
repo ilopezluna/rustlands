@@ -297,22 +297,15 @@ const SPRITE_KEYS = [
 type SpriteKey = (typeof SPRITE_KEYS)[number];
 const MOVE_TWEEN_MS = 300;
 
-function sprite(
-  scene: Phaser.Scene,
-  key: SpriteKey,
-  cx: number,
-  cy: number,
-  fallbackColor: number,
-  bg: Phaser.GameObjects.Graphics,
-  size = 26,
-  tint = 0xffffff,
-): void {
-  if (scene.textures.exists(key)) {
-    scene.add.image(cx, cy, key).setDisplaySize(size, size).setOrigin(0.5, 0.5).setTint(tint);
-  } else {
-    bg.fillStyle(fallbackColor, 1);
-    bg.fillRect(cx - size / 2, cy - size / 2, size, size);
-  }
+// Battle count plate at the hex's bottom-right (the HoMM3 signature): a
+// static per-stack plaque drawn once; the text updates per snapshot.
+function ensurePlate(scene: Phaser.Scene, name: string, x: number, y: number): void {
+  if (scene.children.getByName(name)) return;
+  const g = scene.add.graphics().setName(name);
+  g.fillStyle(0x111111, 0.9);
+  g.fillRect(x, y, 16, 9);
+  g.lineStyle(1, 0x555555, 1);
+  g.strokeRect(x, y, 16, 9);
 }
 
 // ---- persistent map objects (M6-T1) ----
@@ -814,59 +807,110 @@ function drawBattle(): void {
   const scene = state.scene;
   const b = state.battle;
   if (!scene || !b) return;
-  scene.children.removeAll();
-  const bg = scene.add.graphics();
-  const line = scene.add.graphics();
-  line.setDepth(5);
-  bg.fillStyle(0x181818, 1);
-  bg.fillRect(0, 0, B_COLS * TILE + TILE, B_ROWS * ROWH + 30);
-  for (let row = 0; row < B_ROWS; row++) {
-    for (let col = 0; col < B_COLS; col++) {
-      const c = hexCenter(col, row);
-      drawHex(bg, c.x, c.y);
+  if (!scene.children.getByName("btl:bg")) {
+    // The board builds once per battle: ground + grid are static; stacks
+    // reconcile in place afterwards (M7-T1). The wipe also clears the
+    // adventure map's objects — drawMap rebuilds them when the battle ends.
+    scene.children.removeAll();
+    state.hover = null;
+    const W = B_COLS * TILE + TILE;
+    const H = B_ROWS * ROWH + 30;
+    const bg = scene.add.graphics().setDepth(0).setName("btl:bg");
+    bg.fillStyle(0x181818, 1);
+    bg.fillRect(0, 0, W, H);
+    if (scene.textures.exists("terrain_clear_b")) {
+      const cols = Math.ceil(W / 32);
+      const rows = Math.ceil(H / 32);
+      for (let gy = 0; gy < rows; gy++) {
+        for (let gx = 0; gx < cols; gx++) {
+          scene.add
+            .image(gx * 32 + 16, gy * 32 + 16, "terrain_clear_b")
+            .setAlpha(0.35)
+            .setDepth(0)
+            .setName(`bgr:${gx}-${gy}`);
+        }
+      }
     }
+    const grid = scene.add.graphics().setDepth(0).setName("btl:grid");
+    for (let row = 0; row < B_ROWS; row++) {
+      for (let col = 0; col < B_COLS; col++) {
+        const c = hexCenter(col, row);
+        drawHex(grid, c.x, c.y);
+      }
+    }
+    scene.add.graphics().setDepth(5).setName("btl:line");
   }
+  reconcileBattle(scene, b);
+}
+
+function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
+  const want = new Set<string>();
+  for (const s of b.stacks) {
+    const k = `bst:${s.kind}:${s.side}`;
+    want.add(`${k}:img`);
+    want.add(`${k}:plate`);
+    want.add(`${k}:plate:txt`);
+    if (s.ranged) want.add(`${k}:mark`);
+    const c = hexCenter(s.pos.col, s.pos.row);
+    const mine = s.side === b.your_side;
+    ensureSprite(
+      scene,
+      `${k}:img`,
+      c.x,
+      c.y,
+      neutralSprite(s.kind),
+      mine ? COL.p1 : COL.p2,
+      30,
+      mine ? 0xffd27a : 0x9dd3ff,
+    );
+    // HoMM3 count plate at the hex's bottom-right.
+    ensurePlate(scene, `${k}:plate`, c.x + 6, c.y + 9);
+    ensureText(scene, `${k}:plate:txt`, c.x + 8, c.y + 10, `${s.count}`, "#fff", 9);
+    if (s.ranged) ensureText(scene, `${k}:mark`, c.x - 4, c.y - 16, "→", "#eee", 8);
+  }
+  for (const o of scene.children.list.slice()) {
+    const n = o.name;
+    if (!n || !n.startsWith("bst:") || n === "bst:pulse") continue;
+    if (!want.has(n)) o.destroy();
+  }
+  // Per-snapshot state on the shared overlay: defense rings and the hp strip
+  // (which stays EXACTLY as pinned by the #36 review: 16px wide, 3px tall,
+  // scaled by the stack's OWN deployment pool, one pixel min while alive).
+  const line = scene.children.getByName("btl:line") as Phaser.GameObjects.Graphics;
+  if (!line) return;
+  line.clear();
   for (const s of b.stacks) {
     const c = hexCenter(s.pos.col, s.pos.row);
     const mine = s.side === b.your_side;
-    const color = mine ? COL.p1 : COL.p2;
-    if (s.kind === b.acting) {
-      line.lineStyle(3, 0xffffff, 1);
-      line.strokeCircle(c.x, c.y, 17);
-    }
-    const key: SpriteKey | null =
-      s.kind === "raiders"
-        ? "unit_raiders"
-        : s.kind === "archers"
-        ? "unit_archers"
-        : s.kind === "riflemen"
-        ? "unit_riflemen"
-        : s.kind === "wolves"
-        ? "unit_wolves"
-        : null;
-    if (key) sprite(scene, key, c.x, c.y, color, bg, 22, mine ? 0xffd27a : 0x9dd3ff);
-    else {
-      bg.fillStyle(color, 1);
-      bg.fillCircle(c.x, c.y, 13);
-    }
     line.lineStyle(2, s.defending ? 0x8ac5ff : mine ? 0xffd27a : 0x111111, 1);
-    line.strokeCircle(c.x, c.y, 13);
-    scene.add
-      .text(c.x - (s.count > 9 ? 8 : 4), c.y - 6, `${s.count}`, { color: "#111", fontSize: "10px" })
-      .setDepth(6);
-    if (s.ranged) scene.add.text(c.x - 2, c.y - 16, "→", { color: "#eee", fontSize: "8px" }).setDepth(6);
-    // Hit-point strip through the lower circle half: 16px wide, 3px tall,
-    // scaled by the stack's OWN deployment pool, one pixel min while alive
-    // (per the #36 review: recomputing by the battle's biggest stack always
-    // filled the healthiest bar, and a bar below the circle crossed the
-    // neighboring hex).
+    line.strokeCircle(c.x, c.y, 15);
     if ((s.hp ?? 0) > 0) {
       const scale = (s.hp_max && s.hp_max > 0 ? s.hp_max : s.hp) ?? 1;
       const w = Math.min(16, Math.max(1, Math.round((16 * (s.hp ?? 0)) / scale)));
-      bg.fillStyle(0x111111, 1);
-      bg.fillRect(c.x - 8, c.y + 5, 16, 3);
-      bg.fillStyle(0x6ee7a8, 1);
-      bg.fillRect(c.x - 8, c.y + 5, w, 3);
+      line.fillStyle(0x111111, 1);
+      line.fillRect(c.x - 8, c.y + 5, 16, 3);
+      line.fillStyle(0x6ee7a8, 1);
+      line.fillRect(c.x - 8, c.y + 5, w, 3);
+    }
+  }
+  // Exactly one pulsing ring, attached to the acting stack; a newer snapshot
+  // replaces it (the pulse tween dies with its object).
+  const prev = scene.children.getByName("bst:pulse");
+  const actingKey = b.acting !== null && b.winner === null ? `bst:${b.acting}:${b.acting_side}` : null;
+  if (prev && (!actingKey || prev.getData("for") !== actingKey)) {
+    scene.tweens.killTweensOf(prev);
+    prev.destroy();
+  }
+  if (actingKey) {
+    const s = b.stacks.find((st) => st.kind === b.acting && st.side === b.acting_side && st.count > 0);
+    if (s) {
+      const c = hexCenter(s.pos.col, s.pos.row);
+      const pulse = scene.add.graphics().setName("bst:pulse");
+      pulse.lineStyle(3, 0xffffff, 1);
+      pulse.strokeCircle(0, 0, 18);
+      pulse.setPosition(c.x, c.y);
+      pulse.setData("for", actingKey);
+      scene.tweens.add({ targets: pulse, alpha: 0.25, duration: 450, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
     }
   }
 }
@@ -877,7 +921,7 @@ function drawHex(g: Phaser.GameObjects.Graphics, cx: number, cy: number): void {
     const a = (Math.PI / 180) * (60 * i);
     pts.push({ x: cx + 18 * Math.cos(a), y: cy + 18 * Math.sin(a) });
   }
-  g.lineStyle(1, 0x2f2f2f, 1);
+  g.lineStyle(1, 0x2f2f2f, 0.6);
   g.strokePoints(
     pts.map((p) => new Phaser.Math.Vector2(p.x, p.y)),
     true,
