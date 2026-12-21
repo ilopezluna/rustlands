@@ -5,7 +5,7 @@ const WS_URL = (import.meta.env.VITE_WS_URL as string | undefined) ?? "ws://loca
 
 const TILE = 36;
 const MAP = 16;
-const ROWH = 28;
+const ROWH = 36;
 const B_COLS = 15;
 const B_ROWS = 11;
 const COL = { grid: 0x232323, p1: 0xf5b942, p2: 0x6ec7f5, pile: 0x6ee7a8, stack: 0xf87171 };
@@ -710,7 +710,7 @@ function hexAt(worldX: number, worldY: number): Hex | null {
   for (let row = 0; row < B_ROWS; row++) {
     for (let col = 0; col < B_COLS; col++) {
       const c = hexCenter(col, row);
-      if (Math.abs(worldX - c.x) <= 17 && Math.abs(worldY - c.y) <= 14) return { col, row };
+      if (Math.abs(worldX - c.x) <= 17 && Math.abs(worldY - c.y) <= 16) return { col, row };
     }
   }
   return null;
@@ -1261,9 +1261,9 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
       c.y,
       neutralSprite(s.kind),
       mine ? COL.p1 : COL.p2,
-      44,
+      56,
       mine ? 0xffd27a : 0x9dd3ff,
-    ).setOrigin(0.5, 0.8); // sprites STAND on the hex; row pitch (28px) caps size
+    ).setOrigin(0.5, 0.8); // tall units STAND on the hex (pitch 36 caps up top)
     // HoMM3 count plate at the hex's bottom-right.
     ensurePlate(scene, `${k}:plate`, c.x + 6, c.y + 9);
     ensureText(scene, `${k}:plate:txt`, c.x + 8, c.y + 10, `${s.count}`, "#fff", 9);
