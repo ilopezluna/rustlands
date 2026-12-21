@@ -691,8 +691,7 @@ class GameScene extends Phaser.Scene {
           const me = v.players.find((p) => p.id === v.you);
           if (town && town.owner === v.you && me?.hero && me.hero.pos.x === x && me.hero.pos.y === y) {
             // Enter the town screen only when the hero is standing in town.
-            state.inTown = true;
-            state.recr = { raiders: 1, archers: 1 };
+            enterTown(); // also launches the never-auto-booted town scene
             return;
           }
           send({ type: "move", dest: { x, y } });
