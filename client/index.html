@@ -5,7 +5,8 @@
     <style>
       body { margin: 0; background: #111; color: #ccc; font-family: monospace; }
       #topbar, #hud { display: flex; gap: 10px; align-items: center; padding: 6px 12px; }
-      #topbar { background: #1a1a1a; border-bottom: 2px solid #4a3b22; flex-wrap: wrap; }
+      #topbar { background: #2a1f12 url("ui/panel_brown.png"); background-size: cover; image-rendering: pixelated; border-bottom: 2px solid #6b532b; flex-wrap: wrap; color: #f0e2bd; text-shadow: 1px 1px 0 #1c1408; }
+      #topbar img { image-rendering: pixelated; }
       .res { display: flex; gap: 5px; align-items: center; border: 1px solid #4a3b22; border-radius: 6px; padding: 3px 8px; background: #151515; }
       .res img { width: 20px; height: 20px; image-rendering: pixelated; }
       .res span { color: #f5b942; font-size: 13px; }
@@ -24,11 +25,11 @@
       #hud button.active { background: #375; color: #fff; }
       #hud input { width: 220px; font: inherit; background: #1a1a1a; color: #ccc; border: 1px solid #444; border-radius: 6px; padding: 4px 8px; }
       #turninfo { flex: 1; }
-      #frame { position: relative; margin: 8px auto; width: fit-content; border: 2px solid #565; border-radius: 6px; background: #111; }
+      #frame { position: relative; margin: 8px auto; width: fit-content; border: 2px solid #6b532b; border-radius: 6px; background: #111; }
       #toasts { position: absolute; top: 10px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; z-index: 10; }
       .toast { background: rgba(24, 20, 12, 0.92); border: 1px solid #8a6a2b; border-radius: 6px; color: #eee; padding: 6px 14px; opacity: 1; transition: opacity 0.6s; }
       .toast.gone { opacity: 0; }
-      .bpanel { position: absolute; top: 8px; left: 8px; z-index: 9; display: flex; gap: 8px; align-items: center; background: rgba(16, 14, 10, 0.92); border: 1px solid #6a5a3b; border-radius: 8px; padding: 6px 10px; }
+      .bpanel { position: absolute; top: 8px; left: 8px; z-index: 9; display: flex; gap: 8px; align-items: center; background: #241a0e url("ui/panelIn_brown.png"); background-size: cover; image-rendering: pixelated; border: 1px solid #6a5a3b; border-radius: 8px; padding: 6px 10px; color: #f0e2bd; text-shadow: 1px 1px 0 #1c1408; }
       .bpanel.opp { left: auto; right: 8px; flex-direction: row-reverse; }
       .bpanel img { width: 24px; height: 24px; image-rendering: pixelated; }
       .bpanel .pname { color: #ffd27a; font-size: 12px; }

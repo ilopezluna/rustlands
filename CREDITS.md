@@ -38,6 +38,19 @@ rpg-audio
 music-jingles
 `b729ba57959bd58793d2c5cafa348aaf2655d354f3da35ec4729e03ec77197b8`.
 
+## UI chrome (M9-T3)
+
+| Source | License | Shipped as | SHA256 (file) |
+| --- | --- | --- | --- |
+| [Kenney · UI Pack: RPG Expansion](https://kenney.nl/assets/ui-pack-rpg-expansion) `panel_brown.png` (unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `ui/panel_brown.png` | `cee150c027a65cd2933d18c7d86083bd7713d7f792037299a9c6561811c9fba7` |
+| 〃 `panelInset_brown.png` (unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `ui/panelIn_brown.png` | `80eac03d26866a23fff8783127f90dc8673ee61591a069a4f6b24b3a2ded1101` |
+| OpenGameArt · [Ruined City Background](https://opengameart.org/content/ruined-city-background) by TokyoGeisha (`City Background.png`, unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) ("No credit necessary") | `screens/town-bg.png` | `4651c5e49797d62f2951839fb0c00cc5d14a75a9509bd482f149dc5c00296ee5` |
+
+Screen-art pack zip SHA256s at fetch time: ui-pack-rpg-expansion
+`c69c30c09d74df542842e4ec811735b6d260cd6c9e2ee261d7b894d259a6adb4`,
+ruined-city (`City Background.zip`)
+`36f2b64f636baf963909122d03cbe12d9013c09b1d5b8e35719295b1265a809e`.
+
 No commercial-game assets (including Heroes of Might and Magic III) are used
 anywhere in this repository or its history, per the asset policy in
 `docs/ASSETS.md`. `cargo fmt`-equivalent: none of these files are modified
