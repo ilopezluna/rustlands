@@ -62,6 +62,7 @@ type BattleView = {
     hp?: number;
     hp_max?: number;
   }[];
+  queue?: { kind: string; side: number }[];
 };
 
 const state = {
@@ -1057,6 +1058,34 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
       scene.tweens.add({ targets: pulse, alpha: 0.25, duration: 450, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
     }
   }
+  // Round queue strip below the board: rebuilt per snapshot (state-only),
+  // the acting entry highlighted gold.
+  for (const o of scene.children.list.slice()) {
+    if (o.name?.startsWith("bq:")) o.destroy();
+  }
+  (b.queue ?? []).forEach((entry, i) => {
+    const x = 10 + i * 30;
+    const y = B_ROWS * ROWH + 30 + 12;
+    const me = entry.side === b.your_side;
+    const isActing = b.acting === entry.kind && b.acting_side === entry.side;
+    const plate = scene.add.graphics().setDepth(2).setName(`bq:${i}`);
+    plate.fillStyle(0x0c0c0c, 0.92);
+    plate.fillRect(x, y, 22, 22);
+    plate.lineStyle(2, isActing ? 0xf5b942 : me ? 0xffd27a : 0x334455, 1);
+    plate.strokeRect(x, y, 22, 22);
+    if (scene.textures.exists(neutralSprite(entry.kind))) {
+      scene.add
+        .image(x + 11, y + 11, neutralSprite(entry.kind))
+        .setDisplaySize(16, 16)
+        .setTint(me ? 0xffd27a : 0x9dd3ff)
+        .setDepth(2)
+        .setName(`bq:${i}:img`);
+    }
+    scene.add
+      .text(x + 17, y + 12, `${(b.stacks.find((st) => st.kind === entry.kind && st.side === entry.side) || { count: "?" }).count}`, { color: "#fff", fontSize: "9px" })
+      .setDepth(2)
+      .setName(`bq:${i}:n`);
+  });
   for (const s of b.stacks) {
     battlePrev.set(`bst:${s.kind}:${s.side}`, {
       hp: s.hp,
@@ -1070,6 +1099,48 @@ function killBoardPulse(scene: Phaser.Scene): void {
   // A removed-and-forgotten pulse keeps its repeating tween alive forever.
   const pulse = scene.children.getByName("bst:pulse");
   if (pulse) scene.tweens.killTweensOf(pulse);
+}
+
+// ---- battle hero panels + round queue strip (M7-T3) ----
+function battlePanelsRender(): void {
+  const v = state.view;
+  const b = state.battle;
+  const host = document.getElementById("panelMine");
+  const opp = document.getElementById("panelOpp");
+  if (!host || !opp) return;
+  if (!v || !b) {
+    host.style.display = "none";
+    opp.style.display = "none";
+    return;
+  }
+  host.style.display = "flex";
+  opp.style.display = "flex";
+  const sides = [
+    { el: host, player: v.players.find((p) => p.id === v.you) },
+    {
+      el: opp,
+      player: v.players.find((p) => p.id !== v.you),
+    },
+  ];
+  for (const { el, player } of sides) {
+    const name = el.querySelector(".pname") as HTMLElement;
+    const army = el.querySelector(".parmy") as HTMLElement;
+    const hero = player?.hero;
+    name.textContent = hero ? `${hero.name} · L${hero.level}` : "—";
+    army.replaceChildren();
+    if (!hero) continue;
+    for (const s of hero.army) {
+      const chip = document.createElement("span");
+      chip.className = "chip";
+      const img = document.createElement("img");
+      img.src = `sprites/${neutralSprite(s.kind)}.png`;
+      img.alt = s.kind;
+      const num = document.createElement("span");
+      num.textContent = `${s.count}`;
+      chip.append(img, num);
+      army.append(chip);
+    }
+  }
 }
 
 function drawHex(g: Phaser.GameObjects.Graphics, cx: number, cy: number): void {
@@ -1095,6 +1166,7 @@ function render(): void {
   document.getElementById("endBtn")!.style.display = state.battle ? "none" : "";
   document.getElementById("turninfo")!.textContent = hud();
   hudTopRender();
+  battlePanelsRender();
   (window as unknown as { RL: unknown }).RL = {
     view: state.view,
     battle: state.battle,
