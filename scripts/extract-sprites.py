@@ -49,6 +49,11 @@ RPG = [
     ("pile_scrap", (25, 2), 2),
     ("pile_cells", (45, 10), 2),
     ("pile_components", (50, 15), 2),
+    # M9-T2 board dressing: standing props (verified tile coords).
+    ("prop_tree_green", (19, 9), 2),
+    ("prop_tree_orange", (17, 10), 2),
+    ("prop_pine", (18, 10), 2),
+    ("prop_cactus", (22, 9), 2),
 ]
 # The two tents are 2x2 tiles on the sheet: key → the union's top-left tile.
 RPG_2X2 = {"town_barracks": (46, 10), "town_village_hall": (48, 10)}

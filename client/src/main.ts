@@ -494,6 +494,10 @@ const SPRITE_KEYS = [
   "unit_riflemen",
   "unit_archers",
   "unit_wolves",
+  "prop_tree_green",
+  "prop_tree_orange",
+  "prop_pine",
+  "prop_cactus",
 ] as const;
 type SpriteKey = (typeof SPRITE_KEYS)[number];
 const MOVE_TWEEN_MS = 300;
@@ -664,6 +668,15 @@ function terrainSprite(base: string, x: number, y: number, scene: Phaser.Scene):
   return (x * 7 + y * 13) % 2 === 1 && scene.textures.exists(variant)
     ? variant
     : (base as SpriteKey);
+}
+
+// M9-T2 board dressing: a standing prop on every Nth clear tile. Pure
+// decoration — never enters step_cost or blocks a route. Deterministic.
+const PROPS: SpriteKey[] = ["prop_tree_green", "prop_tree_orange", "prop_pine", "prop_cactus"];
+
+function propFor(x: number, y: number): SpriteKey | null {
+  if ((x * 31 + y * 17) % 19 !== 0) return null;
+  return PROPS[(x * 5 + y * 11) % PROPS.length];
 }
 
 // ---- map + battle scenes ----
@@ -864,6 +877,18 @@ function drawMap(): void {
             1,
           );
           bg.fillRect(x * TILE + 1, y * TILE + 1, TILE - 2, TILE - 2);
+        }
+        const prop = mark === "." ? propFor(x, y) : null;
+        const occupied =
+          v.towns.some((t) => t.pos.x === x && t.pos.y === y) ||
+          v.piles.some((p) => p.pos.x === x && p.pos.y === y) ||
+          v.neutrals.some((n) => n.pos.x === x && n.pos.y === y);
+        if (prop && !occupied && scene.textures.exists(prop)) {
+          scene.add
+            .image(cx, cy - 6, prop)
+            .setDisplaySize(22, 22)
+            .setOrigin(0.5, 0.5)
+            .setName(`prop:${x},${y}`);
         }
       }
     }
@@ -1209,9 +1234,9 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
       c.y,
       neutralSprite(s.kind),
       mine ? COL.p1 : COL.p2,
-      30,
+      44,
       mine ? 0xffd27a : 0x9dd3ff,
-    );
+    ).setOrigin(0.5, 0.8); // sprites STAND on the hex; row pitch (28px) caps size
     // HoMM3 count plate at the hex's bottom-right.
     ensurePlate(scene, `${k}:plate`, c.x + 6, c.y + 9);
     ensureText(scene, `${k}:plate:txt`, c.x + 8, c.y + 10, `${s.count}`, "#fff", 9);
