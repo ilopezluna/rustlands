@@ -77,6 +77,7 @@ const state = {
   dirtyMap: false,
   dirtyBattle: false,
   hover: null as { x: number; y: number } | null,
+  impactAt: 0,
 };
 
 function log(text: string): void {
@@ -373,6 +374,8 @@ function ensureText(
 function popAndDestroy(scene: Phaser.Scene, o: { setData(k: string, v: unknown): void; getData(k: string): unknown; destroy(): void }): void {
   if (o.getData("dying")) return;
   o.setData("dying", true);
+  // Kill any in-flight motion tween before the pop; a snapshot always wins.
+  scene.tweens.killTweensOf(o);
   scene.tweens.add({
     targets: o,
     scale: 0.1,
@@ -380,6 +383,51 @@ function popAndDestroy(scene: Phaser.Scene, o: { setData(k: string, v: unknown):
     duration: 180,
     ease: "Quad.easeIn",
     onComplete: () => o.destroy(),
+  });
+}
+
+// Rising damage float over a hex (M7-T2): pure client-side feedback derived
+// from the hp/count diff between consecutive battle snapshots. The delay
+// waits out the in-flight lunge/projectile so damage lands ON impact.
+function floatDelay(): number {
+  return Math.max(0, state.impactAt - Date.now());
+}
+
+function damageFloat(scene: Phaser.Scene, x: number, y: number, text: string): void {
+  // Nothing exists before the impact moment (Phaser applies tween `start`
+  // values at creation, so a delayed tween would show alpha=1 early).
+  const delay = floatDelay();
+  const spawn = (): void => {
+    const t = scene.add
+      .text(x, y, text, { color: "#ff6b6b", fontSize: "13px", fontStyle: "bold" })
+      .setDepth(7);
+    scene.tweens.add({
+      targets: t,
+      y: y - 26,
+      alpha: 0,
+      duration: 700,
+      ease: "Sine.easeOut",
+      onComplete: () => t.destroy(),
+    });
+  };
+  if (delay > 0) scene.time.delayedCall(delay, spawn);
+  else spawn();
+}
+
+// Ranged shot: a short streak crossing from the shooter to the clicked hex.
+function fireProjectile(scene: Phaser.Scene, from: { x: number; y: number }, to: { x: number; y: number }): void {
+  const proj = scene.add.graphics().setDepth(6);
+  proj.lineStyle(2, 0xffd27a, 1);
+  proj.lineBetween(-7, 0, 7, 0);
+  proj.setPosition(from.x, from.y);
+  proj.setRotation(Math.atan2(to.y - from.y, to.x - from.x));
+  scene.tweens.add({
+    targets: proj,
+    x: to.x,
+    y: to.y,
+    duration: 280,
+    ease: "Sine.easeIn",
+    onComplete: () => proj.destroy(),
   });
 }
 
@@ -532,9 +580,42 @@ function battleClick(b: BattleView, wx: number, wy: number): void {
   const target = b.stacks.find((s) => s.pos.col === hex.col && s.pos.row === hex.row && s.side !== actor.side && s.count > 0);
   if (target) {
     const dist = hexDistance(actor.pos, { col: hex.col, row: hex.row });
-    if (dist === 1) send({ type: "battlestrike", target: { col: hex.col, row: hex.row } });
-    else if (actor.ranged && state.shootMode) send({ type: "battleshoot", target: { col: hex.col, row: hex.row } });
-    else log("too far to strike — walk closer first (or use shoot mode)");
+    const scene = state.scene;
+    const img = scene
+      ? (scene.children.getByName(`bst:${actor.kind}:${actor.side}:img`) as Phaser.GameObjects.Image | null)
+      : null;
+    if (dist === 1) {
+      if (img && scene) {
+        // Melee lunge: strike hex and straight back (~250ms each way).
+        const home = hexCenter(actor.pos.col, actor.pos.row);
+        const tgt = hexCenter(hex.col, hex.row);
+        scene.tweens.killTweensOf(img);
+        state.impactAt = Date.now() + 250;
+        scene.tweens.add({
+          targets: img,
+          x: tgt.x,
+          y: tgt.y,
+          duration: 250,
+          ease: "Quad.easeIn",
+          onComplete: () => {
+            if (!img.active) return;
+            scene.tweens.add({ targets: img, x: home.x, y: home.y, duration: 250, ease: "Quad.easeOut" });
+          },
+        });
+      }
+      send({ type: "battlestrike", target: { col: hex.col, row: hex.row } });
+    } else if (actor.ranged && state.shootMode) {
+      if (scene) {
+        // A ranged stack with an adjacent enemy MUST melee — the server will
+        // reject the shot, so no projectile flies.
+        const locked = b.stacks.some(
+          (s) => s.count > 0 && s.side !== actor.side && hexDistance(s.pos, actor.pos) === 1,
+        );
+        state.impactAt = Date.now() + 280;
+        if (!locked) fireProjectile(scene, hexCenter(actor.pos.col, actor.pos.row), hexCenter(hex.col, hex.row));
+      }
+      send({ type: "battleshoot", target: { col: hex.col, row: hex.row } });
+    } else log("too far to strike — walk closer first (or use shoot mode)");
     return;
   }
   send({ type: "battlemove", dest: { col: hex.col, row: hex.row } });
@@ -825,6 +906,7 @@ function drawBattle(): void {
     scene.children.removeAll();
     state.dirtyBattle = false;
     state.hover = null;
+    battlePrev.clear();
     const W = B_COLS * TILE + TILE;
     const H = B_ROWS * ROWH + 30;
     const bg = scene.add.graphics().setDepth(0).setName("btl:bg");
@@ -855,22 +937,57 @@ function drawBattle(): void {
   reconcileBattle(scene, b);
 }
 
+// Previous battle snapshot, per stack — the basis for damage floats and
+// move detection; cleared when a fresh board builds.
+const battlePrev = new Map<string, { hp?: number; count: number; pos: { col: number; row: number } }>();
+
 function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
+  // Diff against the previous snapshot FIRST (before battlePrev is replaced).
+  const diffs = new Map<string, { posChanged: boolean }>();
+  for (const s of b.stacks) {
+    const k = `bst:${s.kind}:${s.side}`;
+    const prev = battlePrev.get(k);
+    if (!prev) {
+      diffs.set(k, { posChanged: false });
+      continue;
+    }
+    const hpDelta = prev.hp !== undefined ? prev.hp - (s.hp ?? 0) : prev.count - s.count;
+    diffs.set(k, { posChanged: prev.pos.col !== s.pos.col || prev.pos.row !== s.pos.row });
+    if (hpDelta > 0) {
+      const c = hexCenter(s.pos.col, s.pos.row);
+      damageFloat(scene, c.x - 10, c.y - 18, `-${hpDelta}`);
+    }
+  }
+  // Stacks REMOVED outright (wiped from the view) float from their last hex.
+  for (const [k, prev] of battlePrev) {
+    if (b.stacks.some((st) => `bst:${st.kind}:${st.side}` === k)) continue;
+    const c = hexCenter(prev.pos.col, prev.pos.row);
+    damageFloat(scene, c.x - 10, c.y - 18, `-${prev.hp ?? prev.count}`);
+  }
+  battlePrev.clear();
   const want = new Set<string>();
   for (const s of b.stacks) {
     const k = `bst:${s.kind}:${s.side}`;
+    // Dead stacks leave the board (the orphan scan fades their sprite out).
+    if (s.count === 0) continue;
     want.add(`${k}:img`);
     want.add(`${k}:plate`);
     want.add(`${k}:plate:txt`);
     if (s.ranged) want.add(`${k}:mark`);
     const c = hexCenter(s.pos.col, s.pos.row);
-    const moved = scene.children.getByName(`${k}:img`) as Phaser.GameObjects.Image | null;
-    if (moved && (moved.x !== c.x || moved.y !== c.y)) {
-      // Battle stacks do not tween in this slice — snap the whole per-stack
-      // group (M7-T2 turns the snap into a move tween).
-      for (const suffix of [":img", ":plate", ":plate:txt", ":mark"]) {
+    const d = diffs.get(k)!;
+    if (d.posChanged) {
+      // Slide to the new hex (ending exactly on the snapshot position);
+      // hex-bound plates and marks snap instantly — the newer snapshot wins
+      // over any in-flight tween.
+      for (const suffix of [":plate", ":plate:txt", ":mark"]) {
         const o = scene.children.getByName(`${k}${suffix}`);
         if (o) o.destroy();
+      }
+      const sliding = scene.children.getByName(`${k}:img`) as Phaser.GameObjects.Image | null;
+      if (sliding) {
+        scene.tweens.killTweensOf(sliding);
+        scene.tweens.add({ targets: sliding, x: c.x, y: c.y, duration: 300, ease: "Sine.easeInOut" });
       }
     }
     const mine = s.side === b.your_side;
@@ -892,7 +1009,11 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
   for (const o of scene.children.list.slice()) {
     const n = o.name;
     if (!n || !n.startsWith("bst:") || n === "bst:pulse") continue;
-    if (!want.has(n)) o.destroy();
+    if (!want.has(n)) {
+      // Fading sprite, instantaneous counters: all of it is snapshot truth.
+      if (n.endsWith(":img")) popAndDestroy(scene, o);
+      else o.destroy();
+    }
   }
   // Per-snapshot state on the shared overlay: defense rings and the hp strip
   // (which stays EXACTLY as pinned by the #36 review: 16px wide, 3px tall,
@@ -901,6 +1022,8 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
   if (!line) return;
   line.clear();
   for (const s of b.stacks) {
+    // Dead stacks draw neither ring nor strip.
+    if (s.count === 0) continue;
     const c = hexCenter(s.pos.col, s.pos.row);
     const mine = s.side === b.your_side;
     line.lineStyle(2, s.defending ? 0x8ac5ff : mine ? 0xffd27a : 0x111111, 1);
@@ -933,6 +1056,13 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
       pulse.setData("for", actingKey);
       scene.tweens.add({ targets: pulse, alpha: 0.25, duration: 450, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
     }
+  }
+  for (const s of b.stacks) {
+    battlePrev.set(`bst:${s.kind}:${s.side}`, {
+      hp: s.hp,
+      count: s.count,
+      pos: { col: s.pos.col, row: s.pos.row },
+    });
   }
 }
 
