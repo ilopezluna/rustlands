@@ -274,7 +274,7 @@ pub struct Match {
     pub piles: Vec<Pile>,
     pub towns: Vec<Town>,
     /// Tile classes (issue #39, seeded since #64/M9-T1): a fresh match is
-/// clear everywhere until `seed_standard` roughs/blocks its arrangement.
+    /// clear everywhere until `seed_standard` roughs/blocks its arrangement.
     pub terrain: [[Terrain; MAP_SIZE as usize]; MAP_SIZE as usize],
     current: usize,
     pub day: u32,

@@ -220,7 +220,10 @@ async fn moves_once(w: &mut WSWorld, player: u8, col: u8, row: u8) {
 
 #[then(regex = r#"the view's terrain string encodes (\d+) rough and (\d+) blocked tiles"#)]
 async fn terrain_encoded_wire(w: &mut WSWorld, rough: usize, blocked: usize) {
-    let v = w.last_view.as_ref().expect("no snapshot to check terrain on");
+    let v = w
+        .last_view
+        .as_ref()
+        .expect("no snapshot to check terrain on");
     let t = v.terrain.as_deref().expect("terrain in the view");
     let r = t.chars().filter(|c| *c == '=').count();
     let b = t.chars().filter(|c| *c == 'x').count();
