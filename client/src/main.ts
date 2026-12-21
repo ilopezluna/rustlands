@@ -126,7 +126,7 @@ function describe(events: Record<string, unknown>[]): string {
       case "playerEliminated":
         out.push(`p${Number(e.player)} eliminated`);
         break;
-      case "heroLevelUp":
+      case "heroLeveledUp":
         out.push(`${String(e.hero)} reached level ${Number(e.level)}`);
         break;
       case "gameOver":
@@ -142,7 +142,84 @@ function describe(events: Record<string, unknown>[]): string {
         break;
     }
   }
+  for (const line of out) toast(line);
   return out.join(" · ");
+}
+
+// ---- HoMM-style top bar and event toasts (M6-T3) ----
+function toast(text: string): void {
+  const host = document.getElementById("toasts");
+  if (!host) return;
+  const card = document.createElement("div");
+  card.className = "toast";
+  card.textContent = text;
+  host.append(card);
+  while (host.children.length > 4) host.firstElementChild?.remove();
+  setTimeout(() => card.classList.add("gone"), 1500);
+  setTimeout(() => card.remove(), 2300);
+}
+
+function hudTopRender(): void {
+  const v = state.view;
+  if (!v) return;
+  const set = (id: string, text: string): void => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  };
+  const me = v.players.find((p) => p.id === v.you);
+  set("resScrap", `${me?.scrap ?? 0}`);
+  set("resCells", `${me?.cells ?? 0}`);
+  set("resComp", `${me?.components ?? 0}`);
+  set("dayLabel", `Day ${v.day}`);
+  const banner = document.getElementById("turnBanner");
+  if (!banner) return;
+  const b = state.battle;
+  if (b) {
+    // While a battle runs, the ACTING side owns the banner — the adventure
+    // current player is meaningless mid-battle.
+    if (b.winner !== null) {
+      banner.classList.remove("mine");
+      banner.textContent = "battle over";
+    } else if (b.acting_side === b.your_side) {
+      banner.classList.add("mine");
+      banner.textContent = "YOUR TURN";
+    } else {
+      banner.classList.remove("mine");
+      banner.textContent = "enemy acting";
+    }
+  } else if (v.winner) {
+    banner.classList.remove("mine");
+    banner.textContent = `GAME OVER — p${v.winner} wins`;
+  } else if (v.current_player === v.you) {
+    banner.classList.add("mine");
+    banner.textContent = "YOUR TURN";
+  } else {
+    banner.classList.remove("mine");
+    const opp = v.players.find((p) => p.id === v.current_player);
+    banner.textContent = `${opp?.hero?.name ?? `p${v.current_player}`}${state.botMatch && v.current_player === 2 ? " (AI)" : ""}'s turn`;
+  }
+  const row = document.getElementById("armyRow");
+  if (!row) return;
+  const hero = me?.hero;
+  if (!hero) {
+    // A defeated hero must also clear the stale army chips.
+    set("heroName", "no hero");
+    row.replaceChildren();
+    return;
+  }
+  set("heroName", `${hero.name} · L${hero.level ?? 1}`);
+  row.replaceChildren();
+  for (const s of hero.army) {
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    const img = document.createElement("img");
+    img.src = `sprites/${neutralSprite(s.kind)}.png`;
+    img.alt = s.kind;
+    const num = document.createElement("span");
+    num.textContent = `${s.count}`;
+    chip.append(img, num);
+    row.append(chip);
+  }
 }
 
 // ---- town panel (M3) ----
@@ -707,6 +784,7 @@ function render(): void {
   if (!state.battle) townPanelRender();
   document.getElementById("endBtn")!.style.display = state.battle ? "none" : "";
   document.getElementById("turninfo")!.textContent = hud();
+  hudTopRender();
   (window as unknown as { RL: unknown }).RL = {
     view: state.view,
     battle: state.battle,

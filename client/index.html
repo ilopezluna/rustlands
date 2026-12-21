@@ -4,15 +4,43 @@
     <title>rustlands</title>
     <style>
       body { margin: 0; background: #111; color: #ccc; font-family: monospace; }
-      #hud { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #333; }
+      #topbar, #hud { display: flex; gap: 10px; align-items: center; padding: 6px 12px; }
+      #topbar { background: #1a1a1a; border-bottom: 2px solid #4a3b22; flex-wrap: wrap; }
+      .res { display: flex; gap: 5px; align-items: center; border: 1px solid #4a3b22; border-radius: 6px; padding: 3px 8px; background: #151515; }
+      .res img { width: 20px; height: 20px; image-rendering: pixelated; }
+      .res span { color: #f5b942; font-size: 13px; }
+      #dayLabel { color: #8c8; }
+      #turnBanner { padding: 3px 10px; border: 1px solid #555; border-radius: 6px; color: #999; }
+      #turnBanner.mine { background: #243; color: #ffd27a; border: 1px solid #f5b942; font-weight: bold; }
+      #heroChip { display: flex; gap: 6px; align-items: center; border: 1px solid #555; border-radius: 6px; padding: 2px 8px; background: #151515; }
+      #heroChip img { width: 20px; height: 20px; image-rendering: pixelated; }
+      #heroChip span { color: #aad8ff; }
+      #armyRow { display: flex; gap: 4px; flex-wrap: wrap; }
+      .chip { display: flex; gap: 3px; align-items: center; border: 1px solid #465; border-radius: 6px; padding: 2px 6px; background: #151515; }
+      .chip img { width: 18px; height: 18px; image-rendering: pixelated; }
+      .chip span { color: #ddd; font-size: 12px; }
+      #hud { border-bottom: 1px solid #333; }
       #hud button { font: inherit; background: #243; color: #ccc; border: 1px solid #465; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
       #hud button.active { background: #375; color: #fff; }
       #hud input { width: 220px; font: inherit; background: #1a1a1a; color: #ccc; border: 1px solid #444; border-radius: 6px; padding: 4px 8px; }
       #turninfo { flex: 1; }
+      #frame { position: relative; margin: 8px auto; width: fit-content; border: 2px solid #565; border-radius: 6px; background: #111; }
+      #toasts { position: absolute; top: 10px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; z-index: 10; }
+      .toast { background: rgba(24, 20, 12, 0.92); border: 1px solid #8a6a2b; border-radius: 6px; color: #eee; padding: 6px 14px; opacity: 1; transition: opacity 0.6s; }
+      .toast.gone { opacity: 0; }
       #log { padding: 4px 12px; max-height: 120px; overflow: auto; font-size: 12px; color: #9c9; white-space: pre-wrap; }
     </style>
   </head>
   <body>
+    <div id="topbar">
+      <div class="res"><img src="sprites/pile_scrap.png" alt="scrap" /><span id="resScrap">–</span></div>
+      <div class="res"><img src="sprites/pile_cells.png" alt="cells" /><span id="resCells">–</span></div>
+      <div class="res"><img src="sprites/pile_components.png" alt="components" /><span id="resComp">–</span></div>
+      <div id="dayLabel">–</div>
+      <div id="turnBanner">waiting…</div>
+      <div id="heroChip"><img src="sprites/hero_avatar.png" alt="hero" /><span id="heroName">—</span></div>
+      <div id="armyRow"></div>
+    </div>
     <div id="hud">
       <label title="Player 2 is the server's bot — nobody joins the seat"><input type="checkbox" id="botToggle" style="vertical-align:middle" /> vs bot</label>
       <button id="createBtn" title="Open a match and wait for player 2 (a bot when 'vs bot' is checked)">New match</button>
@@ -25,7 +53,7 @@
       <button id="autoBtn" title="Quick-resolve the rest of the battle">Quick resolve</button>
       <span id="turninfo">ws: connecting…</span>
     </div>
-    <div id="game"></div>
+    <div id="frame"><div id="game"></div><div id="toasts"></div></div>
     <div id="townPanel" style="display:none; border:1px solid #565; margin:8px 12px; padding:8px; border-radius:8px;">
       <div style="display:flex; gap:10px; align-items:center;">
         <strong id="townTitle">Town</strong>
@@ -42,7 +70,7 @@
         <button id="recArcherBtn" title="2 archers × 60 cells (needs Archery Range)">Recruit 2 archers</button>
       </div>
     </div>
-    <div id="log">rustlands M3 — towns, composition, recruiting!</div>
+    <div id="log">rustlands M6 — look &amp; feel</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
