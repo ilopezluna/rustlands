@@ -503,12 +503,18 @@ class GameScene extends Phaser.Scene {
     // Hover steering (M6-T4): the arrow is advisory; the click path below is
     // byte-identical to before this slice.
     this.input.on("pointermove", (pointer: Phaser.Input.Pointer) => {
+      // Battles own the pointer; no map hover while one runs.
+      if (state.battle) {
+        state.hover = null;
+        return;
+      }
       const x = Math.floor(pointer.worldX / TILE);
       const y = Math.floor(pointer.worldY / TILE);
       state.hover = x >= 0 && y >= 0 && x < MAP && y < MAP ? { x, y } : null;
       redrawArrow();
     });
-    this.input.on("pointerout", () => {
+    // The canvas-leave signal is DOM-level (Phaser object-out is not it).
+    this.game.canvas.addEventListener("mouseleave", () => {
       state.hover = null;
       redrawArrow();
     });
@@ -590,8 +596,11 @@ function hoverPath(v: View, goal: { x: number; y: number }): Pos[] | null {
   const occupied = (x: number, y: number): boolean =>
     v.neutrals.some((n) => n.pos.x === x && n.pos.y === y) ||
     (v.players.some((p) => p.hero && p.id !== v.you && p.hero.pos.x === x && p.hero.pos.y === y) ?? false);
+  // Mirror core's routing: enemy towns are unnenterable, not even mid-route.
+  const enemyTown = (x: number, y: number): boolean =>
+    v.towns.some((t) => t.owner !== v.you && t.pos.x === x && t.pos.y === y);
   const passable = (x: number, y: number, isGoal: boolean): boolean =>
-    terrain[x * MAP + y] !== "x" && (!occupied(x, y) || isGoal);
+    terrain[x * MAP + y] !== "x" && !enemyTown(x, y) && (!occupied(x, y) || isGoal);
   const prev = new Map<string, string>();
   const key = (p: { x: number; y: number }): string => `${p.x},${p.y}`;
   const start = { x: hero.pos.x, y: hero.pos.y };
@@ -925,8 +934,11 @@ function onMessage(raw: MessageEvent): void {
     case "snapshot": {
       const news = describe(msg.events ?? []);
       if (msg.view) state.view = msg.view;
-      if (msg.battle) state.battle = msg.battle;
-      else state.battle = null;
+      if (msg.battle) {
+        // Battle world coordinates are not map hovers; park the steering.
+        state.hover = null;
+        state.battle = msg.battle;
+      } else state.battle = null;
       state.receivedAt = Date.now();
       render();
       if (news) log(news);
