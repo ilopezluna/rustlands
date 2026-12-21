@@ -28,6 +28,12 @@
       #toasts { position: absolute; top: 10px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; z-index: 10; }
       .toast { background: rgba(24, 20, 12, 0.92); border: 1px solid #8a6a2b; border-radius: 6px; color: #eee; padding: 6px 14px; opacity: 1; transition: opacity 0.6s; }
       .toast.gone { opacity: 0; }
+      .bpanel { position: absolute; top: 8px; left: 8px; z-index: 9; display: flex; gap: 8px; align-items: center; background: rgba(16, 14, 10, 0.92); border: 1px solid #6a5a3b; border-radius: 8px; padding: 6px 10px; }
+      .bpanel.opp { left: auto; right: 8px; flex-direction: row-reverse; }
+      .bpanel img { width: 24px; height: 24px; image-rendering: pixelated; }
+      .bpanel .pname { color: #ffd27a; font-size: 12px; }
+      .bpanel .oppon .pname, .bpanel.opp .pname { color: #9dd3ff; }
+      .bpanel .parmy { display: flex; gap: 3px; flex-wrap: wrap; max-width: 130px; }
       #log { padding: 4px 12px; max-height: 120px; overflow: auto; font-size: 12px; color: #9c9; white-space: pre-wrap; }
     </style>
   </head>
@@ -53,7 +59,20 @@
       <button id="autoBtn" title="Quick-resolve the rest of the battle">Quick resolve</button>
       <span id="turninfo">ws: connecting…</span>
     </div>
-    <div id="frame"><div id="game"></div><div id="toasts"></div></div>
+    <div id="frame">
+      <div id="panelMine" class="bpanel" style="display:none">
+        <img src="sprites/hero_avatar.png" alt="hero" />
+        <span class="pname">—</span>
+        <div class="parmy"></div>
+      </div>
+      <div id="panelOpp" class="bpanel opp" style="display:none">
+        <img src="sprites/hero_avatar.png" alt="hero" />
+        <span class="pname">—</span>
+        <div class="parmy"></div>
+      </div>
+      <div id="game"></div>
+      <div id="toasts"></div>
+    </div>
     <div id="townPanel" style="display:none; border:1px solid #565; margin:8px 12px; padding:8px; border-radius:8px;">
       <div style="display:flex; gap:10px; align-items:center;">
         <strong id="townTitle">Town</strong>

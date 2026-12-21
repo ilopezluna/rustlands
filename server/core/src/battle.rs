@@ -23,6 +23,16 @@ pub struct BattleView {
     pub acting_side: Option<u8>,
     pub your_side: u8,
     pub stacks: Vec<BattleStackView>,
+    /// The round's acting order (living stacks only), for the client's queue
+    /// strip; `#[serde(default)]` keeps older payloads deserializable.
+    #[serde(default)]
+    pub queue: Vec<BattleQueueView>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct BattleQueueView {
+    pub kind: String,
+    pub side: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -235,6 +245,15 @@ impl Battle {
                     defending: s.defending,
                     hp: s.pool,
                     hp_max: s.initial_pool,
+                })
+                .collect(),
+            queue: self
+                .queue
+                .iter()
+                .filter(|&&i| self.stacks[i].count > 0)
+                .map(|&i| BattleQueueView {
+                    kind: self.stacks[i].unit.kind.to_string(),
+                    side: self.stacks[i].side,
                 })
                 .collect(),
         }
