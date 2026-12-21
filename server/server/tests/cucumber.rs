@@ -166,8 +166,16 @@ async fn live_match(w: &mut WSWorld, turn_seconds: u16) {
         })
         .await;
     match creator.recv(Duration::from_secs(2)).await {
-        Some(Payload::Created { match_id, .. }) => {
+        Some(Payload::Created {
+            match_id,
+            view: first_view,
+            ..
+        }) => {
             w.match_id = Some(match_id.clone());
+            // The created snapshot is the first view: keep it for assertions
+            // that need the seeded state (terrain classes, M9-T1).
+            w.last_view = Some(first_view);
+
             let joiner = connect_party(w).await;
             joiner.send(&Payload::Join { match_id }).await;
             match joiner.recv(Duration::from_secs(2)).await {
@@ -208,6 +216,23 @@ async fn moves_once(w: &mut WSWorld, player: u8, col: u8, row: u8) {
     }
     w.views = views;
     w.last_view = w.views.last().cloned();
+}
+
+#[then(regex = r#"the view's terrain string encodes (\d+) rough and (\d+) blocked tiles"#)]
+async fn terrain_encoded_wire(w: &mut WSWorld, rough: usize, blocked: usize) {
+    let v = w
+        .last_view
+        .as_ref()
+        .expect("no snapshot to check terrain on");
+    let t = v.terrain.as_deref().expect("terrain in the view");
+    let r = t.chars().filter(|c| *c == '=').count();
+    let b = t.chars().filter(|c| *c == 'x').count();
+    assert_eq!(
+        (r, b),
+        (rough, blocked),
+        "seeded terrain classes mismatch: {}",
+        t
+    );
 }
 
 #[then("the move is rejected")]

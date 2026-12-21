@@ -273,7 +273,8 @@ pub struct Match {
     pub neutrals: Vec<NeutralStack>,
     pub piles: Vec<Pile>,
     pub towns: Vec<Town>,
-    /// Tile classes (issue #39): the seeded map starts all-clear.
+    /// Tile classes (issue #39, seeded since #64/M9-T1): a fresh match is
+    /// clear everywhere until `seed_standard` roughs/blocks its arrangement.
     pub terrain: [[Terrain; MAP_SIZE as usize]; MAP_SIZE as usize],
     current: usize,
     pub day: u32,
@@ -547,6 +548,27 @@ impl Match {
             }
         }
         self.place_neutral(WOLF, 4, Pos { x: 10, y: 13 });
+        // M9-T1 (#64): standard matches finally use the terrain classes.
+        // Deterministic placement, chosen OFF the frozen wire choreography
+        // (endings-over-wire bot route (15,15)->(10,13)->(10,10)->(5,2) and
+        // the human corridor (0,0)->(5,2)) so pinned routes stay pinned.
+        // Static constants, in-bounds by construction: write the field
+        // directly instead of place_terrain's fallible guard.
+        for (x, y) in [
+            (4, 8),
+            (7, 13),
+            (12, 2),
+            (13, 3),
+            (2, 6),
+            (14, 10),
+            (1, 12),
+            (11, 7),
+        ] {
+            self.terrain[x as usize][y as usize] = Terrain::Rough;
+        }
+        for (x, y) in [(3, 3), (9, 1), (5, 11), (13, 9), (6, 7)] {
+            self.terrain[x as usize][y as usize] = Terrain::Blocked;
+        }
     }
 
     pub fn apply(&mut self, intent: Intent) -> Result<Vec<Event>, Reject> {

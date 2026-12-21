@@ -1117,16 +1117,22 @@ function drawBattle(): void {
     const bg = scene.add.graphics().setDepth(0).setName("btl:bg");
     bg.fillStyle(0x181818, 1);
     bg.fillRect(0, 0, W, H);
-    if (scene.textures.exists("terrain_clear_b")) {
-      const cols = Math.ceil(W / 32);
-      const rows = Math.ceil(H / 32);
-      for (let gy = 0; gy < rows; gy++) {
-        for (let gx = 0; gx < cols; gx++) {
+    // Ground: the encounter's own terrain class, per-hex textured tiles
+    // with the map's deterministic variant hash (M9-T1) — no more washed
+    // 0.35-alpha tiling. The dark base stays under the hex gaps.
+    const hero = state.view?.players.find((p) => p.id === state.view?.you)?.hero;
+    const mark = hero ? ((state.view?.terrain ?? "")[hero.pos.x * MAP + hero.pos.y] ?? ".") : ".";
+    const base = mark === "=" ? "terrain_rough" : mark === "x" ? "terrain_blocked" : "terrain_clear";
+    for (let row = 0; row < B_ROWS; row++) {
+      for (let col = 0; col < B_COLS; col++) {
+        const c = hexCenter(col, row);
+        if (scene.textures.exists(base as SpriteKey)) {
           scene.add
-            .image(gx * 32 + 16, gy * 32 + 16, "terrain_clear_b")
-            .setAlpha(0.35)
+            .image(c.x, c.y, terrainSprite(base, col, row, scene))
+            .setDisplaySize(TILE, TILE)
+            .setOrigin(0.5, 0.5)
             .setDepth(0)
-            .setName(`bgr:${gx}-${gy}`);
+            .setName(`bgr:${col}-${row}`);
         }
       }
     }
