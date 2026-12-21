@@ -58,7 +58,7 @@ RPG = [
 # The two tents are 2x2 tiles on the sheet: key → the union's top-left tile.
 RPG_2X2 = {"town_barracks": (46, 10), "town_village_hall": (48, 10)}
 TINY = {"town_town_hall": 90, "town_capital": 91, "town_archery_range": 95, "terrain_blocked": 97}
-MICRO = {"unit_raiders": 9, "unit_riflemen": 10, "unit_archers": 7, "unit_wolves": 21, "hero_avatar": 4}
+MICRO = {"unit_raiders": 9, "unit_riflemen": 10, "unit_archers": 7, "unit_wolves": 21, "hero_avatar": 4, "unit_scavengers": 5, "unit_ghouls": 11}
 
 
 def main() -> None:
