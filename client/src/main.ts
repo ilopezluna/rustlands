@@ -504,6 +504,8 @@ const SPRITE_KEYS = [
   "unit_riflemen",
   "unit_archers",
   "unit_wolves",
+  "unit_scavengers",
+  "unit_ghouls",
   "prop_tree_green",
   "prop_tree_orange",
   "prop_pine",
@@ -660,6 +662,10 @@ function neutralSprite(kind: string): SpriteKey {
     ? "unit_archers"
     : kind === "wolves"
     ? "unit_wolves"
+    : kind === "scavengers"
+    ? "unit_scavengers"
+    : kind === "ghouls"
+    ? "unit_ghouls"
     : kind === "riflemen"
     ? "unit_riflemen"
     : "unit_raiders";
@@ -670,6 +676,8 @@ const NEUTRAL_FALLBACK: Record<string, number> = {
   archers: 0x6ec7f5,
   wolves: 0xf0a35e,
   riflemen: 0x6ee7a8,
+  scavengers: 0xd9b077,
+  ghouls: 0x86efac,
 };
 
 function terrainSprite(base: string, x: number, y: number, scene: Phaser.Scene): SpriteKey {

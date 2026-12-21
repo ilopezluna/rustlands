@@ -73,6 +73,26 @@ pub const WOLF: Unit = Unit {
     kind: "wolves",
 };
 
+/// M10-T2: wasteland variety — fast fragile foragers and a slow wall.
+pub const SCAVENGER: Unit = Unit {
+    hp: 8,
+    attack: 3,
+    defense: 1,
+    damage: 2,
+    speed: 5,
+    ranged: false,
+    kind: "scavengers",
+};
+pub const GHOUL: Unit = Unit {
+    hp: 14,
+    attack: 2,
+    defense: 3,
+    damage: 1,
+    speed: 2,
+    ranged: false,
+    kind: "ghouls",
+};
+
 /// One kind+count entry of a hero's army (one stack per kind, duplicates merge).
 #[derive(Debug, Clone)]
 pub struct HeroStack {
@@ -548,6 +568,10 @@ impl Match {
             }
         }
         self.place_neutral(WOLF, 4, Pos { x: 10, y: 13 });
+        // M10-T2: the new kinds join the seeding, OFF the frozen bot route
+        // and greedy targeting order (nearest target stays (10,13) at 7).
+        self.place_neutral(SCAVENGER, 3, Pos { x: 2, y: 9 });
+        self.place_neutral(GHOUL, 2, Pos { x: 13, y: 6 });
         // M9-T1 (#64): standard matches finally use the terrain classes.
         // Deterministic placement, chosen OFF the frozen wire choreography
         // (endings-over-wire bot route (15,15)->(10,13)->(10,10)->(5,2) and
@@ -1173,6 +1197,17 @@ mod numeric_bounds_tests {
         assert!(kinds.contains(&"raiders"), "got {kinds:?}");
         assert!(kinds.contains(&"wolves"), "got {kinds:?}");
         assert!(kinds.contains(&"archers"), "got {kinds:?}");
-        assert_eq!(kinds.len(), 3, "three seeded neutrals, got {kinds:?}");
+        assert!(kinds.contains(&"scavengers"), "got {kinds:?}");
+        assert!(kinds.contains(&"ghouls"), "got {kinds:?}");
+        assert_eq!(kinds.len(), 5, "five seeded neutrals, got {kinds:?}");
+        // The new kinds sit exactly where seeded (M10-T2).
+        let at = |x: u8, y: u8| {
+            v.neutrals
+                .iter()
+                .find(|n| n.pos.x == x && n.pos.y == y)
+                .map(|n| n.kind.clone())
+        };
+        assert_eq!(at(2, 9).as_deref(), Some("scavengers"));
+        assert_eq!(at(13, 6).as_deref(), Some("ghouls"));
     }
 }
