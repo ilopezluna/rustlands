@@ -85,6 +85,10 @@ const state = {
   townCards: [] as { x: number; y: number; w: number; h: number; name: string; clickable: boolean }[],
   townButtons: [] as { x: number; y: number; unit: string; delta: number }[],
   recr: {} as Record<string, number>,
+  // M11-T2: garrison transfer — the shared stepper count and one row per stack.
+  trCount: 1,
+  trBtns: [] as { x: number; y: number; delta: number }[],
+  trRows: [] as { x: number; y: number; w: number; h: number; kind: string; toGarrison: boolean; count: number }[],
 };
 
 function log(text: string): void {
@@ -320,6 +324,7 @@ function townSprite(name: string): SpriteKey {
 function enterTown(): void {
   state.inTown = true;
   state.recr = { raiders: 1, archers: 1 };
+  state.trCount = 1;
   state.townCards = [];
   if (state.scene) {
     // Phaser 4 boots only the first configured scene; launch on demand.
@@ -444,8 +449,46 @@ function twRender(town: Phaser.Scene): void {
     state.townButtons.push({ x: 250, y: y + 14, unit, delta: 1 });
     state.townButtons.push({ x: 296, y: y + 10, unit, delta: 0 });
   });
+  // M11-T2: garrison transfer bar — one stepper, click a stack to move it.
+  state.trBtns = [];
+  state.trRows = [];
+  town.add
+    .text(30, 374, "Garrison transfer · move", { color: "#ddd", fontSize: "11px" })
+    .setDepth(1)
+    .setName("tw:trt");
+  town.add.text(196, 372, "−", { color: "#eee", fontSize: "16px" }).setDepth(1).setName("tw:trminus");
+  town.add
+    .text(222, 374, `${state.trCount}`, { color: "#f5b942", fontSize: "13px" })
+    .setDepth(1)
+    .setName("tw:trn");
+  town.add.text(248, 372, "+", { color: "#eee", fontSize: "16px" }).setDepth(1).setName("tw:trplus");
+  state.trBtns.push({ x: 192, y: 368, delta: -1 });
+  state.trBtns.push({ x: 244, y: 368, delta: 1 });
+  const groups: [string, { kind: string; count: number }[], boolean, number, string][] = [
+    ["Army ▸ town", me.hero?.army ?? [], true, 30, "#f5b942"],
+    ["Garrison ▸ hero", tw.garrison, false, 300, "#8c8"],
+  ];
+  for (const [label, stacks, toGarrison, x, color] of groups) {
     town.add
-      .text(552, 6, "✕ close", { color: "#eee", fontSize: "11px" })
+      .text(x, 392, label, { color: "#aaa", fontSize: "10px" })
+      .setDepth(1)
+      .setName(`tw:trh:${x}`);
+    stacks.forEach((s, i) => {
+      const ry = 408 + i * 20;
+      const g = town.add.graphics().setDepth(1).setName(`tw:trr:${x}:${s.kind}`);
+      g.fillStyle(0x1c1c1c, 0.92);
+      g.fillRect(x, ry, 250, 18);
+      g.lineStyle(1, toGarrison ? 0x7a5a12 : 0x2f5f2f, 1);
+      g.strokeRect(x, ry, 250, 18);
+      town.add
+        .text(x + 6, ry + 3, `${s.count} ${s.kind}`, { color, fontSize: "11px" })
+        .setDepth(1)
+        .setName(`tw:trl:${x}:${s.kind}`);
+      state.trRows.push({ x, y: ry, w: 250, h: 18, kind: s.kind, toGarrison, count: s.count });
+    });
+  }
+  town.add
+    .text(552, 6, "✕ close", { color: "#eee", fontSize: "11px" })
       .setDepth(1)
       .setName("tw:close");
 }
@@ -460,6 +503,29 @@ function townClick(town: Phaser.Scene, wx: number, wy: number): void {
     if (c.clickable && wx >= c.x && wx <= c.x + c.w && wy >= c.y && wy <= c.y + c.h) {
       sfx("blip");
       send({ type: "build", building: c.name });
+      return;
+    }
+  }
+  for (const b of state.trBtns) {
+    if (wx >= b.x && wx <= b.x + 26 && wy >= b.y && wy <= b.y + 22) {
+      const next = Math.max(1, state.trCount + b.delta);
+      if (next !== state.trCount) {
+        state.trCount = next;
+        if (state.townScene) twRender(state.townScene);
+      }
+      return;
+    }
+  }
+  for (const r of state.trRows) {
+    if (wx >= r.x && wx <= r.x + r.w && wy >= r.y && wy <= r.y + r.h) {
+      sfx("blip");
+      // The server clamps too; sending the stack size keeps the UI honest.
+      send({
+        type: "garrisontransfer",
+        to_garrison: r.toGarrison,
+        unit: r.kind,
+        count: Math.min(state.trCount, r.count),
+      });
       return;
     }
   }

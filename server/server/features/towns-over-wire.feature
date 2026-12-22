@@ -12,3 +12,12 @@ Feature: Towns over the wire
     When player 1 recruits 2 raiders
     Then the snapshot shows player 1's garrison holding "2 raiders"
     And player 1's stock reads 100 scrap, 240 cells
+
+  Scenario: A garrison transfer moves a split stack out of the army and back
+    Given a live match with a 60-second per-turn timer
+    When player 1 moves 4 riflemen from the army to the garrison
+    Then the snapshot shows player 1's garrison holding "4 riflemen"
+    And player 1's army reads "6 riflemen; 4 archers"
+    When player 1 moves 4 riflemen from the garrison to the army
+    Then player 1's army reads "10 riflemen; 4 archers"
+    And the snapshot shows player 1's garrison holding ""
