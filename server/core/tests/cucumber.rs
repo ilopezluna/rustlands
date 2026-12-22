@@ -23,10 +23,7 @@ fn set_hero(w: &mut GameWorld, name: &str, x: u8, y: u8, mp: u16) {
 async fn new_map(w: &mut GameWorld, width: u8, height: u8) {
     assert_eq!(
         (width, height),
-        (
-            rustlands_core::game::MAP_W,
-            rustlands_core::game::MAP_H
-        ),
+        (rustlands_core::game::MAP_W, rustlands_core::game::MAP_H),
         "the feature declares the core's map dimensions"
     );
     w.game = Some(Match::new_two_players());
@@ -37,7 +34,11 @@ async fn view_reports_map(w: &mut GameWorld, width: u8, height: u8) {
     let v = w.last_view.as_ref().expect("the view was built");
     assert_eq!((v.map_w, v.map_h), (width, height));
     let terrain = v.terrain.as_ref().expect("terrain in the view");
-    assert_eq!(terrain.len(), width as usize * height as usize, "one mark per tile");
+    assert_eq!(
+        terrain.len(),
+        width as usize * height as usize,
+        "one mark per tile"
+    );
 }
 
 #[when(regex = r"the wilds are seeded with (\d+)")]
@@ -45,7 +46,7 @@ async fn wilds_seeded(w: &mut GameWorld, seed: u64) {
     w.game.as_mut().unwrap().seed_wilds(seed);
 }
 
-#[then(regex = r"a match seeded with (\d+) has (same|different) terrain")]
+#[then(regex = r"a match seeded with (\d+) has (?:the )?(same|different) terrain")]
 async fn wilds_compared(w: &mut GameWorld, seed: u64, relation: String) {
     let mut other = Match::new_two_players();
     other.seed_wilds(seed);

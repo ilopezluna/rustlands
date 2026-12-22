@@ -191,6 +191,9 @@ async fn handle_conn(socket: WebSocket, registry: Registry) {
                     bot,
                 };
                 lm.game.seed_standard();
+                // shortcut: one fixed seed for every match until designed maps
+                // arrive; per-match seeds need a reproducible seed on the wire.
+                lm.game.seed_wilds(1);
                 let view = lm.game.view_for(&id, turn_seconds, 1);
                 // Insert before the reply leaves: a joiner arriving right after
                 // reading the id can never miss the match.

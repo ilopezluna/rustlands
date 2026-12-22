@@ -4,7 +4,12 @@ import Phaser from "phaser";
 const WS_URL = (import.meta.env.VITE_WS_URL as string | undefined) ?? "ws://localhost:3000/ws";
 
 const TILE = 36;
-const MAP = 16;
+// The adventure grid ships its own dims with every snapshot (M13-T1): 36x36 now,
+// and these track it. The canvas still shows the 16x16 home region until the
+// camera lands (M13-T3), so clicks and hovers stay inside what you can see.
+const HOME_VIEW = 16;
+let MAP = HOME_VIEW;
+let MAPH = HOME_VIEW;
 const ROWH = 36;
 const B_COLS = 15;
 const B_ROWS = 11;
@@ -20,6 +25,8 @@ type View = {
   current_player: number;
   turn_seconds: number;
   winner: number | null;
+  map_w?: number;
+  map_h?: number;
   terrain?: string;
   players: {
     id: number;
@@ -886,7 +893,7 @@ class GameScene extends Phaser.Scene {
         if (!v || v.winner !== null || v.current_player !== v.you) return;
         const x = Math.floor(pointer.worldX / TILE);
         const y = Math.floor(pointer.worldY / TILE);
-        if (x >= 0 && y >= 0 && x < MAP && y < MAP) {
+        if (x >= 0 && y >= 0 && x < MAP && y < MAPH) {
           const town = v.towns.find((t) => t.pos.x === x && t.pos.y === y);
           const me = v.players.find((p) => p.id === v.you);
           if (town && town.owner === v.you && me?.hero && me.hero.pos.x === x && me.hero.pos.y === y) {
@@ -910,7 +917,7 @@ class GameScene extends Phaser.Scene {
       }
       const x = Math.floor(pointer.worldX / TILE);
       const y = Math.floor(pointer.worldY / TILE);
-      state.hover = x >= 0 && y >= 0 && x < MAP && y < MAP ? { x, y } : null;
+      state.hover = x >= 0 && y >= 0 && x < MAP && y < MAPH ? { x, y } : null;
       redrawArrow();
     });
     // The canvas-leave signal is DOM-level (Phaser object-out is not it).
@@ -1021,7 +1028,7 @@ function drawMap(): void {
     // Terrain: '.' clear, '=' rough, 'x' blocked (row-major x-then-y, index x*MAP+y).
     const terrain = v.terrain ?? "";
     for (let x = 0; x < MAP; x++) {
-      for (let y = 0; y < MAP; y++) {
+      for (let y = 0; y < MAPH; y++) {
         const mark = terrain[x * MAP + y] ?? ".";
         const key: SpriteKey =
           mark === "x"
@@ -1094,7 +1101,7 @@ function hoverPath(v: View, goal: { x: number; y: number }): Pos[] | null {
     ] as const) {
       const nx = cur.x + dx;
       const ny = cur.y + dy;
-      if (nx < 0 || ny < 0 || nx >= MAP || ny >= MAP) continue;
+      if (nx < 0 || ny < 0 || nx >= MAP || ny >= MAPH) continue;
       const k = key({ x: nx, y: ny });
       if (prev.has(k) || !passable(nx, ny, nx === goal.x && ny === goal.y)) continue;
       prev.set(k, key(cur));
@@ -1619,7 +1626,11 @@ function onMessage(raw: MessageEvent): void {
       break;
     case "snapshot": {
       const news = describe(msg.events ?? []);
-      if (msg.view) state.view = msg.view;
+      if (msg.view) {
+        state.view = msg.view;
+        MAP = msg.view.map_w ?? HOME_VIEW;
+        MAPH = msg.view.map_h ?? HOME_VIEW;
+      }
       if (msg.battle) {
         // Battle world coordinates are not map hovers; park the steering.
         state.hover = null;
@@ -1639,7 +1650,11 @@ function onMessage(raw: MessageEvent): void {
 }
 
 function take(msg: WireMsg): void {
-  if (msg.view) state.view = msg.view;
+  if (msg.view) {
+    state.view = msg.view;
+    MAP = msg.view.map_w ?? HOME_VIEW;
+    MAPH = msg.view.map_h ?? HOME_VIEW;
+  }
   state.receivedAt = Date.now();
   render();
 }
@@ -1711,7 +1726,7 @@ new Phaser.Game({
   type: Phaser.AUTO,
   parent: "game",
   width: B_COLS * TILE + TILE,
-  height: MAP * TILE,
+  height: HOME_VIEW * TILE,
   backgroundColor: "#111111",
   scene: [GameScene, TownScene] as unknown as Phaser.Scene[],
 });

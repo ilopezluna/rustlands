@@ -1,10 +1,19 @@
-//! The M1 slice rules: 16x16 map, one hero per player, orthogonal movement,
+//! The adventure slice rules: a 36x36 map, one hero per player, movement,
 //! resource pickup, auto-resolved deterministic combat.
 //! Turn cycles land with their failing tests (next tracer bullet).
 
 use serde::{Deserialize, Serialize};
 
-pub const MAP_SIZE: u8 = 16;
+/// The adventure grid (M13-T1). The map grew outward from the 16x16 slice:
+/// the home region keeps its pinned anchors and wilds are generated beyond it.
+pub const MAP_W: u8 = 36;
+pub const MAP_H: u8 = 36;
+
+/// Flat index of a tile in `Match::terrain` (and in the view's terrain and
+/// `seen` strings, which are x-major): `x * MAP_W + y`.
+pub fn tile_index(x: u8, y: u8) -> usize {
+    x as usize * MAP_W as usize + y as usize
+}
 pub const DAILY_MOVEMENT_POINTS: u16 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,6 +21,11 @@ pub struct Pos {
     pub x: u8,
     pub y: u8,
 }
+
+/// Where the two players and their towns start. Player 2 keeps the old
+/// south-east corner of the home region; symmetric starts need designed maps.
+pub const P1_START: Pos = Pos { x: 0, y: 0 };
+pub const P2_START: Pos = Pos { x: 15, y: 15 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -308,6 +322,27 @@ impl Player {
     }
 }
 
+/// A tiny deterministic generator (LCG): the wilds need no dependency and the
+/// same seed must paint the same map on every run.
+struct Lcg(u64);
+
+impl Lcg {
+    fn new(seed: u64) -> Self {
+        Self(
+            seed.wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407),
+        )
+    }
+
+    fn percent(&mut self) -> u8 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((self.0 >> 33) % 100) as u8
+    }
+}
+
 #[derive(Debug)]
 pub struct Match {
     pub players: Vec<Player>,
@@ -316,7 +351,7 @@ pub struct Match {
     pub towns: Vec<Town>,
     /// Tile classes (issue #39, seeded since #64/M9-T1): a fresh match is
     /// clear everywhere until `seed_standard` roughs/blocks its arrangement.
-    pub terrain: [[Terrain; MAP_SIZE as usize]; MAP_SIZE as usize],
+    pub terrain: Vec<Terrain>,
     current: usize,
     pub day: u32,
     pub winner: Option<u8>,
@@ -341,7 +376,13 @@ pub struct MatchView {
     pub current_player: u8,
     pub turn_seconds: u16,
     pub winner: Option<u8>,
-    /// The adventure terrain, x-major (index x * MAP_SIZE + y):
+    /// The adventure grid's dimensions (M13-T1); `terrain` and `seen` are
+    /// x-major strings of `map_w * map_h` marks.
+    #[serde(default)]
+    pub map_w: u8,
+    #[serde(default)]
+    pub map_h: u8,
+    /// The adventure terrain, x-major (index x * map_w + y):
     /// '.', '=' (rough), 'x' (blocked).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terrain: Option<String>,
@@ -421,6 +462,8 @@ impl MatchView {
             current_player,
             turn_seconds,
             winner: None,
+            map_w: MAP_W,
+            map_h: MAP_H,
             terrain: None,
             players: vec![
                 PlayerView {
@@ -472,7 +515,7 @@ impl Match {
                     cells: 400,
                     components: 100,
                     alive: true,
-                    hero: Some(hero("Ash", 1, Pos { x: 0, y: 0 })),
+                    hero: Some(hero("Ash", 1, P1_START)),
                 },
                 Player {
                     id: 2,
@@ -480,14 +523,7 @@ impl Match {
                     cells: 400,
                     components: 100,
                     alive: true,
-                    hero: Some(hero(
-                        "Bolt",
-                        2,
-                        Pos {
-                            x: MAP_SIZE - 1,
-                            y: MAP_SIZE - 1,
-                        },
-                    )),
+                    hero: Some(hero("Bolt", 2, P2_START)),
                 },
             ],
             neutrals: vec![],
@@ -495,23 +531,20 @@ impl Match {
             towns: vec![
                 Town {
                     owner: 1,
-                    pos: Pos { x: 0, y: 0 },
+                    pos: P1_START,
                     garrison: vec![],
                     buildings: vec!["village_hall"],
                     build_queue: None,
                 },
                 Town {
                     owner: 2,
-                    pos: Pos {
-                        x: MAP_SIZE - 1,
-                        y: MAP_SIZE - 1,
-                    },
+                    pos: P2_START,
                     garrison: vec![],
                     buildings: vec!["village_hall"],
                     build_queue: None,
                 },
             ],
-            terrain: [[Terrain::Clear; MAP_SIZE as usize]; MAP_SIZE as usize],
+            terrain: vec![Terrain::Clear; MAP_W as usize * MAP_H as usize],
             current: 0,
             day: 1,
             winner: None,
@@ -520,19 +553,19 @@ impl Match {
 
     /// Places a tile class; a single class per tile (issue #39).
     pub fn place_terrain(&mut self, x: u8, y: u8, class: Terrain) -> Result<(), Reject> {
-        if x >= MAP_SIZE || y >= MAP_SIZE {
+        if x >= MAP_W || y >= MAP_H {
             return Err(Reject::OutOfBounds);
         }
-        self.terrain[x as usize][y as usize] = class;
+        self.terrain[tile_index(x, y)] = class;
         Ok(())
     }
 
     /// The movement points one step onto this tile costs (Clear 1, Rough 2).
     pub fn step_cost(&self, pos: Pos) -> Option<u16> {
-        if pos.x >= MAP_SIZE || pos.y >= MAP_SIZE {
+        if pos.x >= MAP_W || pos.y >= MAP_H {
             return None;
         }
-        match self.terrain[pos.x as usize][pos.y as usize] {
+        match self.terrain[tile_index(pos.x, pos.y)] {
             Terrain::Clear => Some(1),
             Terrain::Rough => Some(2),
             Terrain::Blocked => None,
@@ -621,10 +654,47 @@ impl Match {
             (1, 12),
             (11, 7),
         ] {
-            self.terrain[x as usize][y as usize] = Terrain::Rough;
+            self.terrain[tile_index(x, y)] = Terrain::Rough;
         }
         for (x, y) in [(3, 3), (9, 1), (5, 11), (13, 9), (6, 7)] {
-            self.terrain[x as usize][y as usize] = Terrain::Blocked;
+            self.terrain[tile_index(x, y)] = Terrain::Blocked;
+        }
+    }
+
+    /// Fills everything outside the home region (x < 16, y < 16) with designed
+    /// wilds, deterministically from `seed`: a rubble field, a highland, a
+    /// scatter, and a clear corridor that keeps the far corner reachable.
+    /// The home region keeps its pinned layout untouched (M13-T1).
+    pub fn seed_wilds(&mut self, seed: u64) {
+        const HOME: u8 = 16;
+        let mut rng = Lcg::new(seed);
+        for x in 0..MAP_W {
+            for y in 0..MAP_H {
+                if x < HOME && y < HOME {
+                    continue;
+                }
+                let roll = rng.percent();
+                let rubble = (20..=26).contains(&x) && (3..=11).contains(&y);
+                let highland = (3..=13).contains(&x) && (20..=30).contains(&y);
+                let class = if rubble && roll < 35 {
+                    Terrain::Blocked
+                } else if (highland && roll < 30) || roll < 12 {
+                    Terrain::Rough
+                } else {
+                    Terrain::Clear
+                };
+                self.terrain[tile_index(x, y)] = class;
+            }
+        }
+        for x in HOME..MAP_W {
+            for y in HOME..HOME + 2 {
+                self.terrain[tile_index(x, y)] = Terrain::Clear;
+            }
+        }
+        for y in HOME..MAP_H {
+            for x in MAP_W - 2..MAP_W {
+                self.terrain[tile_index(x, y)] = Terrain::Clear;
+            }
         }
     }
 
@@ -647,10 +717,11 @@ impl Match {
             current_player: self.current_player(),
             turn_seconds,
             winner: self.winner,
+            map_w: MAP_W,
+            map_h: MAP_H,
             terrain: Some(
                 self.terrain
                     .iter()
-                    .flat_map(|row| row.iter())
                     .map(|t| match t {
                         Terrain::Clear => '.',
                         Terrain::Rough => '=',
@@ -726,7 +797,7 @@ impl Match {
     }
 
     fn apply_move(&mut self, name: &str, dest: Pos) -> Result<Vec<Event>, Reject> {
-        if dest.x >= MAP_SIZE || dest.y >= MAP_SIZE {
+        if dest.x >= MAP_W || dest.y >= MAP_H {
             return Err(Reject::NoPath);
         }
         let (owner, from, mp) = {
@@ -1249,8 +1320,7 @@ impl Match {
     }
 }
 
-/// BFS over orthogonal steps on the MAP_SIZE grid; blocked tiles are impassable.
-/// Weighted Dijkstra over orthogonal steps on the MAP_SIZE grid; `blocked`
+/// Weighted Dijkstra over orthogonal steps on the MAP_W x MAP_H grid; `blocked`
 /// tiles are impassable and `cost_of` prices a step (None = impassable too).
 /// Returns (total cost, steps). Equal-cost ties keep the first discovery,
 /// keeping the walker's choice deterministic.
@@ -1263,17 +1333,18 @@ pub(crate) fn shortest_path(
     if from == to {
         return Some((0, vec![]));
     }
-    let mut dist: [[u32; 16]; 16] = [[u32::MAX; 16]; 16];
-    let mut prev: [[Option<Pos>; 16]; 16] = [[None; 16]; 16];
+    let tiles = MAP_W as usize * MAP_H as usize;
+    let mut dist: Vec<u32> = vec![u32::MAX; tiles];
+    let mut prev: Vec<Option<Pos>> = vec![None; tiles];
     // Equal-cost ties pop in the former BFS (FIFO) order: the discovery
     // sequence rides in the heap key.
     let mut discovered: u32 = 0;
     let mut heap = std::collections::BinaryHeap::new();
-    dist[from.x as usize][from.y as usize] = 0;
+    dist[tile_index(from.x, from.y)] = 0;
     discovered += 1;
     heap.push(std::cmp::Reverse((0u32, discovered - 1, from.x, from.y)));
     while let Some(std::cmp::Reverse((d, _s, x, y))) = heap.pop() {
-        if d > dist[x as usize][y as usize] {
+        if d > dist[tile_index(x, y)] {
             continue; // stale entry
         }
         let p = Pos { x, y };
@@ -1283,7 +1354,7 @@ pub(crate) fn shortest_path(
         for (dx, dy) in [(-1i8, 0i8), (1, 0), (0, -1), (0, 1)] {
             let nx = x as i8 + dx;
             let ny = y as i8 + dy;
-            if !(0..MAP_SIZE as i8).contains(&nx) || !(0..MAP_SIZE as i8).contains(&ny) {
+            if !(0..MAP_W as i8).contains(&nx) || !(0..MAP_H as i8).contains(&ny) {
                 continue;
             }
             let nxt = Pos {
@@ -1297,24 +1368,24 @@ pub(crate) fn shortest_path(
                 continue;
             };
             let nd = d + u32::from(sc);
-            if nd < dist[nx as usize][ny as usize] {
-                dist[nx as usize][ny as usize] = nd;
-                prev[nx as usize][ny as usize] = Some(p);
+            if nd < dist[tile_index(nx as u8, ny as u8)] {
+                dist[tile_index(nx as u8, ny as u8)] = nd;
+                prev[tile_index(nx as u8, ny as u8)] = Some(p);
                 discovered += 1;
                 heap.push(std::cmp::Reverse((nd, discovered - 1, nx as u8, ny as u8)));
             }
         }
     }
-    if dist[to.x as usize][to.y as usize] == u32::MAX {
+    if dist[tile_index(to.x, to.y)] == u32::MAX {
         return None;
     }
-    let cost = dist[to.x as usize][to.y as usize];
+    let cost = dist[tile_index(to.x, to.y)];
     let mut path = vec![];
     let mut cur = to;
     while cur != from {
         path.push(cur);
         // A gap in the parent chain would loop over the grid: bail out.
-        cur = prev[cur.x as usize][cur.y as usize]?;
+        cur = prev[tile_index(cur.x, cur.y)]?;
     }
     path.reverse();
     Some((cost, path))
