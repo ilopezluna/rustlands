@@ -42,6 +42,7 @@ type View = {
     pos: Pos;
     buildings: string[];
     garrison: { kind: string; count: number }[];
+    queued?: string | null;
   }[];
 };
 
@@ -191,6 +192,10 @@ function describe(events: Record<string, unknown>[]): string {
         break;
       case "movementReset":
         out.push("new day");
+        break;
+      case "buildingBuilt":
+        out.push(`${String(e.building)} finished in town`);
+        sfx("coin", 0.6);
         break;
       default:
         break;
@@ -356,11 +361,12 @@ function twRender(town: Phaser.Scene): void {
     const x = 30 + i * 140;
     const y = 46;
     const built = tw.buildings.includes(TOWN_CARDS[i]);
+    const isQueued = tw.queued === TOWN_CARDS[i];
     const spec = TOWN_BUILDINGS[TOWN_CARDS[i]];
     const missing = spec.need.some((n) => !tw.buildings.includes(n));
     const affordable = canAfford(me, spec.cost);
-    const clickable = !built && !missing && affordable;
-    const color = built ? 0x6ee7a8 : missing ? 0x666666 : affordable ? 0xf5b942 : 0x8a4444;
+    const clickable = !built && !isQueued && !missing && affordable && !tw.queued;
+    const color = built ? 0x6ee7a8 : isQueued ? 0x6699ff : missing ? 0x666666 : affordable ? 0xf5b942 : 0x8a4444;
     const g = town.add.graphics().setDepth(1).setName(`tw:card:${TOWN_CARDS[i]}`);
     g.fillStyle(0x161616, 0.92);
     g.fillRect(x, y, 130, 126);
@@ -382,7 +388,7 @@ function twRender(town: Phaser.Scene): void {
       .setDepth(1)
       .setName(`tw:cost:${TOWN_CARDS[i]}`);
     town.add
-      .text(x + 8, y + 112, built ? "✓ built" : missing ? `🔒 needs ${spec.need[0]}` : affordable ? "▶ click to build" : "✗ cannot afford", { color: built ? "#6ee7a8" : missing ? "#888" : affordable ? "#f5b942" : "#d98", fontSize: "9px" })
+      .text(x + 8, y + 112, built ? "✓ built" : isQueued ? "building — ready next day" : missing ? `🔒 needs ${spec.need[0]}` : affordable && !tw.queued ? "▶ click to build" : tw.queued ? "queue busy" : "✗ cannot afford", { color: built ? "#6ee7a8" : isQueued ? "#99bbff" : missing ? "#888" : affordable && !tw.queued ? "#f5b942" : tw.queued ? "#99bbff" : "#d98", fontSize: "9px" })
       .setDepth(1)
       .setName(`tw:st:${TOWN_CARDS[i]}`);
     if (clickable) state.townCards.push({ x, y, w: 130, h: 126, name: TOWN_CARDS[i], clickable: true });

@@ -438,10 +438,12 @@ async fn builds_over_wire(w: &mut WSWorld, player: u8, building: String) {
             building: building.clone(),
         })
         .await;
+    // M11-T1: the build queues — the visible change is the town's `queued`
+    // field, not the buildings list (that follows at the day rollover).
     let shown = move |v: &MatchView| {
         v.towns
             .iter()
-            .any(|t| t.owner == player && t.buildings.contains(&building))
+            .any(|t| t.owner == player && t.queued.as_deref() == Some(building.as_str()))
     };
     wait_town_snapshot(w, player, shown).await;
 }
@@ -575,6 +577,38 @@ async fn ends_turn_wire(w: &mut WSWorld) {
     w.views = views.clone();
     w.last_view = views.last().cloned();
     w.last_battle_seen = battle_seen;
+}
+
+/// M11-T1: the same drained turn-end for the second party, so a pair of
+/// EndTurns rolls the day while both snapshots stay capturable.
+#[when("player 2 ends their turn")]
+async fn ends_turn_2_wire(w: &mut WSWorld) {
+    let party = party_of(2, &w.creator, &w.joiner);
+    party.send(&Payload::EndTurn).await;
+    let mut views = vec![];
+    for _ in 0..5 {
+        match party.recv(Duration::from_secs(2)).await {
+            Some(Payload::Snapshot { view, .. }) => views.push(view),
+            Some(_) => {}
+            None => break, // inbox drained
+        }
+    }
+    w.views = views.clone();
+    w.last_view = views.last().cloned();
+}
+
+#[then(regex = r#"the snapshot lists player (\d+)'s queue as "([^"]*)""#)]
+async fn queue_lists_wire(w: &mut WSWorld, player: u8, expected: String) {
+    let v = w.last_view.as_ref().unwrap();
+    let got = v
+        .towns
+        .iter()
+        .find(|t| t.owner == player)
+        .unwrap()
+        .queued
+        .clone()
+        .unwrap_or_default();
+    assert_eq!(got, expected, "town build queue over the wire");
 }
 
 #[then(regex = r#"player (\d+)'s hero has moved off \((\d+),(\d+)\)"#)]

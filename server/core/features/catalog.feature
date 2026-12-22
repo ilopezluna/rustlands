@@ -1,12 +1,15 @@
 Feature: The full building and unit catalog
-  Green paths and exact rejects for every catalog entry (issue #43).
+  Green paths and exact rejects for every catalog entry (issue #43,
+  re-rained on the M11-T1 build queue: constructions complete at the rollover).
 
   Scenario: town_hall pays and raises the daily income
     Given a 16x16 square-tile map
     And player 1 has 900 scrap and 500 cells
     When player 1 builds the town_hall
     Then player 1 has 400 scrap and 200 cells
-    And player 1's town earns 300 cells a day
+    And player 1's town queue reads "town_hall"
+    When both players end their turns
+    Then player 1's town earns 300 cells a day
 
   Scenario: capital demands its prerequisite first
     Given a 16x16 square-tile map
@@ -18,24 +21,30 @@ Feature: The full building and unit catalog
     Given a 16x16 square-tile map
     And player 1 has 4100 scrap and 1900 cells and 500 components
     When player 1 builds the town_hall
-    And player 1 builds the capital
-    Then player 1 has 2600 scrap and 800 cells and 200 components
-    And player 1's town earns 500 cells a day
+    Then player 1 has 3600 scrap and 1600 cells and 500 components
+    When both players end their turns
+    Then player 1's town lists "village_hall, town_hall"
+    When player 1 builds the capital
+    Then player 1 has 2600 scrap and 900 cells and 200 components
+    When both players end their turns
+    Then player 1's town earns 500 cells a day
 
   Scenario: archery_range unlocks archers
     Given a 16x16 square-tile map
     And player 1 has 3000 scrap and 900 cells and 300 components
     When player 1 builds the barracks
+    When both players end their turns
     And player 1 builds the archery_range
-    Then player 1 has 2000 scrap and 400 cells and 200 components
-    When player 1 recruits 2 archers
-    Then player 1 has 2000 scrap and 280 cells and 200 components
+    When both players end their turns
+    And player 1 recruits 2 archers
+    Then player 1 has 2000 scrap and 480 cells and 200 components
     And player 1's town garrison holds "2 archers"
 
   Scenario: Rebuilding a built hall is AlreadyBuilt
     Given a 16x16 square-tile map
     And player 1 has 900 scrap and 500 cells
     When player 1 builds the town_hall
+    When both players end their turns
     And player 1 tries to build the town_hall
     Then the build is rejected with AlreadyBuilt
 
