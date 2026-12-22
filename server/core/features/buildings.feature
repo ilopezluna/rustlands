@@ -10,7 +10,10 @@ Feature: Town buildings pay for themselves
     And player 1 has 500 scrap and 300 cells
     When player 1 builds the barracks
     Then player 1 has 100 scrap and 100 cells
+    When both players end their turns
+    Then player 1 has 100 scrap and 200 cells
     And player 1's town lists "village_hall, barracks"
+    And player 1's town queue reads ""
 
   Scenario: Prerequisites and unlocks are enforced
     Given a 16x16 square-tile map

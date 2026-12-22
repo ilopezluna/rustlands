@@ -693,6 +693,26 @@ async fn has_built(w: &mut GameWorld, player: u8, building: String) {
         .unwrap()
         .build(player, &building)
         .expect("test-setup build must succeed");
+    // M11-T1: the setup helper flushes the queue like a real day would —
+    // two EndTurns are one wrapped cycle, so the building lands built.
+    let game = w.game.as_mut().unwrap();
+    game.apply(Intent::EndTurn)
+        .expect("setup rollover turn 1 must succeed");
+    game.apply(Intent::EndTurn)
+        .expect("setup rollover turn 2 must succeed");
+}
+
+#[then(regex = r#"player (\d+)'s town queue reads "([a-z_-]*)""#)]
+async fn queue_reads(w: &mut GameWorld, player: u8, expected: String) {
+    let game = w.game.as_ref().unwrap();
+    let t = game.towns.iter().find(|t| t.owner == player).unwrap();
+    let got = t.build_queue.map(|b| b.to_string());
+    let want = if expected.is_empty() {
+        None
+    } else {
+        Some(expected)
+    };
+    assert_eq!(got, want, "town build queue");
 }
 
 #[then(regex = r#"an? (scrap|cells|components) pile of (\d+) stands on \((\d+),(\d+)\)"#)]

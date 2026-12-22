@@ -142,6 +142,9 @@ pub struct Town {
     pub pos: Pos,
     pub garrison: Vec<HeroStack>,
     pub buildings: Vec<&'static str>, // starts with the built-in Village Hall
+    /// M11-T1: the building under construction (one per day, completed by the
+    /// day rollover). The cost is committed at queue time.
+    pub build_queue: Option<&'static str>,
 }
 
 impl Town {
@@ -227,6 +230,11 @@ pub enum Event {
         player: u8,
         cells: u16,
     },
+    /// M11-T1: a queued town building completed at the day rollover.
+    BuildingBuilt {
+        player: u8,
+        building: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,6 +256,8 @@ pub enum Reject {
     UnknownBuilding,
     AlreadyBuilt,
     MissingPrerequisite,
+    /// M11-T1: a build is already under construction this day.
+    QueueBusy,
     NotEnoughResources,
     UnknownUnit,
     NotUnlocked,
@@ -336,6 +346,10 @@ pub struct TownView {
     pub pos: Pos,
     pub buildings: Vec<String>,
     pub garrison: Vec<HeroStackView>,
+    /// M11-T1: the building under construction, if any. Absent when the
+    /// queue is empty so protocol-1 consumers stay byte-compatible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -467,6 +481,7 @@ impl Match {
                     pos: Pos { x: 0, y: 0 },
                     garrison: vec![],
                     buildings: vec!["village_hall"],
+                    build_queue: None,
                 },
                 Town {
                     owner: 2,
@@ -476,6 +491,7 @@ impl Match {
                     },
                     garrison: vec![],
                     buildings: vec!["village_hall"],
+                    build_queue: None,
                 },
             ],
             terrain: [[Terrain::Clear; MAP_SIZE as usize]; MAP_SIZE as usize],
@@ -684,6 +700,7 @@ impl Match {
                             count: s.count,
                         })
                         .collect(),
+                    queued: t.build_queue.map(|b| b.to_string()),
                 })
                 .collect(),
         }
@@ -859,6 +876,17 @@ impl Match {
                     });
                 }
             }
+            // M11-T1: the queued building completes with the new day, so the
+            // client sees it only after a full player cycle (HoMM3 cadence).
+            for t in self.towns.iter_mut() {
+                if let Some(queued) = t.build_queue.take() {
+                    t.buildings.push(queued);
+                    events.push(Event::BuildingBuilt {
+                        player: t.owner,
+                        building: queued.to_string(),
+                    });
+                }
+            }
             events.push(Event::MovementReset);
         }
         self.current = idx;
@@ -935,7 +963,9 @@ impl Match {
         }
     }
 
-    /// Builds a town building once, spending the full price (issue #18).
+    /// M11-T1: a build ENQUEUES. The price is committed at queue time
+    /// (HoMM3-style: one construction per day, no refunds); the day rollover
+    /// completes the queue (see apply_end_turn).
     pub fn build(&mut self, player_id: u8, building: &str) -> Result<(), Reject> {
         if self.winner.is_some() {
             return Err(Reject::GameOver);
@@ -959,6 +989,9 @@ impl Match {
         if town.buildings.contains(&building) {
             return Err(Reject::AlreadyBuilt); // a retry of a finished build
         }
+        if town.build_queue.is_some() {
+            return Err(Reject::QueueBusy); // one construction per day
+        }
         if !Self::afford(
             self.players.iter().find(|p| p.id == player_id).unwrap(),
             &cost,
@@ -967,17 +1000,19 @@ impl Match {
         }
         let player = self.players.iter_mut().find(|p| p.id == player_id).unwrap();
         Self::pay(player, &cost);
-        town.buildings.push({
-            // &'static names come straight from the catalog strings.
-            match building {
-                "town_hall" => "town_hall",
-                "capital" => "capital",
-                "barracks" => "barracks",
-                "archery_range" => "archery_range",
-                _ => unreachable!(),
-            }
-        });
+        town.build_queue = Some(Self::static_building_name(building));
         Ok(())
+    }
+
+    /// &'static names come straight from the catalog strings.
+    fn static_building_name(building: &str) -> &'static str {
+        match building {
+            "town_hall" => "town_hall",
+            "capital" => "capital",
+            "barracks" => "barracks",
+            "archery_range" => "archery_range",
+            _ => unreachable!(),
+        }
     }
 
     /// Recruits `count` units into the town garrison (cost from the player's cells).
