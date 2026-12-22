@@ -61,6 +61,13 @@ Feature: Hero spells on the battle board (M12-T1)
     When the attacker casts static_burst at (1,5)
     Then the attacker side wins the battle
 
+  Scenario: The server-controlled hero's burst can end the battle
+    Given a battle with attacker stacks "1 riflemen" and defender stacks "10 raiders"
+    And the raiders are placed at (1,5)
+    And the defender has 10 mana
+    When the defender side plays its turns
+    Then the defender side wins the battle
+
   Scenario: Mana refills with the new day and grows with the level
     Given a 16x16 square-tile map
     Then player 1's hero mana reads 10

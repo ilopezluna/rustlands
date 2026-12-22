@@ -64,6 +64,11 @@ type BattleView = {
     hp_max?: number;
   }[];
   queue?: { kind: string; side: number }[];
+  // M12: your spell points, their cap, the burst's price and the round's cast.
+  your_mana?: number;
+  your_mana_max?: number;
+  spell_cost?: number;
+  can_cast?: boolean;
 };
 
 const state = {

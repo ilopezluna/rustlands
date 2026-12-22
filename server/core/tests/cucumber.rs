@@ -989,8 +989,22 @@ async fn attacker_mana(w: &mut GameWorld, mana: u16) {
     w.battle
         .as_mut()
         .unwrap()
-        .set_mana(0, mana)
+        .set_mana(0, mana, rustlands_core::game::mana_max(1))
         .expect("side 0 is a valid battle side");
+}
+
+#[given(regex = r#"the defender has (\d+) mana"#)]
+async fn defender_mana(w: &mut GameWorld, mana: u16) {
+    w.battle
+        .as_mut()
+        .unwrap()
+        .set_mana(1, mana, rustlands_core::game::mana_max(1))
+        .expect("side 1 is a valid battle side");
+}
+
+#[when("the defender side plays its turns")]
+async fn defender_plays(w: &mut GameWorld) {
+    w.battle.as_mut().unwrap().play_side_turns(1);
 }
 
 #[when(regex = r#"the attacker casts (\w+) at \((\d+),(\d+)\)"#)]

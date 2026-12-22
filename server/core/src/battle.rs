@@ -27,6 +27,16 @@ pub struct BattleView {
     /// strip; `#[serde(default)]` keeps older payloads deserializable.
     #[serde(default)]
     pub queue: Vec<BattleQueueView>,
+    /// M12: your spell points, their cap, and the damage spell's price.
+    #[serde(default)]
+    pub your_mana: u16,
+    #[serde(default)]
+    pub your_mana_max: u16,
+    #[serde(default)]
+    pub spell_cost: u16,
+    /// M12: whether your hero still has this round's cast.
+    #[serde(default)]
+    pub can_cast: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -170,8 +180,10 @@ pub struct Battle {
     pub winner: Option<u8>, // side
     /// (attack, defense) bonus per side from a participating hero's level.
     pub hero_stats: [(i32, i32); 2],
-    /// M12: spell points per side, mirrored from the hero by the transport.
+    /// M12: spell points per side, and their cap (from the hero's level),
+    /// mirrored from the hero by the transport.
     pub mana: [u16; 2],
+    pub mana_max: [u16; 2],
     /// M12: one hero cast per side per round.
     pub casts: [bool; 2],
 }
@@ -219,6 +231,7 @@ impl Battle {
             winner: None,
             hero_stats: [(0, 0), (0, 0)],
             mana: [0, 0],
+            mana_max: [0, 0],
             casts: [false, false],
         }
     }
@@ -234,13 +247,14 @@ impl Battle {
         Ok(())
     }
 
-    /// M12: seeds a side's spell points (the transport mirrors the hero's pool).
-    /// Sides are battle positions 0/1, never player ids.
-    pub fn set_mana(&mut self, side: u8, mana: u16) -> Result<(), BattleReject> {
+    /// M12: seeds a side's spell points and their cap (the transport mirrors the
+    /// hero's pool). Sides are battle positions 0/1, never player ids.
+    pub fn set_mana(&mut self, side: u8, mana: u16, mana_max: u16) -> Result<(), BattleReject> {
         if side > 1 {
             return Err(BattleReject::InvalidSide);
         }
-        self.mana[side as usize] = mana;
+        self.mana[side as usize] = mana.min(mana_max);
+        self.mana_max[side as usize] = mana_max;
         Ok(())
     }
 
@@ -317,6 +331,10 @@ impl Battle {
                     side: self.stacks[i].side,
                 })
                 .collect(),
+            your_mana: self.mana[your_side.min(1) as usize],
+            your_mana_max: self.mana_max[your_side.min(1) as usize],
+            spell_cost: Self::SPELL_COST,
+            can_cast: !self.casts[your_side.min(1) as usize],
         }
     }
 
@@ -648,6 +666,11 @@ impl Battle {
             if self.winner.is_some() {
                 return;
             }
+            self.bot_cast(side);
+            self.check_winner();
+            if self.winner.is_some() {
+                return;
+            }
             if self.queue.is_empty() {
                 self.rebuild_queue();
             }
@@ -657,6 +680,22 @@ impl Battle {
             self.greedy_turn();
             self.check_winner();
             self.advance();
+        }
+    }
+
+    /// M12: the server-controlled side's hero spends its round's cast on the
+    /// biggest enemy stack (ties: the lowest index — deterministic), before its
+    /// stacks act. A side with no mana (a neutral) simply does nothing.
+    fn bot_cast(&mut self, side: u8) {
+        if side > 1 || self.casts[side as usize] || self.mana[side as usize] < Self::SPELL_COST {
+            return;
+        }
+        let target = (0..self.stacks.len())
+            .filter(|&i| self.stacks[i].count > 0 && self.stacks[i].side != side)
+            .max_by_key(|&i| (self.stacks[i].pool, std::cmp::Reverse(i)));
+        if let Some(i) = target {
+            let pos = self.stacks[i].pos;
+            let _ = self.cast_spell(side, "static_burst", pos);
         }
     }
 
