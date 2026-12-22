@@ -274,7 +274,9 @@ fn handle_intent(
         | Payload::BattleShoot { .. }
         | Payload::BattleStrike { .. }
         | Payload::BattleWait => handle_battle(lm, my_player, payload),
-        Payload::Build { .. } | Payload::Recruit { .. } => handle_town(lm, my_player, payload),
+        Payload::Build { .. } | Payload::GarrisonTransfer { .. } | Payload::Recruit { .. } => {
+            handle_town(lm, my_player, payload)
+        }
         payload => handle_adventure(lm, my_player, payload),
     }
 }
@@ -292,6 +294,13 @@ fn handle_town(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<En
     }
     let res = match payload {
         Payload::Build { building } => lm.game.build(my_player, &building),
+        Payload::GarrisonTransfer {
+            to_garrison,
+            unit,
+            count,
+        } => lm
+            .game
+            .garrison_transfer(my_player, to_garrison, &unit, count),
         Payload::Recruit { unit, count } => lm.game.recruit(my_player, &unit, count),
         _ => Ok(()),
     };

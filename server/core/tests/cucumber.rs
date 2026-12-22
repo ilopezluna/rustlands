@@ -7,6 +7,7 @@ pub struct GameWorld {
     pub last: Option<Result<Vec<Event>, rustlands_core::game::Reject>>,
     pub last_build: Option<Result<(), rustlands_core::game::Reject>>,
     pub last_recruit: Option<Result<(), rustlands_core::game::Reject>>,
+    pub last_transfer: Option<Result<(), rustlands_core::game::Reject>>,
     pub battle: Option<rustlands_core::battle::Battle>,
     pub battle_last: Option<Result<(), rustlands_core::battle::BattleReject>>,
     pub last_view: Option<rustlands_core::game::MatchView>,
@@ -533,7 +534,43 @@ async fn town_garrison(w: &mut GameWorld, player: u8, count: u16) {
     }];
 }
 
-#[then(regex = r#"the army of "([^"]+?)" reads "([^"]+?)""#)]
+#[when(
+    regex = r#"player (\d+) (?:tries to )?moves? (\d+|all) ([a-z]+) from the (army|garrison) to the (garrison|army)"#
+)]
+async fn garrison_transfer(
+    w: &mut GameWorld,
+    player: u8,
+    count: String,
+    unit: String,
+    from: String,
+    _to: String,
+) {
+    let game = w.game.as_mut().unwrap();
+    let stack = game
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .and_then(|h| h.army.iter().find(|s| s.unit.kind == unit))
+        .map(|s| s.count)
+        .or_else(|| {
+            game.towns
+                .iter()
+                .find(|t| t.owner == player)
+                .and_then(|t| t.garrison.iter().find(|s| s.unit.kind == unit))
+                .map(|s| s.count)
+        })
+        .unwrap_or(0);
+    let n = if count == "all" {
+        stack
+    } else {
+        count.parse().expect("a numeric transfer count")
+    };
+    let res = game.garrison_transfer(player, from == "army", &unit, n);
+    w.last_transfer = Some(res);
+}
+
+#[then(regex = r#"the army of "([^"]+?)" reads "([^"]*)""#)]
 async fn army_reads(w: &mut GameWorld, name: String, expected: String) {
     let hero = w.game.as_ref().unwrap().hero(&name);
     let got = hero
@@ -651,7 +688,7 @@ async fn town_lists(w: &mut GameWorld, player: u8, expected: String) {
     assert_eq!(t.buildings.join(", "), expected);
 }
 
-#[then(regex = r#"player (\d+)'s town garrison reads "([^"]+?)""#)]
+#[then(regex = r#"player (\d+)'s town garrison reads "([^"]*)""#)]
 async fn garrison_reads(w: &mut GameWorld, player: u8, expected: String) {
     let game = w.game.as_ref().unwrap();
     let t = game.towns.iter().find(|t| t.owner == player).unwrap();
@@ -870,7 +907,7 @@ async fn view_terrain_counts(w: &mut GameWorld, rough: usize, blocked: usize) {
 // --- T43 exact rejects ---
 
 #[then(
-    regex = r#"the (move|walk|shoot|strike|build|recruit|empower) is rejected with ([A-Za-z]+)"#
+    regex = r#"the (move|walk|shoot|strike|build|recruit|empower|transfer) is rejected with ([A-Za-z]+)"#
 )]
 async fn exact_reject(w: &mut GameWorld, action: String, want: String) {
     let got = match action.as_str() {
@@ -885,6 +922,10 @@ async fn exact_reject(w: &mut GameWorld, action: String, want: String) {
         "recruit" => format!(
             "{:?}",
             w.last_recruit.as_ref().unwrap().as_ref().unwrap_err()
+        ),
+        "transfer" => format!(
+            "{:?}",
+            w.last_transfer.as_ref().unwrap().as_ref().unwrap_err()
         ),
         other => panic!("no such action {other}"),
     };

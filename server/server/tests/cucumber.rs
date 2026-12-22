@@ -471,6 +471,50 @@ async fn recruits_over_wire(w: &mut WSWorld, player: u8, count: u16, unit: Strin
     .await;
 }
 
+/// M11-T2: a garrison transfer over the socket; waits for the snapshot that
+/// SHOWS the stack on the other side (a stale view must not satisfy the Then).
+#[when(
+    regex = r#"player (\d+) moves (\d+) ([a-z]+) from the (army|garrison) to the (garrison|army)"#
+)]
+async fn transfers_over_wire(
+    w: &mut WSWorld,
+    player: u8,
+    count: u16,
+    unit: String,
+    from: String,
+    _to: String,
+) {
+    let to_garrison = from == "army";
+    let kind = unit.clone();
+    party_of(player, &w.creator, &w.joiner)
+        .send(&Payload::GarrisonTransfer {
+            to_garrison,
+            unit,
+            count,
+        })
+        .await;
+    wait_town_snapshot(w, player, move |v: &MatchView| {
+        if to_garrison {
+            v.towns
+                .iter()
+                .find(|t| t.owner == player)
+                .is_some_and(|t| t.garrison.iter().any(|s| s.kind == kind))
+        } else {
+            v.players
+                .iter()
+                .find(|p| p.id == player)
+                .and_then(|p| p.hero.as_ref())
+                .is_some_and(|h| {
+                    h.army
+                        .iter()
+                        .find(|s| s.kind == kind)
+                        .is_some_and(|s| s.count >= count)
+                })
+        }
+    })
+    .await;
+}
+
 /// Waits for a snapshot that SHOWS the requested town change (issue #30):
 /// unrelated snapshots are ignored, an action error fails early, and the
 /// timeout is a failure bound, never evidence the action finished.
@@ -510,7 +554,7 @@ async fn town_lists_wire(w: &mut WSWorld, player: u8, expected: String) {
     assert_eq!(got, expected);
 }
 
-#[then(regex = r#"the snapshot shows player (\d+)'s garrison holding "([^"]+?)""#)]
+#[then(regex = r#"the snapshot shows player (\d+)'s garrison holding "([^"]*)""#)]
 async fn garrison_holding_wire(w: &mut WSWorld, player: u8, expected: String) {
     let v = w.last_view.as_ref().unwrap();
     let got = v

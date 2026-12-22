@@ -261,6 +261,10 @@ pub enum Reject {
     NotEnoughResources,
     UnknownUnit,
     NotUnlocked,
+    /// M11-T2: the hero is not standing in its own town.
+    NotInTown,
+    /// M11-T2: a 7-stack army with no stack of that kind to merge into.
+    ArmyFull,
     GameOver,
 }
 
@@ -1051,6 +1055,109 @@ impl Match {
         Self::pay(player, &[(Resource::Cells, total)]);
         town.add_to_garrison(unit_kind, count);
         Ok(())
+    }
+
+    /// M11-T2: moves `count` of `unit_kind` between the acting player's hero
+    /// army and the garrison of THEIR town, standing in it — HoMM3's transfer
+    /// dialog: whole stacks or a split, both directions, merged by kind.
+    pub fn garrison_transfer(
+        &mut self,
+        player_id: u8,
+        to_garrison: bool,
+        unit_kind: &str,
+        count: u16,
+    ) -> Result<(), Reject> {
+        if self.winner.is_some() {
+            return Err(Reject::GameOver);
+        }
+        if self.current_player() != player_id {
+            return Err(Reject::NotYourTurn);
+        }
+        if ![
+            "riflemen",
+            "raiders",
+            "archers",
+            "wolves",
+            "scavengers",
+            "ghouls",
+        ]
+        .contains(&unit_kind)
+        {
+            return Err(Reject::UnknownUnit); // unit_kind() falls back to riflemen
+        }
+        let hero_pos = self
+            .players
+            .iter()
+            .find(|p| p.id == player_id)
+            .and_then(|p| p.hero.as_ref())
+            .map(|h| h.pos)
+            .ok_or(Reject::UnknownHero)?;
+        let town_pos = self
+            .towns
+            .iter()
+            .find(|t| t.owner == player_id)
+            .map(|t| t.pos)
+            .ok_or(Reject::NotInTown)?;
+        if hero_pos != town_pos {
+            return Err(Reject::NotInTown);
+        }
+        if count == 0 {
+            return Ok(()); // mirrors add_to_garrison: no phantom stacks
+        }
+        if to_garrison {
+            let hero = self
+                .players
+                .iter_mut()
+                .find(|p| p.id == player_id)
+                .and_then(|p| p.hero.as_mut())
+                .ok_or(Reject::UnknownHero)?;
+            let (_, moved) =
+                Self::take_stacks(&mut hero.army, unit_kind, count).ok_or(Reject::UnknownUnit)?;
+            let town = self
+                .towns
+                .iter_mut()
+                .find(|t| t.owner == player_id)
+                .ok_or(Reject::NotInTown)?;
+            town.add_to_garrison(unit_kind, moved);
+        } else {
+            let army_full = {
+                let hero = self
+                    .players
+                    .iter()
+                    .find(|p| p.id == player_id)
+                    .and_then(|p| p.hero.as_ref())
+                    .ok_or(Reject::UnknownHero)?;
+                hero.army.len() >= 7 && !hero.army.iter().any(|s| s.unit.kind == unit_kind)
+            };
+            let town = self
+                .towns
+                .iter_mut()
+                .find(|t| t.owner == player_id)
+                .ok_or(Reject::NotInTown)?;
+            if !town.garrison.iter().any(|s| s.unit.kind == unit_kind) {
+                return Err(Reject::UnknownUnit);
+            }
+            if army_full {
+                return Err(Reject::ArmyFull); // add_units would drop them
+            }
+            let (unit, moved) = Self::take_stacks(&mut town.garrison, unit_kind, count)
+                .ok_or(Reject::UnknownUnit)?;
+            self.add_units(player_id, unit, moved);
+        }
+        Ok(())
+    }
+
+    /// Pulls `count` (clamped to what the stack holds) off `stacks`, dropping a
+    /// stack it empties. None when no stack of that kind exists.
+    fn take_stacks(stacks: &mut Vec<HeroStack>, kind: &str, count: u16) -> Option<(Unit, u16)> {
+        let i = stacks.iter().position(|s| s.unit.kind == kind)?;
+        let moved = count.min(stacks[i].count);
+        let unit = stacks[i].unit;
+        stacks[i].count -= moved;
+        if stacks[i].count == 0 {
+            stacks.remove(i);
+        }
+        Some((unit, moved))
     }
 
     /// Awards a battle winner's hero XP: one point per 10 hit points the loser

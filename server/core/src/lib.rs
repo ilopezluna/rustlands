@@ -73,6 +73,13 @@ pub enum Payload {
         unit: String,
         count: u16,
     },
+    /// M11-T2: move units between the hero army and the own town garrison
+    /// (`to_garrison` picks the direction); the hero must stand in the town.
+    GarrisonTransfer {
+        to_garrison: bool,
+        unit: String,
+        count: u16,
+    },
     /// State push after create/join/intents/timer expiry, with the events that
     /// caused it. Battle startup is NOT a separate message: when a walk reaches a
     /// defender, the next Snapshot carries `battle` = Some(...) (issue #13).
