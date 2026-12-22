@@ -3,7 +3,7 @@ Feature: The full building and unit catalog
   re-rained on the M11-T1 build queue: constructions complete at the rollover).
 
   Scenario: town_hall pays and raises the daily income
-    Given a 16x16 square-tile map
+    Given a 36x36 square-tile map
     And player 1 has 900 scrap and 500 cells
     When player 1 builds the town_hall
     Then player 1 has 400 scrap and 200 cells
@@ -12,13 +12,13 @@ Feature: The full building and unit catalog
     Then player 1's town earns 300 cells a day
 
   Scenario: capital demands its prerequisite first
-    Given a 16x16 square-tile map
+    Given a 36x36 square-tile map
     And player 1 has 4000 scrap and 800 cells and 500 components
     When player 1 tries to build the capital
     Then the build is rejected with MissingPrerequisite
 
   Scenario: capital pays in full and earns 500 a day
-    Given a 16x16 square-tile map
+    Given a 36x36 square-tile map
     And player 1 has 4100 scrap and 1900 cells and 500 components
     When player 1 builds the town_hall
     Then player 1 has 3600 scrap and 1600 cells and 500 components
@@ -30,7 +30,7 @@ Feature: The full building and unit catalog
     Then player 1's town earns 500 cells a day
 
   Scenario: archery_range unlocks archers
-    Given a 16x16 square-tile map
+    Given a 36x36 square-tile map
     And player 1 has 3000 scrap and 900 cells and 300 components
     When player 1 builds the barracks
     When both players end their turns
@@ -41,7 +41,7 @@ Feature: The full building and unit catalog
     And player 1's town garrison holds "2 archers"
 
   Scenario: Rebuilding a built hall is AlreadyBuilt
-    Given a 16x16 square-tile map
+    Given a 36x36 square-tile map
     And player 1 has 900 scrap and 500 cells
     When player 1 builds the town_hall
     When both players end their turns
@@ -49,16 +49,16 @@ Feature: The full building and unit catalog
     Then the build is rejected with AlreadyBuilt
 
   Scenario: A nonexistent building is UnknownBuilding
-    Given a 16x16 square-tile map
+    Given a 36x36 square-tile map
     When player 1 tries to build the pyramid
     Then the build is rejected with UnknownBuilding
 
   Scenario: A nonexistent unit is UnknownUnit
-    Given a 16x16 square-tile map
+    Given a 36x36 square-tile map
     When player 1 tries to recruit 2 dragons
     Then the recruit is rejected with UnknownUnit
 
   Scenario: Placing terrain off the grid is OutOfBounds
-    Given a 16x16 square-tile map
-    When a blocked tile is attempted at (16,5)
+    Given a 36x36 square-tile map
+    When a blocked tile is attempted at (36,5)
     Then the placement is rejected with OutOfBounds

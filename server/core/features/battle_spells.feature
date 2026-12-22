@@ -87,7 +87,7 @@ Feature: Hero spells on the battle board (M12-T1)
     Then the defender side wins the battle
 
   Scenario: Mana refills with the new day and grows with the level
-    Given a 16x16 square-tile map
+    Given a 36x36 square-tile map
     Then player 1's hero mana reads 10
     When player 1's hero is spent down to 2 mana
     And both players end their turns
