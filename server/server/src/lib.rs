@@ -272,6 +272,7 @@ fn handle_intent(
         | Payload::BattleDefend
         | Payload::BattleMove { .. }
         | Payload::BattleShoot { .. }
+        | Payload::BattleSpell { .. }
         | Payload::BattleStrike { .. }
         | Payload::BattleWait => handle_battle(lm, my_player, payload),
         Payload::Build { .. } | Payload::GarrisonTransfer { .. } | Payload::Recruit { .. } => {
@@ -372,12 +373,15 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
         }
         let b = &mut bs.battle;
         let is_wait = matches!(payload, Payload::BattleWait);
+        // M12: a hero cast is NOT a stack action — the queue must not advance.
+        let is_spell = matches!(payload, Payload::BattleSpell { .. });
         // BattleShoot must go through the checked `shoot` (ranged-only, must-melee
         // when an enemy is adjacent); strike_and move are checked in their *_at forms.
         let res = match payload {
             Payload::BattleMove { dest } => b.walk_at(front_idx, dest),
             Payload::BattleStrike { target } => b.strike_at(front_idx, target),
             Payload::BattleShoot { target } => b.shoot_at(front_idx, target),
+            Payload::BattleSpell { spell, target } => b.cast_spell(my_side, &spell, target),
             Payload::BattleWait => Ok(()),
             Payload::BattleDefend => b.defend_at(front_idx),
             _ => Ok(()),
@@ -389,7 +393,7 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
             // Wait requeues the acting stack itself — advancing would eat the
             // NEXT stack's turn instead.
             b.wait_front();
-        } else {
+        } else if !is_spell {
             b.advance();
         }
         if bs.defender_player.is_none() || lm.bot && bs.defender_player == Some(BOT_SEAT) {
@@ -412,6 +416,12 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
 /// Applies battle aftermath to the adventure: survivor effects and eliminations.
 fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Event> {
     let mut events = vec![];
+    // M12: spell points are spent whether the battle was won or lost, so both
+    // heroes carry their remainder back to the adventure map.
+    lm.game.set_mana(bs.attacker_player, bs.battle.mana[0]);
+    if let Some(d) = bs.defender_player {
+        lm.game.set_mana(d, bs.battle.mana[1]);
+    }
     // Survivor effects and eliminations.
     let survivors = bs.battle.survivors(winner);
     // XP: the loser's deployment pool, one point per 10 (issue #38).
@@ -658,6 +668,22 @@ fn build_battle(
             .battle
             .set_hero_level(1, hero_level_of(d))
             .expect("side 1 is a valid battle side");
+    }
+    // M12: each hero's spell points ride into the battle (a neutral has none).
+    let mana_of = |pid: u8| -> (u16, u16) {
+        lm.game
+            .players
+            .iter()
+            .find(|p| p.id == pid)
+            .and_then(|p| p.hero.as_ref())
+            .map(|h| (h.mana, rustlands_core::game::mana_max(h.level)))
+            .unwrap_or((0, 0))
+    };
+    let (mana0, max0) = mana_of(attacker_player);
+    let _ = state.battle.set_mana(0, mana0, max0);
+    if let Some(d) = state.defender_player {
+        let (mana1, max1) = mana_of(d);
+        let _ = state.battle.set_mana(1, mana1, max1);
     }
     state
 }

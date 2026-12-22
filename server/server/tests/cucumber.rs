@@ -873,6 +873,63 @@ async fn battle_defend_wire(w: &mut WSWorld) {
     drain_battle_snapshots(w, 1).await;
 }
 
+#[when(regex = r#"player (\d+) casts (\w+) at \((\d+),(\d+)\)"#)]
+async fn battle_spell_wire(w: &mut WSWorld, player: u8, spell: String, col: u8, row: u8) {
+    party_of(player, &w.creator, &w.joiner)
+        .send(&Payload::BattleSpell {
+            spell,
+            target: rustlands_core::battle::Hex { col, row },
+        })
+        .await;
+    drain_battle_snapshots(w, player).await;
+}
+
+/// A cast expected to be REFUSED: an error reply carries no snapshot, so this
+/// step captures the reason instead of draining views.
+#[when(regex = r#"player (\d+) tries to cast (\w+) at \((\d+),(\d+)\)"#)]
+async fn battle_spell_refused(w: &mut WSWorld, player: u8, spell: String, col: u8, row: u8) {
+    let party = party_of(player, &w.creator, &w.joiner);
+    party
+        .send(&Payload::BattleSpell {
+            spell,
+            target: rustlands_core::battle::Hex { col, row },
+        })
+        .await;
+    w.last_error = None;
+    for _ in 0..4 {
+        match party.recv(Duration::from_secs(2)).await {
+            Some(Payload::Error { reason, .. }) => {
+                w.last_error = Some(reason);
+                return;
+            }
+            Some(_) => {}
+            None => break,
+        }
+    }
+}
+
+#[then(regex = r#"the battle view shows the hero's mana as (\d+) of (\d+)"#)]
+async fn battle_mana_view(w: &mut WSWorld, mana: u16, mana_max: u16) {
+    let bv = w.battle_view.as_ref().expect("no battle view captured");
+    assert_eq!(
+        (bv.your_mana, bv.your_mana_max),
+        (mana, mana_max),
+        "the spell points on the view differ"
+    );
+}
+
+#[then(regex = r#"player (\d+)'s hero carries (\d+) mana"#)]
+async fn hero_mana_wire(w: &mut WSWorld, player: u8, mana: u16) {
+    let v = w.last_view.as_ref().expect("no snapshot captured");
+    let hero = v
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .expect("the player has no hero");
+    assert_eq!(hero.mana, mana, "the hero's spell points after the battle");
+}
+
 async fn drain_battle_snapshots(w: &mut WSWorld, player: u8) {
     let party = party_of(player, &w.creator, &w.joiner);
     let mut views = vec![];

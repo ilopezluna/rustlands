@@ -64,6 +64,11 @@ pub enum Payload {
     BattleDefend,
     /// M3: quick resolve the rest of the battle with the greedy bot.
     BattleAuto,
+    /// M12: the hero casts a spell at a hex (once per round, from its mana).
+    BattleSpell {
+        spell: String,
+        target: Hex,
+    },
     /// M3: build a town building (catalog names, e.g. "barracks").
     Build {
         building: String,
