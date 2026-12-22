@@ -52,6 +52,10 @@ scripts/dev.sh              # NO_OPEN=1 skips the browser; PORT/VITE_PORT overri
 | **M6** | Adventure map look & feel | Persistent animated map entities, per-kind map art, HoMM-style top bar and toasts, steering path arrow |
 | **M7** | Battle screen look & feel | Textured board, persistent unit stacks, strike/move/shoot animations with damage floats, hero panels, round queue strip |
 | **M8** | Town screen and sound | In-canvas town screen, CC0 sound effects and ambience |
+| **M9** | Toward the HoMM3 look | Lively terrain on both boards, readable tall units, UI chrome and town backdrop |
+| **M10** | The army grows | Battle board pitch and unit scale, two new wasteland creatures |
+| **M11** | Town screen 2.0 | One construction per day (build queue completed at the day rollover), garrison transfer dialog |
+| **M12** | Combat spells | Hero spell points refilled daily, a level-scaling damage spell and a one-round attack buff, cast once per round from the battle bar |
 
 ## Why not build on an existing HoMM engine?
 
