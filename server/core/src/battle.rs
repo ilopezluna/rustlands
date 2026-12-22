@@ -34,6 +34,9 @@ pub struct BattleView {
     pub your_mana_max: u16,
     #[serde(default)]
     pub spell_cost: u16,
+    /// M12: the support spell's price.
+    #[serde(default)]
+    pub buff_cost: u16,
     /// M12: whether your hero still has this round's cast.
     #[serde(default)]
     pub can_cast: bool,
@@ -54,6 +57,9 @@ pub struct BattleStackView {
     pub speed: u16,
     pub ranged: bool,
     pub defending: bool,
+    /// M12: attack bonus from `overcharge` (0 when unbuffed).
+    #[serde(default)]
+    pub atk_bonus: i32,
     /// Current hit points of the WHOLE stack (count × unit hp, minus wounds).
     #[serde(default)]
     pub hp: u64,
@@ -158,6 +164,8 @@ pub enum BattleReject {
     AlreadyCast,
     /// M12: not enough spell points.
     NotEnoughMana,
+    /// M12: the support spell needs a FRIENDLY stack.
+    NotFriendly,
 }
 
 #[derive(Debug)]
@@ -170,6 +178,8 @@ pub struct BattleStack {
     pub pos: Hex,
     pub retaliations: u16, // per-round counter: 0 or 1
     pub defending: bool,   // +3 defense until its next turn
+    /// M12: attack bonus from `overcharge`, until this stack's next action.
+    pub atk_bonus: i32,
 }
 
 #[derive(Debug)]
@@ -216,6 +226,7 @@ impl Battle {
                     },
                     retaliations: 0,
                     defending: false,
+                    atk_bonus: 0,
                 });
             }
         }
@@ -258,25 +269,37 @@ impl Battle {
         Ok(())
     }
 
-    /// M12: the damage spell costs this much mana.
+    /// M12: the damage spell's price.
     pub const SPELL_COST: u16 = 5;
+    /// M12: the support spell's price and its attack bonus.
+    pub const BUFF_COST: u16 = 3;
+    pub const BUFF_ATTACK: i32 = 3;
 
-    /// `static_burst` — the hero's damage spell: `10 + 5 x (level - 1)` hit
-    /// points off the target's pool (the same level bonus the stacks get), no
-    /// retaliation, once per round per side. A cast never touches the queue:
-    /// the acting stack keeps its turn.
+    /// A spell's mana price; None for a name the table does not know.
+    fn spell_cost(spell: &str) -> Option<u16> {
+        match spell {
+            "static_burst" => Some(Self::SPELL_COST),
+            "overcharge" => Some(Self::BUFF_COST),
+            _ => None,
+        }
+    }
+
+    /// The hero casts — `static_burst`: `10 + 5 x (level - 1)` hit points off an
+    /// ENEMY stack, no retaliation; `overcharge`: `+3` attack to a FRIENDLY
+    /// stack until its next action. One cast per round per side, and a cast
+    /// never touches the queue: the acting stack keeps its turn.
     pub fn cast_spell(&mut self, side: u8, spell: &str, target: Hex) -> Result<(), BattleReject> {
         if side > 1 {
             return Err(BattleReject::InvalidSide);
         }
         let s = side as usize;
-        if spell != "static_burst" {
+        let Some(cost) = Self::spell_cost(spell) else {
             return Err(BattleReject::UnknownSpell);
-        }
+        };
         if self.casts[s] {
             return Err(BattleReject::AlreadyCast);
         }
-        if self.mana[s] < Self::SPELL_COST {
+        if self.mana[s] < cost {
             return Err(BattleReject::NotEnoughMana);
         }
         let d_idx = self
@@ -284,14 +307,22 @@ impl Battle {
             .iter()
             .position(|st| st.pos == target && st.count > 0)
             .ok_or(BattleReject::NoStackAt)?;
-        if self.stacks[d_idx].side == side {
+        let friendly = self.stacks[d_idx].side == side;
+        if spell == "static_burst" && friendly {
             return Err(BattleReject::NotEnemy);
         }
-        let hp = 10 + 5 * self.hero_stats[s].0.max(0) as u64;
-        let defender = &mut self.stacks[d_idx];
-        defender.pool -= defender.pool.min(hp);
-        defender.count = defender.pool.div_ceil(defender.unit.hp as u64) as u16;
-        self.mana[s] -= Self::SPELL_COST;
+        if spell == "overcharge" && !friendly {
+            return Err(BattleReject::NotFriendly);
+        }
+        if spell == "static_burst" {
+            let hp = 10 + 5 * self.hero_stats[s].0.max(0) as u64;
+            let defender = &mut self.stacks[d_idx];
+            defender.pool -= defender.pool.min(hp);
+            defender.count = defender.pool.div_ceil(defender.unit.hp as u64) as u16;
+        } else {
+            self.stacks[d_idx].atk_bonus = Self::BUFF_ATTACK;
+        }
+        self.mana[s] -= cost;
         self.casts[s] = true;
         self.check_winner();
         Ok(())
@@ -318,6 +349,7 @@ impl Battle {
                     speed: s.unit.speed,
                     ranged: s.unit.ranged,
                     defending: s.defending,
+                    atk_bonus: s.atk_bonus,
                     hp: s.pool,
                     hp_max: s.initial_pool,
                 })
@@ -334,6 +366,7 @@ impl Battle {
             your_mana: self.mana[your_side.min(1) as usize],
             your_mana_max: self.mana_max[your_side.min(1) as usize],
             spell_cost: Self::SPELL_COST,
+            buff_cost: Self::BUFF_COST,
             can_cast: !self.casts[your_side.min(1) as usize],
         }
     }
@@ -462,12 +495,10 @@ impl Battle {
             return Err(BattleReject::NotAdjacent);
         }
         let defense_eff = self.defense_used(&self.stacks[d_idx]);
+        let attack_eff = self.attack_used(&self.stacks[actor_idx]);
         let d_hit = self.stacks[actor_idx].count as u64
             * u64::from(a_stats.damage)
-            * Self::coeff(
-                i32::from(a_stats.attack) + self.hero_stats[self.stacks[actor_idx].side as usize].0
-                    - defense_eff,
-            )
+            * Self::coeff(attack_eff - defense_eff)
             / 100;
         let defender = &mut self.stacks[d_idx];
         defender.pool -= defender.pool.min(d_hit);
@@ -487,7 +518,7 @@ impl Battle {
             actor.pool -= actor.pool.min(a_hit);
             actor.count = actor.pool.div_ceil(actor.unit.hp as u64) as u16;
         }
-        self.stacks[actor_idx].defending = false;
+        self.clear_turn_marks(actor_idx);
         Ok(())
     }
 
@@ -496,9 +527,9 @@ impl Battle {
         (100 + 5 * diff).max(10) as u64
     }
 
-    /// A stack's attack including its side's hero bonus.
+    /// A stack's attack including its side's hero bonus and any overcharge.
     fn attack_used(&self, stack: &BattleStack) -> i32 {
-        i32::from(stack.unit.attack) + self.hero_stats[stack.side as usize].0
+        i32::from(stack.unit.attack) + self.hero_stats[stack.side as usize].0 + stack.atk_bonus
     }
 
     /// A stack's defense including its side's hero bonus and the defend mark.
@@ -545,14 +576,14 @@ impl Battle {
         let defender = &mut self.stacks[d_idx];
         defender.pool -= defender.pool.min(d_hit);
         defender.count = defender.pool.div_ceil(defender.unit.hp as u64) as u16;
-        self.stacks[actor_idx].defending = false;
+        self.clear_turn_marks(actor_idx);
         Ok(())
     }
 
     /// A stack walks up to its speed toward `dest`; the actor's defending bonus
     /// expires with the move.
     pub fn walk_at(&mut self, actor_idx: usize, dest: Hex) -> Result<(), BattleReject> {
-        self.stacks[actor_idx].defending = false;
+        self.clear_turn_marks(actor_idx);
         let (from, speed) = {
             let s = &self.stacks[actor_idx];
             (s.pos, s.unit.speed)
@@ -568,12 +599,20 @@ impl Battle {
         if path.len() as u16 > speed {
             return Err(BattleReject::TooFar);
         }
-        let s = &mut self.stacks[actor_idx];
-        for step in path {
-            s.pos = step;
+        {
+            let s = &mut self.stacks[actor_idx];
+            for step in path {
+                s.pos = step;
+            }
         }
-        s.defending = false;
+        self.clear_turn_marks(actor_idx);
         Ok(())
+    }
+
+    /// Clears the marks that expire when a stack takes its action.
+    fn clear_turn_marks(&mut self, idx: usize) {
+        self.stacks[idx].defending = false;
+        self.stacks[idx].atk_bonus = 0;
     }
 
     /// Rebuilds the queue from the alive stacks (speed desc, attacker first on ties).
@@ -727,7 +766,7 @@ impl Battle {
             return;
         }
         if dist == 1 {
-            self.stacks[idx].defending = false;
+            self.clear_turn_marks(idx);
             let _ = self.strike_at(idx, t_pos);
             return;
         }

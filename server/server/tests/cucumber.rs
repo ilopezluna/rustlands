@@ -918,6 +918,17 @@ async fn battle_mana_view(w: &mut WSWorld, mana: u16, mana_max: u16) {
     );
 }
 
+#[then(regex = r#"the battle view shows (\d+) attack bonus on the ([a-z]+)"#)]
+async fn battle_atk_bonus_view(w: &mut WSWorld, bonus: i32, kind: String) {
+    let bv = w.battle_view.as_ref().expect("no battle view captured");
+    let s = bv
+        .stacks
+        .iter()
+        .find(|s| s.kind == kind && s.count > 0)
+        .unwrap_or_else(|| panic!("no live {kind} stack on the view"));
+    assert_eq!(s.atk_bonus, bonus, "{kind} attack bonus on the view");
+}
+
 #[then(regex = r#"player (\d+)'s hero carries (\d+) mana"#)]
 async fn hero_mana_wire(w: &mut WSWorld, player: u8, mana: u16) {
     let v = w.last_view.as_ref().expect("no snapshot captured");

@@ -1031,6 +1031,17 @@ async fn acting_stack_is(w: &mut GameWorld, kind: String) {
     );
 }
 
+#[then(regex = r#"the (\w+) carry an attack bonus of (\d+)"#)]
+async fn stack_atk_bonus(w: &mut GameWorld, kind: String, bonus: i32) {
+    let b = w.battle.as_ref().unwrap();
+    let s = b
+        .stacks
+        .iter()
+        .find(|s| s.unit.kind == kind && s.count > 0)
+        .unwrap_or_else(|| panic!("no live {kind} stack"));
+    assert_eq!(s.atk_bonus, bonus, "{kind} attack bonus");
+}
+
 #[then(regex = r#"player (\d+)'s hero mana reads (\d+)"#)]
 async fn hero_mana(w: &mut GameWorld, player: u8, mana: u16) {
     let game = w.game.as_ref().unwrap();

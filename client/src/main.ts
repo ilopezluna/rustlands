@@ -62,12 +62,14 @@ type BattleView = {
     defending: boolean;
     hp?: number;
     hp_max?: number;
+    atk_bonus?: number;
   }[];
   queue?: { kind: string; side: number }[];
   // M12: your spell points, their cap, the burst's price and the round's cast.
   your_mana?: number;
   your_mana_max?: number;
   spell_cost?: number;
+  buff_cost?: number;
   can_cast?: boolean;
 };
 
@@ -78,6 +80,8 @@ const state = {
   matchId: "",
   scene: null as Phaser.Scene | null,
   shootMode: false,
+  // M12: the armed spell ("static_burst" | "overcharge"), null when disarmed.
+  spellMode: null as string | null,
   receivedAt: 0,
   botMatch: false,
   dirtyMap: false,
@@ -169,8 +173,25 @@ function battleHud(): string {
   if (b.winner !== null) return `⚔ battle over — side ${b.winner} won`;
   const acting = b.acting ?? "?";
   const mine = b.acting_side === b.your_side ? " (yours)" : "";
+  const mana = ` · mana ${b.your_mana ?? 0}/${b.your_mana_max ?? 0}`;
+  const armed = state.spellMode ? ` · aiming ${state.spellMode}` : "";
   const mode = state.shootMode ? " · shoot mode" : " · click enemy=strike, empty hex=move";
-  return `⚔ round ${b.round} · acting ${acting}${mine}${mode}`;
+  return `⚔ round ${b.round} · acting ${acting}${mine}${mana}${armed}${mode}`;
+}
+
+/// M12: the two spell buttons mirror the pool and the round's cast.
+function spellButtonsRender(): void {
+  const b = state.battle;
+  for (const [id, cost] of [
+    ["burstBtn", b?.spell_cost ?? 5],
+    ["buffBtn", b?.buff_cost ?? 3],
+  ] as [string, number][]) {
+    const el = document.getElementById(id) as HTMLButtonElement | null;
+    if (!el) continue;
+    const armed = state.spellMode === (id === "burstBtn" ? "static_burst" : "overcharge");
+    el.textContent = `${id === "burstBtn" ? "Burst" : "Overcharge"} · ${cost}${armed ? " ✓" : ""}`;
+    el.disabled = !b || b.can_cast === false || (b.your_mana ?? 0) < cost || b.winner !== null;
+  }
 }
 
 function describe(events: Record<string, unknown>[]): string {
@@ -897,6 +918,14 @@ class GameScene extends Phaser.Scene {
       state.hover = null;
       redrawArrow();
     });
+    // M12: ESC disarms an aimed spell (and shoot mode) without touching state.
+    this.input.keyboard?.on("keydown-ESC", () => {
+      if (!state.spellMode && !state.shootMode) return;
+      state.spellMode = null;
+      state.shootMode = false;
+      document.getElementById("turninfo")!.textContent = hud();
+      render();
+    });
     render();
   }
 }
@@ -904,8 +933,31 @@ class GameScene extends Phaser.Scene {
 function battleClick(b: BattleView, wx: number, wy: number): void {
   if (b.winner !== null || b.acting_side !== b.your_side) return;
   const hex = hexAt(wx, wy);
+  if (!hex) return;
+  if (state.spellMode) {
+    // M12: the armed spell turns the next board click into the cast.
+    const target = b.stacks.find((s) => s.pos.col === hex.col && s.pos.row === hex.row && s.count > 0);
+    if (!target) {
+      log("aim the spell at a stack");
+      return;
+    }
+    const friendly = target.side === b.your_side;
+    if (state.spellMode === "static_burst" && friendly) {
+      log("the burst needs an enemy stack");
+      return;
+    }
+    if (state.spellMode === "overcharge" && !friendly) {
+      log("overcharge needs a friendly stack");
+      return;
+    }
+    sfx("blip");
+    send({ type: "battlespell", spell: state.spellMode, target: { col: hex.col, row: hex.row } });
+    state.spellMode = null;
+    document.getElementById("turninfo")!.textContent = hud();
+    return;
+  }
   const actor = actingStack(b);
-  if (!hex || !actor) return;
+  if (!actor) return;
   if (hex.col === actor.pos.col && hex.row === actor.pos.row) return; // own hex: no-op
   const target = b.stacks.find((s) => s.pos.col === hex.col && s.pos.row === hex.row && s.side !== actor.side && s.count > 0);
   if (target) {
@@ -1351,7 +1403,16 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
     ).setOrigin(0.5, 0.8); // tall units STAND on the hex (pitch 36 caps up top)
     // HoMM3 count plate at the hex's bottom-right.
     ensurePlate(scene, `${k}:plate`, c.x + 6, c.y + 9);
-    ensureText(scene, `${k}:plate:txt`, c.x + 8, c.y + 10, `${s.count}`, "#fff", 9);
+    // M12: a buffed stack carries an upward arrow next to its count.
+    ensureText(
+      scene,
+      `${k}:plate:txt`,
+      c.x + 8,
+      c.y + 10,
+      `${s.count}${s.atk_bonus ? "↑" : ""}`,
+      "#fff",
+      9,
+    );
     if (s.ranged) ensureText(scene, `${k}:mark`, c.x - 4, c.y - 16, "→", "#eee", 8);
   }
   for (const o of scene.children.list.slice()) {
@@ -1374,7 +1435,11 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
     if (s.count === 0) continue;
     const c = hexCenter(s.pos.col, s.pos.row);
     const mine = s.side === b.your_side;
-    line.lineStyle(2, s.defending ? 0x8ac5ff : mine ? 0xffd27a : 0x111111, 1);
+    line.lineStyle(
+      2,
+      s.defending ? 0x8ac5ff : s.atk_bonus ? 0x6ee7a8 : mine ? 0xffd27a : 0x111111,
+      1,
+    );
     line.strokeCircle(c.x, c.y, 15);
     if ((s.hp ?? 0) > 0) {
       const scale = (s.hp_max && s.hp_max > 0 ? s.hp_max : s.hp) ?? 1;
@@ -1507,13 +1572,14 @@ function render(): void {
   if (state.battle) drawBattle();
   else drawMap();
   if (!state.battle && state.inTown && state.townScene) twRender(state.townScene);
-  for (const id of ["shootBtn", "waitBtn", "defendBtn", "autoBtn"]) {
+  for (const id of ["shootBtn", "waitBtn", "defendBtn", "autoBtn", "burstBtn", "buffBtn"]) {
     (document.getElementById(id) as HTMLElement).style.display = state.battle ? "" : "none";
   }
   document.getElementById("endBtn")!.style.display = state.battle ? "none" : "";
   document.getElementById("turninfo")!.textContent = hud();
   hudTopRender();
   battlePanelsRender();
+  spellButtonsRender();
   (window as unknown as { RL: unknown }).RL = {
     view: state.view,
     battle: state.battle,
@@ -1617,6 +1683,22 @@ document.getElementById("shootBtn")!.onclick = () => {
 };
 document.getElementById("waitBtn")!.onclick = () => send({ type: "battlewait" });
 document.getElementById("defendBtn")!.onclick = () => send({ type: "battledefend" });
+// M12: arm a spell; the next board click becomes the cast (ESC disarms).
+for (const [id, spell] of [
+  ["burstBtn", "static_burst"],
+  ["buffBtn", "overcharge"],
+] as [string, string][]) {
+  document.getElementById(id)!.onclick = () => {
+    state.spellMode = state.spellMode === spell ? null : spell;
+    log(
+      state.spellMode
+        ? `${spell}: click a ${spell === "static_burst" ? "enemy" : "friendly"} stack (ESC cancels)`
+        : `${spell} disarmed`,
+    );
+    document.getElementById("turninfo")!.textContent = hud();
+    render();
+  };
+}
 document.getElementById("autoBtn")!.onclick = () => send({ type: "battleauto" });
 setInterval(() => {
   if (state.view || state.battle) document.getElementById("turninfo")!.textContent = hud();

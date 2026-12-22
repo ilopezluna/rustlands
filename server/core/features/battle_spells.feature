@@ -61,6 +61,24 @@ Feature: Hero spells on the battle board (M12-T1)
     When the attacker casts static_burst at (1,5)
     Then the attacker side wins the battle
 
+  Scenario: Overcharge raises a friendly stack's attack for one action
+    Given a battle with attacker stacks "10 riflemen" and defender stacks "10 raiders"
+    And the raiders are placed at (1,5)
+    And the attacker has 10 mana
+    When the attacker casts overcharge at (0,5)
+    Then the attacker has 7 mana left
+    And the riflemen carry an attack bonus of 3
+    When the riflemen strike at (1,5)
+    Then the raiders stand on 76 hp
+    And the riflemen carry an attack bonus of 0
+
+  Scenario: Overcharge refuses an enemy stack
+    Given a battle with attacker stacks "10 riflemen" and defender stacks "10 raiders"
+    And the raiders are placed at (1,5)
+    And the attacker has 10 mana
+    When the attacker casts overcharge at (1,5)
+    Then the cast is rejected with NotFriendly
+
   Scenario: The server-controlled hero's burst can end the battle
     Given a battle with attacker stacks "1 riflemen" and defender stacks "10 raiders"
     And the raiders are placed at (1,5)
