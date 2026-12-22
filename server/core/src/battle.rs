@@ -142,6 +142,12 @@ pub enum BattleReject {
     NoPath,
     /// A side index outside 0/1 (a player id is not a battle side, #38).
     InvalidSide,
+    /// M12: no such spell.
+    UnknownSpell,
+    /// M12: the hero already cast this round.
+    AlreadyCast,
+    /// M12: not enough spell points.
+    NotEnoughMana,
 }
 
 #[derive(Debug)]
@@ -164,6 +170,10 @@ pub struct Battle {
     pub winner: Option<u8>, // side
     /// (attack, defense) bonus per side from a participating hero's level.
     pub hero_stats: [(i32, i32); 2],
+    /// M12: spell points per side, mirrored from the hero by the transport.
+    pub mana: [u16; 2],
+    /// M12: one hero cast per side per round.
+    pub casts: [bool; 2],
 }
 
 impl Battle {
@@ -208,6 +218,8 @@ impl Battle {
             round: 1,
             winner: None,
             hero_stats: [(0, 0), (0, 0)],
+            mana: [0, 0],
+            casts: [false, false],
         }
     }
 
@@ -219,6 +231,55 @@ impl Battle {
         }
         let bonus = i32::from(level.min(30).saturating_sub(1));
         self.hero_stats[side as usize] = (bonus, bonus);
+        Ok(())
+    }
+
+    /// M12: seeds a side's spell points (the transport mirrors the hero's pool).
+    /// Sides are battle positions 0/1, never player ids.
+    pub fn set_mana(&mut self, side: u8, mana: u16) -> Result<(), BattleReject> {
+        if side > 1 {
+            return Err(BattleReject::InvalidSide);
+        }
+        self.mana[side as usize] = mana;
+        Ok(())
+    }
+
+    /// M12: the damage spell costs this much mana.
+    pub const SPELL_COST: u16 = 5;
+
+    /// `static_burst` — the hero's damage spell: `10 + 5 x (level - 1)` hit
+    /// points off the target's pool (the same level bonus the stacks get), no
+    /// retaliation, once per round per side. A cast never touches the queue:
+    /// the acting stack keeps its turn.
+    pub fn cast_spell(&mut self, side: u8, spell: &str, target: Hex) -> Result<(), BattleReject> {
+        if side > 1 {
+            return Err(BattleReject::InvalidSide);
+        }
+        let s = side as usize;
+        if spell != "static_burst" {
+            return Err(BattleReject::UnknownSpell);
+        }
+        if self.casts[s] {
+            return Err(BattleReject::AlreadyCast);
+        }
+        if self.mana[s] < Self::SPELL_COST {
+            return Err(BattleReject::NotEnoughMana);
+        }
+        let d_idx = self
+            .stacks
+            .iter()
+            .position(|st| st.pos == target && st.count > 0)
+            .ok_or(BattleReject::NoStackAt)?;
+        if self.stacks[d_idx].side == side {
+            return Err(BattleReject::NotEnemy);
+        }
+        let hp = 10 + 5 * self.hero_stats[s].0.max(0) as u64;
+        let defender = &mut self.stacks[d_idx];
+        defender.pool -= defender.pool.min(hp);
+        defender.count = defender.pool.div_ceil(defender.unit.hp as u64) as u16;
+        self.mana[s] -= Self::SPELL_COST;
+        self.casts[s] = true;
+        self.check_winner();
         Ok(())
     }
 
@@ -519,6 +580,7 @@ impl Battle {
             for s in &mut self.stacks {
                 s.retaliations = 0;
             }
+            self.casts = [false, false]; // M12: a new round re-arms the heroes
             self.rebuild_queue();
         }
     }

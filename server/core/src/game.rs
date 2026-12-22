@@ -107,6 +107,8 @@ pub struct Hero {
     pub pos: Pos,
     pub movement_points: u16,
     pub army: Vec<HeroStack>,
+    /// M12: spell points. Refilled to `mana_max(level)` at the day rollover.
+    pub mana: u16,
     /// Battle wins: +1 XP per 10 hit points the loser deployed (issue #38).
     pub xp: u64,
     /// 1, +1 per threshold crossed; each level grants +1/+1 to the hero's stacks.
@@ -163,6 +165,11 @@ impl Town {
 
 /// Cost table for one building: [(resource, amount), ...].
 type BuildingCost = Vec<(Resource, u16)>;
+
+/// M12: a hero's spell-point cap grows with its level (10 per level).
+pub fn mana_max(level: u16) -> u16 {
+    10u16.saturating_mul(level.max(1))
+}
 
 /// Daily cell income a town produces from its hall tier (issue #18).
 pub fn town_income(t: &Town) -> u16 {
@@ -381,6 +388,11 @@ pub struct HeroView {
     /// Battle-won experience (1 per 10 loser pool) and the current level.
     pub level: u16,
     pub xp: u64,
+    /// M12: spell points left and their cap for this level.
+    #[serde(default)]
+    pub mana: u16,
+    #[serde(default)]
+    pub mana_max: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -448,6 +460,7 @@ impl Match {
                 unit: RIFLEMAN,
                 count: 10,
             }],
+            mana: mana_max(1),
             xp: 0,
             level: 1,
         };
@@ -660,6 +673,8 @@ impl Match {
                         movement_points: h.movement_points,
                         level: h.level,
                         xp: h.xp,
+                        mana: h.mana,
+                        mana_max: mana_max(h.level),
                         army: h
                             .army
                             .iter()
@@ -866,6 +881,7 @@ impl Match {
             for p in &mut self.players {
                 if let Some(h) = &mut p.hero {
                     h.movement_points = DAILY_MOVEMENT_POINTS;
+                    h.mana = mana_max(h.level); // M12: spell points refill daily
                 }
             }
             // M3: town income lands with the day cycle (issue #18).
@@ -911,6 +927,16 @@ impl Match {
         if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
             if let Some(h) = p.hero.as_mut() {
                 h.army = army;
+            }
+        }
+    }
+
+    /// M12: writes the spell points a battle left the hero with (spent mana is
+    /// spent whether the battle was won or lost).
+    pub fn set_mana(&mut self, player_id: u8, mana: u16) {
+        if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
+            if let Some(h) = p.hero.as_mut() {
+                h.mana = mana.min(mana_max(h.level));
             }
         }
     }

@@ -907,12 +907,12 @@ async fn view_terrain_counts(w: &mut GameWorld, rough: usize, blocked: usize) {
 // --- T43 exact rejects ---
 
 #[then(
-    regex = r#"the (move|walk|shoot|strike|build|recruit|empower|transfer) is rejected with ([A-Za-z]+)"#
+    regex = r#"the (move|walk|shoot|strike|build|recruit|empower|transfer|cast) is rejected with ([A-Za-z]+)"#
 )]
 async fn exact_reject(w: &mut GameWorld, action: String, want: String) {
     let got = match action.as_str() {
         "move" => format!("{:?}", w.last.as_ref().unwrap().as_ref().unwrap_err()),
-        "walk" | "shoot" | "strike" | "empower" => {
+        "walk" | "shoot" | "strike" | "empower" | "cast" => {
             format!(
                 "{:?}",
                 w.battle_last.as_ref().unwrap().as_ref().unwrap_err()
@@ -980,6 +980,91 @@ async fn eliminated_check(w: &mut GameWorld, player: u8) {
     assert!(!p.alive, "an eliminated player must not be alive");
     // The hero and every board trace of the loser go with the match's end.
     assert!(p.hero.is_none(), "an eliminated player must have no hero");
+}
+
+// --- M12-T1 hero spells ---
+
+#[given(regex = r#"the attacker has (\d+) mana"#)]
+async fn attacker_mana(w: &mut GameWorld, mana: u16) {
+    w.battle
+        .as_mut()
+        .unwrap()
+        .set_mana(0, mana)
+        .expect("side 0 is a valid battle side");
+}
+
+#[when(regex = r#"the attacker casts (\w+) at \((\d+),(\d+)\)"#)]
+async fn cast_spell(w: &mut GameWorld, spell: String, col: u8, row: u8) {
+    w.battle_last = Some(w.battle.as_mut().unwrap().cast_spell(
+        0,
+        &spell,
+        rustlands_core::battle::Hex { col, row },
+    ));
+}
+
+#[then(regex = r#"the attacker has (\d+) mana left"#)]
+async fn attacker_mana_left(w: &mut GameWorld, mana: u16) {
+    assert_eq!(w.battle.as_ref().unwrap().mana[0], mana, "attacker mana");
+}
+
+#[then(regex = r#"the acting stack is still the (\w+)"#)]
+async fn acting_stack_is(w: &mut GameWorld, kind: String) {
+    let b = w.battle.as_ref().unwrap();
+    let front = &b.stacks[b.queue[0]];
+    assert_eq!(
+        front.unit.kind, kind,
+        "a cast must not spend the acting stack's turn"
+    );
+}
+
+#[then(regex = r#"player (\d+)'s hero mana reads (\d+)"#)]
+async fn hero_mana(w: &mut GameWorld, player: u8, mana: u16) {
+    let game = w.game.as_ref().unwrap();
+    let hero = game
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap()
+        .hero
+        .as_ref()
+        .unwrap();
+    assert_eq!(hero.mana, mana, "hero mana");
+}
+
+#[then(regex = r#"player (\d+)'s hero mana max reads (\d+)"#)]
+async fn hero_mana_max(w: &mut GameWorld, player: u8, max: u16) {
+    let game = w.game.as_ref().unwrap();
+    let hero = game
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap()
+        .hero
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        rustlands_core::game::mana_max(hero.level),
+        max,
+        "hero mana max"
+    );
+}
+
+#[when(regex = r#"player (\d+)'s hero is spent down to (\d+) mana"#)]
+async fn hero_spent_mana(w: &mut GameWorld, player: u8, mana: u16) {
+    w.game.as_mut().unwrap().set_mana(player, mana);
+}
+
+#[when(regex = r#"player (\d+)'s hero reaches level (\d+)"#)]
+async fn hero_reaches_level(w: &mut GameWorld, player: u8, level: u16) {
+    let game = w.game.as_mut().unwrap();
+    game.players
+        .iter_mut()
+        .find(|p| p.id == player)
+        .unwrap()
+        .hero
+        .as_mut()
+        .unwrap()
+        .level = level;
 }
 
 #[tokio::main]
