@@ -573,7 +573,22 @@ async fn wait_town_snapshot(w: &mut WSWorld, player: u8, expect: impl Fn(&MatchV
 
 #[then(regex = r#"the snapshot lists player (\d+)'s town as "([^"]+?)""#)]
 async fn town_lists_wire(w: &mut WSWorld, player: u8, expected: String) {
-    let v = w.last_view.as_ref().unwrap();
+    // Fog (M13-T3) withholds another seat's town, so when the last snapshot was
+    // built for the other side, read the seat's OWN next snapshot instead.
+    let mut v = w.last_view.as_ref().unwrap().clone();
+    if !v.towns.iter().any(|t| t.owner == player) {
+        let party = party_of(player, &w.creator, &w.joiner);
+        v = match party
+            .recv_where(Duration::from_secs(2), |p| {
+                matches!(p, Payload::Snapshot { .. })
+            })
+            .await
+        {
+            Some(Payload::Snapshot { view, .. }) => view,
+            other => panic!("no snapshot for player {player}: {other:?}"),
+        };
+        w.last_view = Some(v.clone());
+    }
     let got = v
         .towns
         .iter()
@@ -697,12 +712,15 @@ async fn hero_moved_off(w: &mut WSWorld, player: u8, x: u8, y: u8) {
         .find(|p| p.id == player)
         .expect("player in view")
         .hero
-        .as_ref()
-        .expect("hero alive");
-    assert!(
-        !(hero.pos.x == x && hero.pos.y == y),
-        "hero still standing at ({x},{y})"
-    );
+        .as_ref();
+    // Fog withholds an out-of-sight hero (M13-T3), and the bot's own seat has
+    // no client in a bot match: absence means it is not standing there.
+    if let Some(hero) = hero {
+        assert!(
+            !(hero.pos.x == x && hero.pos.y == y),
+            "hero still standing at ({x},{y})"
+        );
+    }
 }
 
 #[then("the snapshot carries no running battle")]
@@ -1074,6 +1092,80 @@ async fn hero_xp_wire(w: &mut WSWorld, player: u8, xp: u64) {
         xp_seen, xp,
         "the hero's battle XP did not land over the wire"
     );
+}
+
+// --- M13-T3 fog of war over the wire ---
+
+#[then("the view's seen bitmap covers the map")]
+async fn seen_covers_map(w: &mut WSWorld) {
+    let v = w.last_view.as_ref().expect("no snapshot to check fog on");
+    let seen = v
+        .seen
+        .as_ref()
+        .expect("the snapshot carries its seen bitmap");
+    assert_eq!(
+        seen.len(),
+        v.map_w as usize * v.map_h as usize,
+        "one fog mark per tile"
+    );
+    assert!(
+        seen.chars().all(|c| c == '0' || c == '1'),
+        "seen marks are '0' or '1'"
+    );
+}
+
+#[then("the seen bitmap marks player 1's hero tile")]
+async fn seen_marks_hero(w: &mut WSWorld) {
+    let v = w.last_view.as_ref().expect("no snapshot to check fog on");
+    let hero = v
+        .players
+        .iter()
+        .find(|p| p.id == 1)
+        .and_then(|p| p.hero.as_ref())
+        .expect("player 1's hero");
+    let mark = v.seen.as_ref().and_then(|s| {
+        s.chars()
+            .nth(hero.pos.x as usize * v.map_w as usize + hero.pos.y as usize)
+    });
+    assert_eq!(mark, Some('1'), "the hero's own tile must be seen");
+}
+
+#[then(regex = r"the view sends the neutral stack on \((\d+),(\d+)\)")]
+async fn view_sends_neutral(w: &mut WSWorld, x: u8, y: u8) {
+    let v = w
+        .last_view
+        .as_ref()
+        .expect("no snapshot to check neutrals on");
+    assert!(
+        v.neutrals.iter().any(|n| n.pos.x == x && n.pos.y == y),
+        "the in-sight neutral at ({x},{y}) is missing: {:?}",
+        v.neutrals
+    );
+}
+
+#[then("no neutral outside player 1's sight rides the view")]
+async fn neutrals_respect_fog(w: &mut WSWorld) {
+    let v = w
+        .last_view
+        .as_ref()
+        .expect("no snapshot to check neutrals on");
+    let hero = v
+        .players
+        .iter()
+        .find(|p| p.id == 1)
+        .and_then(|p| p.hero.as_ref())
+        .expect("player 1's hero");
+    for n in &v.neutrals {
+        let dx = n.pos.x.abs_diff(hero.pos.x);
+        let dy = n.pos.y.abs_diff(hero.pos.y);
+        assert!(
+            dx.max(dy) <= rustlands_core::game::HERO_SIGHT,
+            "neutral at ({},{}) rides the payload {} tiles from the hero",
+            n.pos.x,
+            n.pos.y,
+            dx.max(dy)
+        );
+    }
 }
 
 #[tokio::main]

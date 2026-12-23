@@ -5,14 +5,19 @@ const WS_URL = (import.meta.env.VITE_WS_URL as string | undefined) ?? "ws://loca
 
 const TILE = 36;
 // The adventure grid ships its own dims with every snapshot (M13-T1): 36x36 now,
-// and these track it. The canvas still shows the 16x16 home region until the
-// camera lands (M13-T3), so clicks and hovers stay inside what you can see.
+// and these track it. The camera (M13-T3) shows a 16-tile window of that world.
 const HOME_VIEW = 16;
 let MAP = HOME_VIEW;
 let MAPH = HOME_VIEW;
 const ROWH = 36;
 const B_COLS = 15;
 const B_ROWS = 11;
+// M13-T3: the core's HERO_SIGHT, mirrored so the client can tell the three fog
+// states apart (seen-but-out-of-sight vs visible right now).
+const HERO_SIGHT = 5;
+// Edge scrolling: how close to the frame's edge starts it, and how fast.
+const EDGE_PX = 28;
+const EDGE_SPEED = 7;
 const COL = { grid: 0x232323, p1: 0xf5b942, p2: 0x6ec7f5, pile: 0x6ee7a8, stack: 0xf87171 };
 
 type Pos = { x: number; y: number };
@@ -28,6 +33,8 @@ type View = {
   map_w?: number;
   map_h?: number;
   terrain?: string;
+  // M13-T3: what this seat has ever seen, one '0'/'1' mark per tile (x-major).
+  seen?: string;
   players: {
     id: number;
     alive: boolean;
@@ -105,6 +112,12 @@ const state = {
   trCount: 1,
   trBtns: [] as { x: number; y: number; delta: number }[],
   trRows: [] as { x: number; y: number; w: number; h: number; kind: string; toGarrison: boolean; count: number }[],
+  // M13-T3 camera: centred on the hero once per match, edge-scrolled after,
+  // and parked at the origin while a battle owns the screen (the battle board
+  // is drawn in world coordinates).
+  camCentred: false,
+  camParked: null as { x: number; y: number } | null,
+  pointerInside: false,
 };
 
 function log(text: string): void {
@@ -925,8 +938,12 @@ class GameScene extends Phaser.Scene {
     });
     // The canvas-leave signal is DOM-level (Phaser object-out is not it).
     this.game.canvas.addEventListener("mouseleave", () => {
+      state.pointerInside = false;
       state.hover = null;
       redrawArrow();
+    });
+    this.game.canvas.addEventListener("mouseenter", () => {
+      state.pointerInside = true;
     });
     // M12: ESC disarms an aimed spell (and shoot mode) without touching state.
     this.input.keyboard?.on("keydown-ESC", () => {
@@ -937,6 +954,22 @@ class GameScene extends Phaser.Scene {
       render();
     });
     render();
+  }
+
+  // Edge scrolling (M13-T3): the pointer near the frame's edge walks the
+  // camera; the camera's own bounds clamp it at the map's border.
+  update(): void {
+    if (!state.pointerInside || state.battle || state.inTown || !state.view) return;
+    const cam = this.cameras.main;
+    const p = this.input.activePointer;
+    const w = this.scale.width;
+    const h = this.scale.height;
+    // The minimap owns the bottom-right corner: no edge scroll under it.
+    if (p.x > w - 84 && p.y > h - 84) return;
+    if (p.x < EDGE_PX) cam.scrollX -= EDGE_SPEED;
+    else if (p.x > w - EDGE_PX) cam.scrollX += EDGE_SPEED;
+    if (p.y < EDGE_PX) cam.scrollY -= EDGE_SPEED;
+    else if (p.y > h - EDGE_PX) cam.scrollY += EDGE_SPEED;
   }
 }
 
@@ -1013,6 +1046,92 @@ function battleClick(b: BattleView, wx: number, wy: number): void {
   send({ type: "battlemove", dest: { col: hex.col, row: hex.row } });
 }
 
+// ---- fog of war + camera (M13-T3) ----
+// Three paint states out of two server facts: the remembered `seen` bitmap
+// decides never-seen vs explored, and "visible right now" is the same Chebyshev
+// radius the core uses around our own hero and town.
+function fogTier(v: View, x: number, y: number): 0 | 1 | 2 {
+  if (v.seen && v.seen[x * MAP + y] !== "1") return 0;
+  const me = v.players.find((p) => p.id === v.you);
+  const centres: Pos[] = [];
+  if (me?.hero) centres.push(me.hero.pos);
+  const town = v.towns.find((t) => t.owner === v.you);
+  if (town) centres.push(town.pos);
+  const near = centres.some((c) => Math.max(Math.abs(c.x - x), Math.abs(c.y - y)) <= HERO_SIGHT);
+  return near ? 2 : 1;
+}
+
+function drawFog(scene: Phaser.Scene, v: View): void {
+  const fog = scene.children.getByName("map:fog") as Phaser.GameObjects.Graphics | null;
+  if (!fog) return;
+  fog.clear();
+  for (let x = 0; x < MAP; x++) {
+    for (let y = 0; y < MAPH; y++) {
+      const tier = fogTier(v, x, y);
+      if (tier === 2) continue;
+      fog.fillStyle(0x000000, tier === 0 ? 1 : 0.45);
+      fog.fillRect(x * TILE, y * TILE, TILE, TILE);
+    }
+  }
+}
+
+/// Clamps the camera to the map and centres it on a tile (minimap clicks).
+function centreOnTile(x: number, y: number): void {
+  const scene = state.scene;
+  if (!scene) return;
+  const cam = scene.cameras.main;
+  cam.setBounds(0, 0, MAP * TILE, MAPH * TILE);
+  cam.centerOn(x * TILE + TILE / 2, y * TILE + TILE / 2);
+}
+
+// ---- minimap (M13-T3): 72px of fog-aware overview, click to centre ----
+const MINI_TERRAIN: Record<string, [string, string]> = {
+  // [explored, visible]
+  ".": ["#1a1d17", "#3d4a33"],
+  "=": ["#241c11", "#5c4626"],
+  r: ["#2a2114", "#6b532b"],
+  x: ["#0a0a0a", "#141414"],
+};
+
+function drawMinimap(): void {
+  const el = document.getElementById("minimap") as HTMLCanvasElement | null;
+  const v = state.view;
+  if (!el) return;
+  const ctx = el.getContext("2d");
+  if (!ctx || !v) return;
+  const px = el.width / MAP;
+  const py = el.height / MAPH;
+  ctx.clearRect(0, 0, el.width, el.height);
+  const terrain = v.terrain ?? "";
+  for (let x = 0; x < MAP; x++) {
+    for (let y = 0; y < MAPH; y++) {
+      const tier = fogTier(v, x, y);
+      if (tier === 0) continue; // black background IS never-seen
+      const pair = MINI_TERRAIN[terrain[x * MAP + y] ?? "."] ?? MINI_TERRAIN["."];
+      ctx.fillStyle = tier === 2 ? pair[1] : pair[0];
+      ctx.fillRect(x * px, y * py, Math.ceil(px), Math.ceil(py));
+    }
+  }
+  const dot = (p: Pos, colour: string): void => {
+    ctx.fillStyle = colour;
+    ctx.fillRect(p.x * px, p.y * py, Math.max(2, px), Math.max(2, py));
+  };
+  for (const t of v.towns) dot(t.pos, t.owner === v.you ? "#8a6a2b" : "#5a3a1b");
+  for (const p of v.players) if (p.hero) dot(p.hero.pos, p.id === v.you ? "#f5b942" : "#f87171");
+  // The camera's own window, so the overview says where you are looking.
+  const cam = state.scene?.cameras.main;
+  if (cam) {
+    ctx.strokeStyle = "#e8e0c8";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(
+      (cam.scrollX / (MAP * TILE)) * el.width,
+      (cam.scrollY / (MAPH * TILE)) * el.height,
+      (cam.width / (MAP * TILE)) * el.width,
+      (cam.height / (MAPH * TILE)) * el.height,
+    );
+  }
+}
+
 function drawMap(): void {
   const scene = state.scene;
   const v = state.view;
@@ -1028,6 +1147,9 @@ function drawMap(): void {
     bg = scene.add.graphics().setDepth(0).setName("map:bg");
     line = scene.add.graphics().setDepth(5).setName("map:line");
     scene.add.graphics().setDepth(5).setName("map:arrow");
+    // Fog sits above the sprites and below the overlays: it dims remembered
+    // ground and blacks out what this seat has never seen (M13-T3).
+    scene.add.graphics().setDepth(4).setName("map:fog");
     // Terrain: '.' clear, '=' rough, 'r' road, 'x' blocked (row-major x-then-y, index x*MAP+y).
     const terrain = v.terrain ?? "";
     for (let x = 0; x < MAP; x++) {
@@ -1072,6 +1194,8 @@ function drawMap(): void {
   }
   if (!line) return;
   reconcileMap(scene, v, line);
+  drawFog(scene, v);
+  drawMinimap();
   redrawArrow();
 }
 
@@ -1633,13 +1757,43 @@ function drawHex(g: Phaser.GameObjects.Graphics, cx: number, cy: number): void {
   );
 }
 
+/// Frames the camera for the current screen (M13-T3): the battle board is drawn
+/// at the world origin, so a running battle parks the map camera and the map
+/// gets it back afterwards. A fresh match centres on our own hero.
+function camFrame(): void {
+  const scene = state.scene;
+  if (!scene) return;
+  const cam = scene.cameras.main;
+  if (state.battle) {
+    if (!state.camParked) {
+      state.camParked = { x: cam.scrollX, y: cam.scrollY };
+      cam.setScroll(0, 0);
+    }
+    return;
+  }
+  if (state.camParked) {
+    cam.setScroll(state.camParked.x, state.camParked.y);
+    state.camParked = null;
+  }
+  cam.setBounds(0, 0, MAP * TILE, MAPH * TILE);
+  const hero = state.view?.players.find((p) => p.id === state.view?.you)?.hero;
+  if (!state.camCentred && hero) {
+    centreOnTile(hero.pos.x, hero.pos.y);
+    state.camCentred = true;
+  }
+}
+
 function render(): void {
   if (state.battle) drawBattle();
   else drawMap();
+  camFrame();
   if (!state.battle && state.inTown && state.townScene) twRender(state.townScene);
   for (const id of ["shootBtn", "waitBtn", "defendBtn", "autoBtn", "burstBtn", "buffBtn"]) {
     (document.getElementById(id) as HTMLElement).style.display = state.battle ? "" : "none";
   }
+  // The minimap belongs to the adventure screen only: a battle owns the frame.
+  const mini = document.getElementById("minimap") as HTMLElement | null;
+  if (mini) mini.style.display = state.battle ? "none" : "";
   document.getElementById("endBtn")!.style.display = state.battle ? "none" : "";
   document.getElementById("turninfo")!.textContent = hud();
   hudTopRender();
@@ -1712,6 +1866,7 @@ function take(msg: WireMsg): void {
     state.view = msg.view;
     MAP = msg.view.map_w ?? HOME_VIEW;
     MAPH = msg.view.map_h ?? HOME_VIEW;
+    state.camCentred = false; // a fresh seat: land the camera on our hero
   }
   state.receivedAt = Date.now();
   render();
@@ -1748,6 +1903,17 @@ function connect(): void {
 
 document.getElementById("createBtn")!.onclick = () => startMatch(true);
 document.getElementById("joinBtn")!.onclick = () => startMatch(false);
+// M13-T3: a minimap click looks there (the camera clamps to the map itself).
+document.getElementById("minimap")!.addEventListener("click", (e: MouseEvent) => {
+  const el = e.currentTarget as HTMLCanvasElement;
+  const r = el.getBoundingClientRect();
+  const x = Math.floor(((e.clientX - r.left) / r.width) * MAP);
+  const y = Math.floor(((e.clientY - r.top) / r.height) * MAPH);
+  if (x < 0 || y < 0 || x >= MAP || y >= MAPH) return;
+  state.camCentred = true; // the player picked the spot; stop auto-centring
+  centreOnTile(x, y);
+  drawMinimap();
+});
 document.getElementById("endBtn")!.onclick = () => send({ type: "endturn" });
 document.getElementById("shootBtn")!.onclick = () => {
   state.shootMode = !state.shootMode;

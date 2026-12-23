@@ -27,6 +27,9 @@
       #hud input { width: 220px; font: inherit; background: #1a1a1a; color: #ccc; border: 1px solid #444; border-radius: 6px; padding: 4px 8px; }
       #turninfo { flex: 1; }
       #frame { position: relative; margin: 8px auto; width: fit-content; border: 2px solid #6b532b; border-radius: 6px; background: #111; }
+      /* M13-T3: the world is wider than the frame — a corner minimap is what
+         makes a 36x36 map navigable (HoMM3's own answer). */
+      #minimap { position: absolute; right: 6px; bottom: 6px; width: 72px; height: 72px; z-index: 9; border: 2px solid #6b532b; border-radius: 4px; background: #000; image-rendering: pixelated; cursor: crosshair; }
       #toasts { position: absolute; top: 10px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; z-index: 10; }
       .toast { background: rgba(24, 20, 12, 0.92); border: 1px solid #8a6a2b; border-radius: 6px; color: #eee; padding: 6px 14px; opacity: 1; transition: opacity 0.6s; }
       .toast.gone { opacity: 0; }
@@ -65,6 +68,7 @@
       <span id="turninfo">ws: connecting…</span>
     </div>
     <div id="frame">
+      <canvas id="minimap" width="144" height="144"></canvas>
       <div id="panelMine" class="bpanel" style="display:none">
         <img src="sprites/hero_avatar.png" alt="hero" />
         <span class="pname">—</span>

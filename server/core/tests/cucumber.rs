@@ -1166,6 +1166,102 @@ async fn hero_reaches_level(w: &mut GameWorld, player: u8, level: u16) {
         .level = level;
 }
 
+// --- M13-T3 fog of war ---
+
+/// One `'0'/'1'` mark per tile, x-major like `terrain`.
+fn seen_string(v: &rustlands_core::game::MatchView) -> String {
+    v.seen.clone().expect("the view carries its seen bitmap")
+}
+
+#[then(regex = r"the view marks \((\d+),(\d+)\) (un)?seen")]
+async fn view_marks(w: &mut GameWorld, x: u8, y: u8, unseen: String) {
+    let v = w.last_view.as_ref().expect("a built view");
+    let seen = seen_string(v);
+    let mark = seen
+        .chars()
+        .nth(x as usize * v.map_w as usize + y as usize)
+        .expect("a mark at the tile");
+    assert_eq!(
+        mark,
+        if unseen.is_empty() { '1' } else { '0' },
+        "tile ({x},{y}) seen state"
+    );
+}
+
+#[then(regex = r"the view sends no neutral stack on \((\d+),(\d+)\)")]
+async fn view_withholds_neutral_at(w: &mut GameWorld, x: u8, y: u8) {
+    let v = w.last_view.as_ref().expect("a built view");
+    assert!(
+        !v.neutrals.iter().any(|n| n.pos.x == x && n.pos.y == y),
+        "the stack at ({x},{y}) rides the payload: {:?}",
+        v.neutrals
+    );
+}
+
+#[then("the view sends no neutral stack")]
+async fn view_withholds_neutrals(w: &mut GameWorld) {
+    let v = w.last_view.as_ref().expect("a built view");
+    assert!(
+        v.neutrals.is_empty(),
+        "neutrals leaked into the view: {:?}",
+        v.neutrals
+    );
+}
+
+#[then(regex = r"the view sends a neutral stack on \((\d+),(\d+)\)")]
+async fn view_lists_neutral(w: &mut GameWorld, x: u8, y: u8) {
+    let v = w.last_view.as_ref().expect("a built view");
+    assert!(
+        v.neutrals.iter().any(|n| n.pos.x == x && n.pos.y == y),
+        "neutral at ({x},{y}) missing from the view: {:?}",
+        v.neutrals
+    );
+}
+
+#[then(regex = r"the view sends the (scrap|cells|components) pile of (\d+) on \((\d+),(\d+)\)")]
+async fn view_lists_pile(w: &mut GameWorld, resource: String, amount: u16, x: u8, y: u8) {
+    let v = w.last_view.as_ref().expect("a built view");
+    let want = match resource.as_str() {
+        "scrap" => Resource::Scrap,
+        "cells" => Resource::Cells,
+        _ => Resource::Components,
+    };
+    assert!(
+        v.piles
+            .iter()
+            .any(|p| p.pos.x == x && p.pos.y == y && p.resource == want && p.amount == amount),
+        "{resource} pile at ({x},{y}) missing from the view: {:?}",
+        v.piles
+    );
+}
+
+#[then(regex = r"player (\d+)'s hero is absent from the view")]
+async fn enemy_hero_absent(w: &mut GameWorld, player: u8) {
+    let v = w.last_view.as_ref().expect("a built view");
+    let hero = v
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap()
+        .hero
+        .as_ref();
+    assert!(hero.is_none(), "the enemy hero leaked: {hero:?}");
+}
+
+#[then(regex = r"player (\d+)'s hero stands at \((\d+),(\d+)\) in the view")]
+async fn enemy_hero_present(w: &mut GameWorld, player: u8, x: u8, y: u8) {
+    let v = w.last_view.as_ref().expect("a built view");
+    let hero = v
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap()
+        .hero
+        .as_ref()
+        .expect("the enemy hero in sight");
+    assert_eq!((hero.pos.x, hero.pos.y), (x, y));
+}
+
 #[tokio::main]
 async fn main() {
     GameWorld::cucumber()

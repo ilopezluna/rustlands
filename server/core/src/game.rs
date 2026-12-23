@@ -18,6 +18,10 @@ pub const HOME_SIZE: u8 = 16;
 pub fn tile_index(x: u8, y: u8) -> usize {
     x as usize * MAP_W as usize + y as usize
 }
+
+/// HoMM3 fog (M13-T3): sight is a Chebyshev radius of five tiles around the
+/// hero and around every town it owns. The client mirrors this constant.
+pub const HERO_SIGHT: u8 = 5;
 /// M13-T2: HoMM3 movement scale — integer points per tile, so an eight-way
 /// step needs no fractions anywhere in the core.
 pub const CLEAR_COST: u16 = 100;
@@ -385,6 +389,10 @@ pub struct Match {
     /// Tile classes (issue #39, seeded since #64/M9-T1): a fresh match is
     /// clear everywhere until `seed_standard` roughs/blocks its arrangement.
     pub terrain: Vec<Terrain>,
+    /// Per player (same order as `players`), the tiles that player has EVER
+    /// seen (M13-T3): one `MAP_W * MAP_H` bitmap, x-major like `terrain`.
+    /// Updated on spawn, after every walk and at the day rollover.
+    pub seen: Vec<Vec<bool>>,
     current: usize,
     pub day: u32,
     pub winner: Option<u8>,
@@ -419,6 +427,10 @@ pub struct MatchView {
     /// '.', '=' (rough), 'x' (blocked).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terrain: Option<String>,
+    /// M13-T3: what THIS player has seen, one '0'/'1' mark per tile, x-major
+    /// like `terrain`. Absent only in payloads written before fog existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<String>,
     pub players: Vec<PlayerView>,
     pub piles: Vec<PileView>,
     pub neutrals: Vec<NeutralView>,
@@ -498,6 +510,7 @@ impl MatchView {
             map_w: MAP_W,
             map_h: MAP_H,
             terrain: None,
+            seen: None,
             players: vec![
                 PlayerView {
                     id: 1,
@@ -545,7 +558,7 @@ impl Match {
             hero.movement_points = hero.daily_allowance();
             hero
         };
-        Self {
+        let mut game = Self {
             players: vec![
                 Player {
                     id: 1,
@@ -583,10 +596,68 @@ impl Match {
                 },
             ],
             terrain: vec![Terrain::Clear; MAP_W as usize * MAP_H as usize],
+            seen: vec![vec![false; MAP_W as usize * MAP_H as usize]; 2],
             current: 0,
             day: 1,
             winner: None,
+        };
+        // M13-T3: a match opens with the tiles around both spawns already seen.
+        game.reveal();
+        game
+    }
+
+    /// The tiles `player_id` can see RIGHT NOW: a Chebyshev radius of
+    /// `HERO_SIGHT` around the hero and around every town it owns (M13-T3).
+    pub fn vision_of(&self, player_id: u8) -> Vec<bool> {
+        let mut visible = vec![false; MAP_W as usize * MAP_H as usize];
+        let centres = self
+            .towns
+            .iter()
+            .filter(|t| t.owner == player_id)
+            .map(|t| t.pos)
+            .chain(
+                self.players
+                    .iter()
+                    .filter_map(|p| p.hero.as_ref())
+                    .filter(|h| h.owner == player_id)
+                    .map(|h| h.pos),
+            );
+        let reach = i16::from(HERO_SIGHT);
+        for c in centres {
+            for dx in -reach..=reach {
+                for dy in -reach..=reach {
+                    let (x, y) = (i16::from(c.x) + dx, i16::from(c.y) + dy);
+                    if (0..i16::from(MAP_W)).contains(&x) && (0..i16::from(MAP_H)).contains(&y) {
+                        visible[tile_index(x as u8, y as u8)] = true;
+                    }
+                }
+            }
         }
+        visible
+    }
+
+    /// Folds every player's current vision into their remembered bitmap.
+    pub fn reveal(&mut self) {
+        let ids: Vec<u8> = self.players.iter().map(|p| p.id).collect();
+        for id in ids {
+            let Some(i) = self.players.iter().position(|p| p.id == id) else {
+                continue;
+            };
+            let now = self.vision_of(id);
+            let remembered = &mut self.seen[i];
+            for (tile, visible) in now.iter().enumerate() {
+                remembered[tile] |= *visible;
+            }
+        }
+    }
+
+    /// A player's remembered bitmap; all-unseen for an unknown player id.
+    fn seen_by(&self, player_id: u8) -> Vec<bool> {
+        self.players
+            .iter()
+            .position(|p| p.id == player_id)
+            .map(|i| self.seen[i].clone())
+            .unwrap_or_else(|| vec![false; MAP_W as usize * MAP_H as usize])
     }
 
     /// Places a tile class; a single class per tile (issue #39).
@@ -758,7 +829,12 @@ impl Match {
     }
 
     /// Serializable snapshot of the match for the player identified by `you`.
+    /// M13-T3: it carries only what `you` has seen (static things) or can see
+    /// right now (moving stacks), so nothing hidden leaks out of the payload.
     pub fn view_for(&self, match_id: &str, turn_seconds: u16, you: u8) -> MatchView {
+        let remembered = self.seen_by(you);
+        let visible = self.vision_of(you);
+        let at = |p: Pos| tile_index(p.x, p.y);
         MatchView {
             match_id: match_id.to_string(),
             you,
@@ -768,6 +844,11 @@ impl Match {
             winner: self.winner,
             map_w: MAP_W,
             map_h: MAP_H,
+            // The tile CLASSES ride the whole grid: the client needs them to
+            // price a route into the fog, and its advisory is the only consumer
+            // that would lie if they were masked (the fog layer paints unseen
+            // tiles black anyway, and a per-snapshot terrain redraw would break
+            // the in-place reconcile pattern entities rely on).
             terrain: Some(
                 self.terrain
                     .iter()
@@ -779,6 +860,12 @@ impl Match {
                     })
                     .collect(),
             ),
+            seen: Some(
+                remembered
+                    .iter()
+                    .map(|s| if *s { '1' } else { '0' })
+                    .collect(),
+            ),
             players: self
                 .players
                 .iter()
@@ -788,28 +875,36 @@ impl Match {
                     scrap: p.scrap,
                     cells: p.cells,
                     components: p.components,
-                    hero: p.hero.as_ref().map(|h| HeroView {
-                        name: h.name.clone(),
-                        pos: h.pos,
-                        movement_points: h.movement_points,
-                        level: h.level,
-                        xp: h.xp,
-                        mana: h.mana,
-                        mana_max: mana_max(h.level),
-                        army: h
-                            .army
-                            .iter()
-                            .map(|s| HeroStackView {
-                                kind: s.unit.kind.to_string(),
-                                count: s.count,
-                            })
-                            .collect(),
-                    }),
+                    // Your own hero always; an enemy hero only while in sight.
+                    hero: p
+                        .hero
+                        .as_ref()
+                        .filter(|h| p.id == you || visible[at(h.pos)])
+                        .map(|h| HeroView {
+                            name: h.name.clone(),
+                            pos: h.pos,
+                            movement_points: h.movement_points,
+                            level: h.level,
+                            xp: h.xp,
+                            mana: h.mana,
+                            mana_max: mana_max(h.level),
+                            army: h
+                                .army
+                                .iter()
+                                .map(|s| HeroStackView {
+                                    kind: s.unit.kind.to_string(),
+                                    count: s.count,
+                                })
+                                .collect(),
+                        }),
                 })
                 .collect(),
+            // Static things are remembered once seen; moving stacks only while
+            // they stand in sight (M13-T3).
             piles: self
                 .piles
                 .iter()
+                .filter(|p| remembered[at(p.pos)])
                 .map(|p| PileView {
                     pos: p.pos,
                     resource: p.resource,
@@ -819,6 +914,7 @@ impl Match {
             neutrals: self
                 .neutrals
                 .iter()
+                .filter(|n| visible[at(n.pos)])
                 .map(|n| NeutralView {
                     pos: n.pos,
                     count: n.count,
@@ -828,6 +924,7 @@ impl Match {
             towns: self
                 .towns
                 .iter()
+                .filter(|t| remembered[at(t.pos)])
                 .map(|t| TownView {
                     owner: t.owner,
                     pos: t.pos,
@@ -847,6 +944,13 @@ impl Match {
     }
 
     fn apply_move(&mut self, name: &str, dest: Pos) -> Result<Vec<Event>, Reject> {
+        let walked = self.walk(name, dest);
+        // M13-T3: the tiles walked become seen, whether or not a battle opened.
+        self.reveal();
+        walked
+    }
+
+    fn walk(&mut self, name: &str, dest: Pos) -> Result<Vec<Event>, Reject> {
         if dest.x >= MAP_W || dest.y >= MAP_H {
             return Err(Reject::NoPath);
         }
@@ -1041,6 +1145,8 @@ impl Match {
             events.push(Event::MovementReset);
         }
         self.current = idx;
+        // M13-T3: a new day re-reveals around every hero and town.
+        self.reveal();
         events.push(Event::TurnStarted {
             player: self.players[idx].id,
         });
@@ -1050,6 +1156,8 @@ impl Match {
     /// Battle aftermath — the transport calls these when a tactical battle ends.
     pub fn finish_move(&mut self, hero: &str, pos: Pos) {
         self.hero_mut(hero).pos = pos;
+        // The aftermath can land the hero on the encounter tile (M13-T3).
+        self.reveal();
     }
 
     /// Stores a player's army from a battle aftermath (survivors per kind).
@@ -1536,8 +1644,9 @@ mod numeric_bounds_tests {
     fn seed_standard_variates_neutral_kinds() {
         let mut m = Match::new_two_players();
         m.seed_standard();
-        let v = m.view_for("f", 30, 1);
-        let kinds: Vec<&str> = v.neutrals.iter().map(|n| n.kind.as_str()).collect();
+        // The SEED, not the view: fog (M13-T3) withholds everything outside
+        // player 1's sight, so the view only carries the one in-sight stack.
+        let kinds: Vec<&str> = m.neutrals.iter().map(|n| n.unit.kind).collect();
         assert!(kinds.contains(&"raiders"), "got {kinds:?}");
         assert!(kinds.contains(&"wolves"), "got {kinds:?}");
         assert!(kinds.contains(&"archers"), "got {kinds:?}");
@@ -1546,12 +1655,46 @@ mod numeric_bounds_tests {
         assert_eq!(kinds.len(), 5, "five seeded neutrals, got {kinds:?}");
         // The new kinds sit exactly where seeded (M10-T2).
         let at = |x: u8, y: u8| {
-            v.neutrals
+            m.neutrals
                 .iter()
                 .find(|n| n.pos.x == x && n.pos.y == y)
-                .map(|n| n.kind.clone())
+                .map(|n| n.unit.kind)
         };
-        assert_eq!(at(2, 9).as_deref(), Some("scavengers"));
-        assert_eq!(at(13, 6).as_deref(), Some("ghouls"));
+        assert_eq!(at(2, 9), Some("scavengers"));
+        assert_eq!(at(13, 6), Some("ghouls"));
+    }
+
+    #[test]
+    fn fog_withholds_neutrals_but_remembers_piles() {
+        let mut m = Match::new_two_players();
+        // The home town keeps its own radius of sight forever, so the
+        // remembered-then-forgotten case lives OUT in the wilds: walk there,
+        // place the two things, then walk back west.
+        m.apply(Intent::Move {
+            hero: "Ash".into(),
+            dest: Pos { x: 14, y: 0 },
+        })
+        .expect("a walk north");
+        m.place_pile(Resource::Scrap, 30, Pos { x: 14, y: 2 });
+        m.place_neutral(WOLF, 3, Pos { x: 14, y: 3 });
+        let near = m.view_for("f", 30, 1);
+        assert_eq!(near.piles.len(), 1, "the pile is in sight");
+        assert_eq!(near.neutrals.len(), 1, "the wolves are in sight");
+        m.hero_mut("Ash").movement_points = 2000;
+        m.apply(Intent::Move {
+            hero: "Ash".into(),
+            dest: Pos { x: 7, y: 0 },
+        })
+        .expect("a walk back west");
+        let far = m.view_for("f", 30, 1);
+        assert_eq!(far.piles.len(), 1, "the pile is remembered");
+        assert!(far.neutrals.is_empty(), "the wolves drop out of sight");
+        assert!(far
+            .players
+            .iter()
+            .find(|p| p.id == 2)
+            .unwrap()
+            .hero
+            .is_none());
     }
 }
