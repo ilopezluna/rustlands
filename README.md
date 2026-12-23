@@ -56,6 +56,7 @@ scripts/dev.sh              # NO_OPEN=1 skips the browser; PORT/VITE_PORT overri
 | **M10** | The army grows | Battle board pitch and unit scale, two new wasteland creatures |
 | **M11** | Town screen 2.0 | One construction per day (build queue completed at the day rollover), garrison transfer dialog |
 | **M12** | Combat spells | Hero spell points refilled daily, a level-scaling damage spell and a one-round attack buff, cast once per round from the battle bar |
+| **M13** | The world grows | A 36x36 adventure map with generated wilds, HoMM3 movement points and terrain costs, server-side three-state fog, an edge-scroll camera and a minimap |
 
 ## Why not build on an existing HoMM engine?
 
