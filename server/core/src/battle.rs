@@ -831,6 +831,8 @@ pub fn unit_kind(name: &str) -> Unit {
         "archers" => crate::game::ARCHER,
         "raiders" => crate::game::RAIDER,
         "wolves" => crate::game::WOLF,
+        "scavengers" => crate::game::SCAVENGER,
+        "ghouls" => crate::game::GHOUL,
         _ => crate::game::RIFLEMAN,
     }
 }

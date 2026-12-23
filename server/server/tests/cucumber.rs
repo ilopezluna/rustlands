@@ -320,6 +320,17 @@ async fn current_player_is(w: &mut WSWorld, player: u8) {
 
 #[when(regex = r#"player (\d+) walks onto the seeded neutral at \((\d+),(\d+)\)"#)]
 async fn walk_into_neutral(w: &mut WSWorld, player: u8, col: u8, row: u8) {
+    walk_and_capture_battle(w, player, col, row).await;
+}
+
+#[when(regex = r#"player (\d+) hunts the enemy hero down at \((\d+),(\d+)\)"#)]
+async fn hunt_enemy_hero(w: &mut WSWorld, player: u8, col: u8, row: u8) {
+    walk_and_capture_battle(w, player, col, row).await;
+}
+
+/// Walks `player` onto `(col,row)` and keeps reading until the snapshot that
+/// actually carries the running battle (the encounter opener).
+async fn walk_and_capture_battle(w: &mut WSWorld, player: u8, col: u8, row: u8) {
     let party = party_of(player, &w.creator, &w.joiner);
     party
         .send(&Payload::Move {

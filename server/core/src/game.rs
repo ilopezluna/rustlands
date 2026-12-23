@@ -18,7 +18,22 @@ pub const HOME_SIZE: u8 = 16;
 pub fn tile_index(x: u8, y: u8) -> usize {
     x as usize * MAP_W as usize + y as usize
 }
-pub const DAILY_MOVEMENT_POINTS: u16 = 10;
+/// M13-T2: HoMM3 movement scale — integer points per tile, so an eight-way
+/// step needs no fractions anywhere in the core.
+pub const CLEAR_COST: u16 = 100;
+pub const ROUGH_COST: u16 = 125;
+pub const ROAD_COST: u16 = 75;
+/// A diagonal costs 141% of its destination tile (HoMM3's 1.41, rounded).
+pub const DIAGONAL_PCT: u16 = 141;
+
+/// HoMM3's daily allowance, set by the hero's SLOWEST stack: 0 => 1300 through
+/// 11+ => 2000. Points never carry over. An army-less hero gets the maximum.
+pub fn movement_allowance(slowest_speed: u16) -> u16 {
+    const TABLE: [u16; 12] = [
+        1300, 1360, 1430, 1500, 1560, 1630, 1700, 1760, 1830, 1900, 1960, 2000,
+    ];
+    TABLE.get(slowest_speed as usize).copied().unwrap_or(2000)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pos {
@@ -133,6 +148,17 @@ pub struct Hero {
     pub level: u16,
 }
 
+impl Hero {
+    /// The points this hero's army buys per day: its slowest stack sets the pace.
+    pub fn daily_allowance(&self) -> u16 {
+        self.army
+            .iter()
+            .map(|s| s.unit.speed)
+            .min()
+            .map_or(2000, movement_allowance)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Pile {
     pub pos: Pos,
@@ -148,11 +174,14 @@ pub struct NeutralStack {
     pub count: u16,
 }
 
-/// Adventure tile classes: walk cost 1 / 2 / unrouteable (issue #39).
+/// Adventure tile classes: 100 / 125 (road 75) points per step, blocked
+/// unrouteable (issue #39, M13-T2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Terrain {
     Clear,
     Rough,
+    /// M13-T2: a paved path — cheaper than the terrain it crosses (HoMM3's 75).
+    Road,
     Blocked,
 }
 
@@ -498,18 +527,23 @@ impl Match {
     /// Two-player start: "Ash" (player 1) top-left, "Bolt" (player 2) bottom-right,
     /// fresh daily movement points, no piles or neutrals. Tests place extras explicitly.
     pub fn new_two_players() -> Self {
-        let hero = |name: &str, owner: u8, pos: Pos| Hero {
-            name: name.to_string(),
-            owner,
-            pos,
-            movement_points: DAILY_MOVEMENT_POINTS,
-            army: vec![crate::game::HeroStack {
-                unit: RIFLEMAN,
-                count: 10,
-            }],
-            mana: mana_max(1),
-            xp: 0,
-            level: 1,
+        let hero = |name: &str, owner: u8, pos: Pos| {
+            let mut hero = Hero {
+                name: name.to_string(),
+                owner,
+                pos,
+                // Filled from the seed army below: the slowest stack sets the pace.
+                movement_points: 0,
+                army: vec![crate::game::HeroStack {
+                    unit: RIFLEMAN,
+                    count: 10,
+                }],
+                mana: mana_max(1),
+                xp: 0,
+                level: 1,
+            };
+            hero.movement_points = hero.daily_allowance();
+            hero
         };
         Self {
             players: vec![
@@ -564,16 +598,27 @@ impl Match {
         Ok(())
     }
 
-    /// The movement points one step onto this tile costs (Clear 1, Rough 2).
+    /// The points one step onto this tile costs, before any diagonal factor.
     pub fn step_cost(&self, pos: Pos) -> Option<u16> {
         if pos.x >= MAP_W || pos.y >= MAP_H {
             return None;
         }
         match self.terrain[tile_index(pos.x, pos.y)] {
-            Terrain::Clear => Some(1),
-            Terrain::Rough => Some(2),
+            Terrain::Clear => Some(CLEAR_COST),
+            Terrain::Rough => Some(ROUGH_COST),
+            Terrain::Road => Some(ROAD_COST),
             Terrain::Blocked => None,
         }
+    }
+
+    /// One step's price including the 141% diagonal factor (M13-T2).
+    pub fn step_cost_between(&self, from: Pos, to: Pos) -> Option<u16> {
+        let base = self.step_cost(to)?;
+        Some(if from.x != to.x && from.y != to.y {
+            base * DIAGONAL_PCT / 100
+        } else {
+            base
+        })
     }
 
     /// Whether standing on `pos` opens a battle (a neutral or an enemy hero).
@@ -729,6 +774,7 @@ impl Match {
                     .map(|t| match t {
                         Terrain::Clear => '.',
                         Terrain::Rough => '=',
+                        Terrain::Road => 'r',
                         Terrain::Blocked => 'x',
                     })
                     .collect(),
@@ -845,7 +891,12 @@ impl Match {
         // (and the win keeps it, issue #39 review).
         let gate = match path.last().copied() {
             Some(last) if self.hosts_encounter(last) => {
-                let last_cost = self.step_cost(last).unwrap_or(0);
+                let approach = if path.len() > 1 {
+                    path[path.len() - 2]
+                } else {
+                    from
+                };
+                let last_cost = self.step_cost_between(approach, last).unwrap_or(0);
                 path_cost as u64 - u64::from(last_cost)
             }
             _ => path_cost as u64,
@@ -857,8 +908,12 @@ impl Match {
         let mut events = vec![];
         let mut steps: Vec<Pos> = vec![];
         let mut spent: u32 = 0;
+        let mut cur = from;
         for to in path {
-            let to_cost = u32::from(self.step_cost(to).expect("routed tiles are walkable"));
+            let to_cost = u32::from(
+                self.step_cost_between(cur, to)
+                    .expect("routed tiles are walkable"),
+            );
             // M2: reaching a defender stops the walk and opens a tactical battle
             // (the transport builds it). The steps walked until the defender count:
             // they are deducted from the hero's movement points now.
@@ -901,6 +956,7 @@ impl Match {
                 });
             }
             spent += to_cost;
+            cur = to;
             self.hero_mut(name).pos = to;
             // M3: stepping onto the OWN town collects the garrison into the army.
             if !self
@@ -955,7 +1011,7 @@ impl Match {
             self.day += 1;
             for p in &mut self.players {
                 if let Some(h) = &mut p.hero {
-                    h.movement_points = DAILY_MOVEMENT_POINTS;
+                    h.movement_points = h.daily_allowance();
                     h.mana = mana_max(h.level); // M12: spell points refill daily
                 }
             }
@@ -1355,7 +1411,19 @@ pub(crate) fn shortest_path(
         if p == to {
             break;
         }
-        for (dx, dy) in [(-1i8, 0i8), (1, 0), (0, -1), (0, 1)] {
+        // Eight neighbours (M13-T2): a diagonal charges 141% of its destination
+        // and is refused when BOTH orthogonal tiles it squeezes between are
+        // impassable (HoMM3: no corner cutting through a wall or a stack).
+        for (dx, dy) in [
+            (-1i8, 0i8),
+            (1, 0),
+            (0, -1),
+            (0, 1),
+            (-1, -1),
+            (-1, 1),
+            (1, -1),
+            (1, 1),
+        ] {
             let nx = x as i8 + dx;
             let ny = y as i8 + dy;
             if !(0..MAP_W as i8).contains(&nx) || !(0..MAP_H as i8).contains(&ny) {
@@ -1368,10 +1436,24 @@ pub(crate) fn shortest_path(
             if visited_blocked(nxt, blocked) && nxt != to {
                 continue;
             }
-            let Some(sc) = cost_of(nxt) else {
+            let Some(base) = cost_of(nxt) else {
                 continue;
             };
-            let nd = d + u32::from(sc);
+            let diagonal = dx != 0 && dy != 0;
+            if diagonal {
+                let shut = |p: Pos| visited_blocked(p, blocked) || cost_of(p).is_none();
+                let across_x = Pos { x: nx as u8, y };
+                let across_y = Pos { x, y: ny as u8 };
+                if shut(across_x) && shut(across_y) {
+                    continue;
+                }
+            }
+            let step = if diagonal {
+                base * DIAGONAL_PCT / 100
+            } else {
+                base
+            };
+            let nd = d + u32::from(step);
             if nd < dist[tile_index(nx as u8, ny as u8)] {
                 dist[tile_index(nx as u8, ny as u8)] = nd;
                 prev[tile_index(nx as u8, ny as u8)] = Some(p);

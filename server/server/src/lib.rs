@@ -475,6 +475,8 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
 }
 
 /// A hero that settles onto a tile pays that tile's entry cost (issue #39).
+/// A diagonal arrival pays the tile's base cost, not its 141% (the step's
+/// direction is gone by the time the battle is over — M13-T2).
 fn charge_entry(lm: &mut LiveMatch, hero: &str, pos: Pos) {
     let cost = lm.game.step_cost(pos).unwrap_or_default();
     let game = &mut lm.game;
