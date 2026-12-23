@@ -99,6 +99,16 @@ async fn walked(w: &mut GameWorld, _name: String, x1: u8, y1: u8, x2: u8, y2: u8
     );
 }
 
+#[then(regex = r#""([^"]+?)" walks a single step to \((\d+),(\d+)\)"#)]
+async fn walked_one(w: &mut GameWorld, _name: String, x: u8, y: u8) {
+    let events = w.last.as_ref().unwrap().as_ref().unwrap();
+    let moved = events.iter().find_map(|e| match e {
+        Event::HeroMoved { walked, .. } => Some(walked),
+        _ => None,
+    });
+    assert_eq!(moved, Some(&vec![Pos { x, y }]));
+}
+
 #[then(regex = r#""([^"]+?)" is (?:still )?at \((\d+),(\d+)\)"#)]
 async fn is_at(w: &mut GameWorld, name: String, x: u8, y: u8) {
     let hero = w.game.as_ref().unwrap().hero(&name);
@@ -288,12 +298,26 @@ async fn heroes_spent(w: &mut GameWorld) {
 async fn mp_reset(w: &mut GameWorld) {
     for p in w.game.as_ref().unwrap().players.iter() {
         if let Some(h) = &p.hero {
+            // The daily refill is the slowest stack's allowance (M13-T2).
             assert_eq!(
                 h.movement_points,
-                rustlands_core::game::DAILY_MOVEMENT_POINTS
+                h.daily_allowance(),
+                "{}'s refill",
+                h.name
             );
         }
     }
+}
+
+#[then(regex = r#""([^"]+?)"'s daily allowance is (\d+)"#)]
+async fn daily_allowance(w: &mut GameWorld, name: String, want: u16) {
+    let game = w.game.as_ref().unwrap();
+    assert_eq!(game.hero(&name).daily_allowance(), want);
+}
+
+#[given(regex = r#""([^"]+?)" has spent all their movement points"#)]
+async fn spent_all(w: &mut GameWorld, name: String) {
+    w.game.as_mut().unwrap().hero_mut(&name).movement_points = 0;
 }
 
 // ---- battle.feature steps (M2) ----
@@ -906,6 +930,15 @@ async fn rough_tile(w: &mut GameWorld, x: u8, y: u8) {
         .as_mut()
         .unwrap()
         .place_terrain(x, y, rustlands_core::game::Terrain::Rough)
+        .expect("in-bounds terrain");
+}
+
+#[given(regex = r#"a road tile at \((\d+),(\d+)\)"#)]
+async fn road_tile(w: &mut GameWorld, x: u8, y: u8) {
+    w.game
+        .as_mut()
+        .unwrap()
+        .place_terrain(x, y, rustlands_core::game::Terrain::Road)
         .expect("in-bounds terrain");
 }
 

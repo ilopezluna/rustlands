@@ -4,7 +4,7 @@ Feature: A rule-based bot drives the adventure map
     And it is player 2's turn
 
   Scenario: The bot grabs the nearest pickup first
-    Given hero "Bolt" of player 2 at (0,1) with 4 movement points
+    Given hero "Bolt" of player 2 at (0,1) with 100 movement points
     And an scrap pile of 3 on (0,2)
     And a cells pile of 5 on (4,1)
     When the bot plays player 2's turn
@@ -13,7 +13,7 @@ Feature: A rule-based bot drives the adventure map
     And player 1 becomes the current player again
 
   Scenario: The bot chains pickups within its reach
-    Given hero "Bolt" of player 2 at (0,1) with 10 movement points
+    Given hero "Bolt" of player 2 at (0,1) with 1000 movement points
     And an scrap pile of 3 on (0,2)
     And a cells pile of 5 on (0,3)
     When the bot plays player 2's turn
@@ -22,14 +22,14 @@ Feature: A rule-based bot drives the adventure map
     And player 1 becomes the current player again
 
   Scenario: The bot engages a winnable neutral stack
-    Given hero "Bolt" of player 2 at (0,1) with 10 movement points
+    Given hero "Bolt" of player 2 at (0,1) with 1000 movement points
     And a neutral stack of 2 raiders on (0,3)
     When the bot plays player 2's turn
     Then an encounter is pending at (0,3)
     And player 1 becomes the current player again
 
   Scenario: The bot refuses an unwinnable neutral stack
-    Given hero "Bolt" of player 2 at (0,1) with 10 movement points
+    Given hero "Bolt" of player 2 at (0,1) with 1000 movement points
     And a neutral stack of 999 raiders on (0,3)
     When the bot plays player 2's turn
     Then "Bolt" is at (0,1)

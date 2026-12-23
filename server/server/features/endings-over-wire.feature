@@ -1,14 +1,12 @@
 Feature: PvP and the end of the match over the WebSocket
-  The choreography is frozen: the bot takes the (10,13) neutral on turn 1
-  (10,10) pile turn 2 and the (5,2) neutral turn 3; the human hunting (5,2)
-  on its third turn opens the hero-vs-hero battle.
+  The choreography is frozen: the bot's first day (a full HoMM3 allowance)
+  takes the (2,9) scavengers, and the human hunting it down on its own first
+  turn opens the hero-vs-hero battle.
 
   Scenario: The human hunts the bot down and loses, ending the match
     Given a live bot match with a 60-second per-turn timer
     When player 1 ends their turn
-    And player 1 ends their turn
-    And player 1 ends their turn
-    When player 1 walks onto the seeded neutral at (5,2)
+    When player 1 hunts the enemy hero down at (2,9)
     Then a battle has started
     And the defending side fields an army, not neutrals
     When player 1 quick-resolves the battle
