@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 pub const MAP_W: u8 = 36;
 pub const MAP_H: u8 = 36;
 
+/// The 16x16 grid the world grew out of: the home region keeps its layout, and
+/// a snapshot written before the dims existed was cut from exactly this size.
+pub const HOME_SIZE: u8 = 16;
+
 /// Flat index of a tile in `Match::terrain` (and in the view's terrain and
 /// `seen` strings, which are x-major): `x * MAP_W + y`.
 pub fn tile_index(x: u8, y: u8) -> usize {
@@ -378,9 +382,9 @@ pub struct MatchView {
     pub winner: Option<u8>,
     /// The adventure grid's dimensions (M13-T1); `terrain` and `seen` are
     /// x-major strings of `map_w * map_h` marks.
-    #[serde(default)]
+    #[serde(default = "default_map_dim")]
     pub map_w: u8,
-    #[serde(default)]
+    #[serde(default = "default_map_dim")]
     pub map_h: u8,
     /// The adventure terrain, x-major (index x * map_w + y):
     /// '.', '=' (rough), 'x' (blocked).
@@ -666,7 +670,7 @@ impl Match {
     /// scatter, and a clear corridor that keeps the far corner reachable.
     /// The home region keeps its pinned layout untouched (M13-T1).
     pub fn seed_wilds(&mut self, seed: u64) {
-        const HOME: u8 = 16;
+        const HOME: u8 = HOME_SIZE;
         let mut rng = Lcg::new(seed);
         for x in 0..MAP_W {
             for y in 0..MAP_H {
@@ -1391,6 +1395,12 @@ pub(crate) fn shortest_path(
     Some((cost, path))
 }
 
+/// A pre-M13 snapshot carries no dims: default to the home grid it was cut
+/// from, NOT to 0 (which would reserialize as a 0x0 map over 256 marks).
+fn default_map_dim() -> u8 {
+    HOME_SIZE
+}
+
 fn visited_blocked(p: Pos, blocked: &[Pos]) -> bool {
     blocked.contains(&p)
 }
@@ -1398,6 +1408,19 @@ fn visited_blocked(p: Pos, blocked: &[Pos]) -> bool {
 #[cfg(test)]
 mod numeric_bounds_tests {
     use super::*;
+
+    #[test]
+    fn a_snapshot_without_map_dims_deserializes_as_the_home_grid() {
+        // Pre-M13 payloads carry the 256-mark terrain string and no dims: they
+        // must not come back as a 0x0 map (review finding on PR #95).
+        let mut v = Match::new_two_players().view_for("m13", 60, 1);
+        v.terrain = Some(".".repeat(256));
+        let mut json = serde_json::to_value(&v).unwrap();
+        json.as_object_mut().unwrap().remove("map_w");
+        json.as_object_mut().unwrap().remove("map_h");
+        let back: MatchView = serde_json::from_value(json).unwrap();
+        assert_eq!((back.map_w, back.map_h), (HOME_SIZE, HOME_SIZE));
+    }
 
     #[test]
     fn recruit_rejects_a_bill_beyond_the_u16_total() {
