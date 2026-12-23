@@ -300,10 +300,13 @@ function hudTopRender(): void {
   if (!hero) {
     // A defeated hero must also clear the stale army chips.
     set("heroName", "no hero");
+    set("mpChip", "—");
     row.replaceChildren();
     return;
   }
   set("heroName", `${hero.name} · L${hero.level ?? 1}`);
+  // M13-T2: the day's movement points (HoMM3 scale, the slowest stack's pace).
+  set("mpChip", `${hero.movement_points}`);
   row.replaceChildren();
   for (const s of hero.army) {
     const chip = document.createElement("span");
@@ -1025,11 +1028,12 @@ function drawMap(): void {
     bg = scene.add.graphics().setDepth(0).setName("map:bg");
     line = scene.add.graphics().setDepth(5).setName("map:line");
     scene.add.graphics().setDepth(5).setName("map:arrow");
-    // Terrain: '.' clear, '=' rough, 'x' blocked (row-major x-then-y, index x*MAP+y).
+    // Terrain: '.' clear, '=' rough, 'r' road, 'x' blocked (row-major x-then-y, index x*MAP+y).
     const terrain = v.terrain ?? "";
     for (let x = 0; x < MAP; x++) {
       for (let y = 0; y < MAPH; y++) {
         const mark = terrain[x * MAP + y] ?? ".";
+        const road = mark === "r";
         const key: SpriteKey =
           mark === "x"
             ? "terrain_blocked"
@@ -1037,14 +1041,16 @@ function drawMap(): void {
         const cx = x * TILE + TILE / 2;
         const cy = y * TILE + TILE / 2;
         if (scene.textures.exists(key)) {
-          scene.add
+          const tile = scene.add
             .image(cx, cy, key)
             .setDisplaySize(TILE, TILE)
             .setOrigin(0.5, 0.5)
             .setName(`terr:${x},${y}`);
+          // M13-T2: roads have no art of their own yet — the dirt tint marks the path.
+          if (road) tile.setTint(0xd6a65a);
         } else {
           bg.fillStyle(
-            mark === "x" ? 0x0c0c0c : mark === "=" ? 0x3f3323 : COL.grid,
+            road ? 0x6b532b : mark === "x" ? 0x0c0c0c : mark === "=" ? 0x3f3323 : COL.grid,
             1,
           );
           bg.fillRect(x * TILE + 1, y * TILE + 1, TILE - 2, TILE - 2);
@@ -1070,10 +1076,13 @@ function drawMap(): void {
 }
 
 // ---- steering arrow (M6-T4) ----
-// Advisory BFS on the snapshot terrain only (movement POINTS stay in the
-// server's rules): blocked tiles — and any STACK on a non-goal tile — are
-// impassable, matching the encounter-opener contract. Never authoritative.
-function hoverPath(v: View, goal: { x: number; y: number }): Pos[] | null {
+// Advisory weighted route on the snapshot terrain: same point costs as the
+// core (clear 100, rough 125, road 75, a diagonal 141%, no corner cutting), so
+// the arrow's reachability is truthful. Never authoritative; in a tie it may
+// draw a different but equally cheap route.
+const STEP_COST: Record<string, number> = { "=": 125, r: 75 };
+
+function hoverPath(v: View, goal: { x: number; y: number }): { path: Pos[]; cost: number } | null {
   const hero = v.players.find((p) => p.id === v.you)?.hero;
   if (!hero) return null;
   const terrain = v.terrain ?? "";
@@ -1085,30 +1094,80 @@ function hoverPath(v: View, goal: { x: number; y: number }): Pos[] | null {
     v.towns.some((t) => t.owner !== v.you && t.pos.x === x && t.pos.y === y);
   const passable = (x: number, y: number, isGoal: boolean): boolean =>
     terrain[x * MAP + y] !== "x" && !enemyTown(x, y) && (!occupied(x, y) || isGoal);
-  const prev = new Map<string, string>();
+  const price = (x: number, y: number): number => STEP_COST[terrain[x * MAP + y] ?? "."] ?? 100;
   const key = (p: { x: number; y: number }): string => `${p.x},${p.y}`;
   const start = { x: hero.pos.x, y: hero.pos.y };
-  const queue: Pos[] = [start];
-  prev.set(key(start), "start");
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    if (cur.x === goal.x && cur.y === goal.y) break;
+  const goalKey = key(goal);
+  const dist = new Map<string, number>([[key(start), 0]]);
+  const prev = new Map<string, string>();
+  const heap: { c: number; x: number; y: number }[] = [];
+  const push = (n: { c: number; x: number; y: number }): void => {
+    heap.push(n);
+    for (let i = heap.length - 1; i > 0; ) {
+      const up = (i - 1) >> 1;
+      if (heap[up].c <= heap[i].c) break;
+      [heap[up], heap[i]] = [heap[i], heap[up]];
+      i = up;
+    }
+  };
+  const pop = (): { c: number; x: number; y: number } => {
+    const top = heap[0];
+    const last = heap.pop()!;
+    if (heap.length) {
+      heap[0] = last;
+      for (let i = 0; ; ) {
+        const l = i * 2 + 1;
+        let m = i;
+        if (l < heap.length && heap[l].c < heap[m].c) m = l;
+        if (l + 1 < heap.length && heap[l + 1].c < heap[m].c) m = l + 1;
+        if (m === i) break;
+        [heap[m], heap[i]] = [heap[i], heap[m]];
+        i = m;
+      }
+    }
+    return top;
+  };
+  push({ c: 0, x: start.x, y: start.y });
+  while (heap.length > 0) {
+    const cur = pop();
+    const curKey = key(cur);
+    if (cur.c > (dist.get(curKey) ?? Infinity)) continue;
+    if (curKey === goalKey) break;
     for (const [dx, dy] of [
       [1, 0],
       [-1, 0],
       [0, 1],
       [0, -1],
+      [1, 1],
+      [1, -1],
+      [-1, 1],
+      [-1, -1],
     ] as const) {
       const nx = cur.x + dx;
       const ny = cur.y + dy;
       if (nx < 0 || ny < 0 || nx >= MAP || ny >= MAPH) continue;
-      const k = key({ x: nx, y: ny });
-      if (prev.has(k) || !passable(nx, ny, nx === goal.x && ny === goal.y)) continue;
-      prev.set(k, key(cur));
-      queue.push({ x: nx, y: ny });
+      const isGoal = nx === goal.x && ny === goal.y;
+      if (!passable(nx, ny, isGoal)) continue;
+      const diagonal = dx !== 0 && dy !== 0;
+      if (
+        diagonal &&
+        !passable(cur.x + dx, cur.y, false) &&
+        !passable(cur.x, cur.y + dy, false)
+      ) {
+        continue; // no corner cutting, exactly like the core
+      }
+      const base = price(nx, ny);
+      const cost = cur.c + (diagonal ? Math.floor((base * 141) / 100) : base);
+      const k = `${nx},${ny}`;
+      if (cost < (dist.get(k) ?? Infinity)) {
+        dist.set(k, cost);
+        prev.set(k, curKey);
+        push({ c: cost, x: nx, y: ny });
+      }
     }
   }
-  if (!prev.has(key(goal))) return null;
+  const total = dist.get(goalKey);
+  if (total === undefined) return null;
   const path: Pos[] = [];
   let cur: { x: number; y: number } = goal;
   while (!(cur.x === start.x && cur.y === start.y)) {
@@ -1117,7 +1176,7 @@ function hoverPath(v: View, goal: { x: number; y: number }): Pos[] | null {
     cur = { x: px, y: py };
   }
   path.push(start);
-  return path.reverse();
+  return { path: path.reverse(), cost: total };
 }
 
 function redrawArrow(): void {
@@ -1132,9 +1191,8 @@ function redrawArrow(): void {
   if (!hero || (state.hover.x === hero.pos.x && state.hover.y === hero.pos.y)) return;
   const centreOf = (p: { x: number; y: number }) => ({ x: p.x * TILE + TILE / 2, y: p.y * TILE + TILE / 2 });
   const path = hoverPath(v, state.hover);
-  const steps = path ? path.length - 1 : Infinity;
-  const pts = (path ?? [hero.pos, state.hover]).map(centreOf);
-  const color = path && steps <= hero.movement_points ? 0xffffff : 0xcc5544;
+  const pts = (path?.path ?? [hero.pos, state.hover]).map(centreOf);
+  const color = path && path.cost <= hero.movement_points ? 0xffffff : 0xcc5544;
   arrow.lineStyle(4, color, 1);
   arrow.strokePoints(
     pts.map((p) => new Phaser.Math.Vector2(p.x, p.y)),
