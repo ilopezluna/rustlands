@@ -1,6 +1,6 @@
 Feature: A rule-based bot drives the adventure map
   Background:
-    Given a 16x16 square-tile map
+    Given a 36x36 square-tile map
     And it is player 2's turn
 
   Scenario: The bot grabs the nearest pickup first

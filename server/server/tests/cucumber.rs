@@ -218,20 +218,39 @@ async fn moves_once(w: &mut WSWorld, player: u8, col: u8, row: u8) {
     w.last_view = w.views.last().cloned();
 }
 
-#[then(regex = r#"the view's terrain string encodes (\d+) rough and (\d+) blocked tiles"#)]
+#[then(regex = r"the view's terrain string encodes (\d+) rough and (\d+) blocked tiles")]
 async fn terrain_encoded_wire(w: &mut WSWorld, rough: usize, blocked: usize) {
     let v = w
         .last_view
         .as_ref()
         .expect("no snapshot to check terrain on");
+    // The wilds beyond the home region are generated, so the pinned counts are
+    // the home region's (M13-T1): x < 16, y < 16 of the 36x36 grid.
     let t = v.terrain.as_deref().expect("terrain in the view");
-    let r = t.chars().filter(|c| *c == '=').count();
-    let b = t.chars().filter(|c| *c == 'x').count();
+    let w36 = v.map_w as usize;
+    let home: String = (0..16)
+        .flat_map(|x| (0..16).map(move |y| (x, y)))
+        .map(|(x, y)| t.chars().nth(x * w36 + y).unwrap_or('?'))
+        .collect();
+    let r = home.chars().filter(|c| *c == '=').count();
+    let b = home.chars().filter(|c| *c == 'x').count();
     assert_eq!(
         (r, b),
         (rough, blocked),
         "seeded terrain classes mismatch: {}",
-        t
+        home
+    );
+}
+
+#[then(regex = r"the view reports a (\d+)x(\d+) map")]
+async fn map_dims_wire(w: &mut WSWorld, width: u8, height: u8) {
+    let v = w.last_view.as_ref().expect("no snapshot to check dims on");
+    assert_eq!((v.map_w, v.map_h), (width, height));
+    let t = v.terrain.as_deref().expect("terrain in the view");
+    assert_eq!(
+        t.len(),
+        width as usize * height as usize,
+        "one mark per tile"
     );
 }
 

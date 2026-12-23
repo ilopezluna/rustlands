@@ -1,6 +1,6 @@
 Feature: Resource pickup
   Scenario: Stepping onto a resource pile collects it
-    Given a 16x16 square-tile map
+    Given a 36x36 square-tile map
     And player 1 has 0 of each resource
     And a cells pile of 100 on (3,3)
     When "Ash" moves onto (3,3)
@@ -8,7 +8,7 @@ Feature: Resource pickup
     And player 1 stock for "cells" is 100
 
   Scenario: Walking over a pile keeps the hero moving the full path
-    Given a 16x16 square-tile map
+    Given a 36x36 square-tile map
     And player 1 has 0 of each resource
     And a scrap pile of 10 on (1,0)
     And a scrap pile of 5 on (2,0)

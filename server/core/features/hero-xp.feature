@@ -3,13 +3,13 @@ Feature: Heroes earn XP and level up
   thresholds at 50, 150, 300 (50 x triangular). Leveling up grants +1/+1.
 
   Scenario: Small awards accumulate without leveling
-    Given a 16x16 square-tile map
+    Given a 36x36 square-tile map
     Given hero "Ash" of player 1 is on 35 XP
     When the aftermath awards player 1's hero for 100 dead hit points
     Then "Ash" reads level 1 on 45 XP
 
   Scenario: Crossing the first threshold levels the hero up
-    Given a 16x16 square-tile map
+    Given a 36x36 square-tile map
     Given hero "Ash" of player 1 is on 45 XP
     When the aftermath awards player 1's hero for 100 dead hit points
     Then "Ash" reads level 2 on 55 XP
