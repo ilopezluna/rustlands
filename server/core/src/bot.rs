@@ -55,8 +55,9 @@ fn next_intent(m: &Match, player: u8) -> Option<Intent> {
         if pile.pos == from {
             continue; // moving onto the own tile would pick nothing and loop forever
         }
-        // A pile that landed on an enemy town can never be routed (issue #17):
-        // reaching it is EnemyTown no matter the path.
+        // A pile that landed on an enemy town stays out of the bot's ladder:
+        // attacking a town is a siege the bot does not pick yet (M15-T1 makes
+        // it legal, this slice keeps the bot's policy unchanged).
         if m.towns
             .iter()
             .any(|t| t.owner != player && t.pos == pile.pos)

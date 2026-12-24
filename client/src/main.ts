@@ -252,6 +252,10 @@ function describe(events: Record<string, unknown>[]): string {
         out.push(`+${Number(e.count)} ${String(e.kind)} in town`);
         sfx("coin", 0.4);
         break;
+      case "townCaptured":
+        out.push("town captured!");
+        sfx("bell", 0.7);
+        break;
       default:
         break;
     }
