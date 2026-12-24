@@ -217,6 +217,39 @@ impl Town {
 /// Cost table for one building: [(resource, amount), ...].
 type BuildingCost = Vec<(Resource, u16)>;
 
+/// One row of the creature ladder (M14-T2): the level that sets its weekly
+/// growth, the cells it costs, and the dwelling that sells it. Growth follows
+/// HoMM3's basic weekly growth (14 / 9 / 7 / 4 / 3 / 2 / 1 by level); the
+/// 30 / 60 / 120 price ladder is ours, since HoMM3's gold prices have no
+/// equivalent in a three-resource economy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnitTier {
+    pub level: u8,
+    pub growth: u16,
+    pub price: u16,
+    pub unlocks: Option<&'static str>,
+}
+
+/// A kind the catalog does not list costs nothing because it cannot be sold;
+/// a kind listed with `unlocks: None` has no dwelling yet (NotUnlocked).
+pub fn unit_tier(kind: &str) -> Option<UnitTier> {
+    let (level, growth, price, unlocks) = match kind {
+        "riflemen" => (1, 14, 30, Some("barracks")),
+        "raiders" => (1, 14, 30, Some("barracks")),
+        "archers" => (2, 9, 60, Some("archery_range")),
+        "scavengers" => (2, 9, 60, None),
+        "wolves" => (3, 7, 120, None),
+        "ghouls" => (3, 7, 120, None),
+        _ => return None,
+    };
+    Some(UnitTier {
+        level,
+        growth,
+        price,
+        unlocks,
+    })
+}
+
 /// M12: a hero's spell-point cap grows with its level (10 per level).
 pub fn mana_max(level: u16) -> u16 {
     10u16.saturating_mul(level.max(1))
@@ -1307,11 +1340,13 @@ impl Match {
         if self.current_player() != player_id {
             return Err(Reject::NotYourTurn);
         }
-        let (price, unlocking) = match unit_kind {
-            "raiders" => (30u16, "barracks"),
-            "archers" => (60u16, "archery_range"),
-            _ => return Err(Reject::UnknownUnit),
+        let Some(tier) = unit_tier(unit_kind) else {
+            return Err(Reject::UnknownUnit);
         };
+        let Some(unlocking) = tier.unlocks else {
+            return Err(Reject::NotUnlocked); // a known kind with no dwelling yet
+        };
+        let price = tier.price;
         // Reject totals the u16 bill cannot represent at full price.
         if u32::from(price) * u32::from(count) > u32::from(u16::MAX) {
             return Err(Reject::NotEnoughResources);
@@ -1653,6 +1688,41 @@ mod numeric_bounds_tests {
         let v = m.view_for("f", 30, 1);
         assert_eq!(v.neutrals[0].kind, "wolves");
         assert_eq!(v.neutrals[0].count, 3);
+    }
+
+    #[test]
+    fn the_unit_ladder_is_monotonic_and_builds_on_real_buildings() {
+        // A row added out of order (a level-2 kind cheaper than a level-1) or
+        // pointing at a building that does not exist must fail here, not at
+        // the player's town screen.
+        let kinds = [
+            "riflemen",
+            "raiders",
+            "archers",
+            "scavengers",
+            "wolves",
+            "ghouls",
+        ];
+        for kind in kinds {
+            let tier = unit_tier(kind).expect("every seeded kind has a tier");
+            assert!(
+                tier.growth > 0 && tier.price > 0,
+                "{kind} needs growth+price"
+            );
+            if let Some(building) = tier.unlocks {
+                assert!(
+                    Match::building_spec(building).is_some(),
+                    "{kind} unlocks unknown building {building}"
+                );
+            }
+            for other in kinds {
+                let o = unit_tier(other).unwrap();
+                if o.level > tier.level {
+                    assert!(o.price > tier.price, "{other} must cost more than {kind}");
+                    assert!(o.growth < tier.growth, "{other} must grow slower");
+                }
+            }
+        }
     }
 
     #[test]
