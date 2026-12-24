@@ -110,6 +110,9 @@ const state = {
   // M15-T2: which town-screen tab (Halls/Dwellings/Forts) is showing.
   townTab: 0,
   townTabs: [] as { x: number; y: number; w: number; h: number; idx: number }[],
+  // M16-T2: which page of the recruit panel is showing, and its arrows.
+  recrPage: 0,
+  recrPages: [] as { x: number; y: number; w: number; h: number; delta: number }[],
   townButtons: [] as { x: number; y: number; unit: string; delta: number }[],
   recr: {} as Record<string, number>,
   // M11-T2: garrison transfer — the shared stepper count and one row per stack.
@@ -418,6 +421,25 @@ const TOWN_TABS: { label: string; cards: TownBuilding[] }[] = [
   { label: "Forts", cards: ["fort", "citadel", "castle"] },
 ];
 
+// M16-T2: the recruit panel reads the core's ladder — [level, growth, price] —
+// and the dwelling that sells each kind, so it can page what the town can sell.
+const UNIT_TIERS: Record<string, [number, number, number]> = {
+  riflemen: [1, 14, 30],
+  raiders: [1, 14, 30],
+  archers: [2, 9, 60],
+  scavengers: [2, 9, 60],
+  wolves: [3, 7, 120],
+  ghouls: [3, 7, 120],
+};
+const UNIT_DWELLING: Record<string, TownBuilding> = {
+  riflemen: "barracks",
+  raiders: "barracks",
+  archers: "archery_range",
+  scavengers: "kennel",
+  wolves: "den",
+  ghouls: "crypt",
+};
+
 class TownScene extends Phaser.Scene {
   constructor() {
     super("town");
@@ -448,7 +470,8 @@ function townSprite(name: string): SpriteKey {
 
 function enterTown(): void {
   state.inTown = true;
-  state.recr = { riflemen: 1, raiders: 1, archers: 1 };
+  state.recr = { riflemen: 1, raiders: 1, archers: 1, scavengers: 1, wolves: 1, ghouls: 1 };
+  state.recrPage = 0;
   state.trCount = 1;
   state.townCards = [];
   if (state.scene) {
@@ -551,18 +574,44 @@ function twRender(town: Phaser.Scene): void {
     .setDepth(1)
     .setName("tw:gar");
   // M14-T2: level, weekly growth and price mirror `unit_tier` in the core; the
-  // growth shown is the fortification multiplier applied (M15-T2).
+  // growth shown is the fortification multiplier applied (M15-T2). M16-T2: the
+  // panel pages three kinds at a time, so the whole ladder fits above the
+  // transfer bar.
   const gpct = tw.buildings.includes("castle") ? 200 : tw.buildings.includes("citadel") ? 150 : 100;
   const grown = (base: number): number => Math.floor((base * gpct) / 100);
-  const rows: [string, string, number, number, number][] = [
-    ["riflemen", "unit_riflemen", 1, 14, 30],
-    ["raiders", "unit_raiders", 1, 14, 30],
-    ["archers", "unit_archers", 2, 9, 60],
-  ];
+  const sellable = Object.keys(UNIT_TIERS).filter((k) => tw.buildings.includes(UNIT_DWELLING[k]));
+  const perPage = 3;
+  const pages = Math.max(1, Math.ceil(sellable.length / perPage));
+  const page = Math.min(Math.max(state.recrPage, 0), pages - 1);
+  state.recrPage = page;
   // M14-T3: the dwelling pool bounds what a day can buy.
   const avail = (kind: string): number =>
     tw.available?.find((s) => s.kind === kind)?.count ?? 0;
-  rows.forEach(([unit, key, lvl, growth, price], r) => {
+  state.recrPages = [];
+  if (sellable.length === 0) {
+    town.add
+      .text(30, 250, "no dwellings yet — build the barracks first", { color: "#888", fontSize: "11px" })
+      .setDepth(1)
+      .setName("tw:rnone");
+  } else {
+    town.add
+      .text(300, 224, `${page + 1}/${pages}`, { color: "#aaa", fontSize: "10px" })
+      .setDepth(1)
+      .setName("tw:rpage");
+    town.add
+      .text(266, 222, "◀", { color: page > 0 ? "#f5b942" : "#555", fontSize: "13px" })
+      .setDepth(1)
+      .setName("tw:rprev");
+    town.add
+      .text(340, 222, "▶", { color: page < pages - 1 ? "#f5b942" : "#555", fontSize: "13px" })
+      .setDepth(1)
+      .setName("tw:rnext");
+    state.recrPages.push({ x: 262, y: 218, w: 18, h: 18, delta: -1 });
+    state.recrPages.push({ x: 336, y: 218, w: 18, h: 18, delta: 1 });
+  }
+  sellable.slice(page * perPage, page * perPage + perPage).forEach((unit, r) => {
+    const [lvl, growth, price] = UNIT_TIERS[unit];
+    const key = `unit_${unit}`;
     // 44 px pitch, 40 px boxes: three rows end at 372, clear of the transfer
     // bar title at 374.
     const y = 240 + r * 44;
@@ -700,6 +749,14 @@ function townClick(town: Phaser.Scene, wx: number, wy: number): void {
         unit: r.kind,
         count: Math.min(state.trCount, r.count),
       });
+      return;
+    }
+  }
+  for (const t of state.recrPages) {
+    if (wx >= t.x && wx <= t.x + t.w && wy >= t.y && wy <= t.y + t.h) {
+      state.recrPage = Math.max(0, state.recrPage + t.delta);
+      sfx("blip");
+      twRender(state.townScene ?? town);
       return;
     }
   }
