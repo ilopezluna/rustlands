@@ -378,6 +378,24 @@ const TOWN_BUILDINGS = {
     short: "600s 300c 100m",
     need: ["barracks"],
   },
+  kennel: {
+    name: "Kennel",
+    cost: "700 scrap + 400 cells",
+    short: "700s 400c",
+    need: ["barracks"],
+  },
+  den: {
+    name: "Wolf Den",
+    cost: "900 scrap + 500 cells + 150 comp",
+    short: "900s 500c 150m",
+    need: ["barracks"],
+  },
+  crypt: {
+    name: "Crypt",
+    cost: "900 scrap + 500 cells + 150 comp",
+    short: "900s 500c 150m",
+    need: ["barracks"],
+  },
   fort: { name: "Fort", cost: "600 scrap + 400 cells", short: "600s 400c", need: [] },
   citadel: {
     name: "Citadel",
@@ -396,7 +414,7 @@ type TownBuilding = keyof typeof TOWN_BUILDINGS;
 // M15-T2: eight buildings do not fit one 576 px row, so the grid gets tabs.
 const TOWN_TABS: { label: string; cards: TownBuilding[] }[] = [
   { label: "Halls", cards: ["town_hall", "city_hall", "capital"] },
-  { label: "Dwellings", cards: ["barracks", "archery_range"] },
+  { label: "Dwellings", cards: ["barracks", "archery_range", "kennel", "den", "crypt"] },
   { label: "Forts", cards: ["fort", "citadel", "castle"] },
 ];
 
@@ -416,13 +434,14 @@ class TownScene extends Phaser.Scene {
 }
 
 function townSprite(name: string): SpriteKey {
+  // M16-T1: kennel/den/crypt reuse existing dwelling textures until art exists.
   return name === "capital" || name === "city_hall"
     ? "town_capital"
     : name === "town_hall"
     ? "town_town_hall"
-    : name === "barracks"
+    : name === "barracks" || name === "den"
     ? "town_barracks"
-    : name === "archery_range"
+    : name === "archery_range" || name === "kennel"
     ? "town_archery_range"
     : "town_village_hall";
 }
