@@ -28,8 +28,17 @@ type Registry = Arc<Mutex<HashMap<String, LiveMatch>>>;
 
 /// What the battle was fought over, so the server can apply the aftermath.
 enum Encounter {
-    Neutral { pos: Pos },
-    EnemyHero { player: u8, pos: Pos },
+    Neutral {
+        pos: Pos,
+    },
+    EnemyHero {
+        player: u8,
+        pos: Pos,
+    },
+    /// M15-T1: a town under siege — the defender is its garrison.
+    Town {
+        pos: Pos,
+    },
 }
 
 struct BattleState {
@@ -463,6 +472,19 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
                 events.extend(lm.game.kill_hero(bs.attacker_player));
             }
         }
+        Encounter::Town { pos, .. } => {
+            // M15-T1: the town is the prize. Winning takes it (garrison gone,
+            // construction abandoned) and plants the hero on its tile; losing
+            // leaves it with its owner and kills the attacking hero.
+            if winner == 0 {
+                lm.game.set_army(bs.attacker_player, survivors.clone());
+                events.extend(lm.game.capture_town(pos, bs.attacker_player));
+                lm.game.finish_move(&bs.attacker_hero, pos);
+                charge_entry(lm, &bs.attacker_hero, pos);
+            } else {
+                events.extend(lm.game.kill_hero(bs.attacker_player));
+            }
+        }
     }
     if let Some(pid) = winner_player {
         if !bs.battle.stacks.is_empty() {
@@ -662,6 +684,32 @@ fn build_battle(
                 paused_at: Instant::now(),
             }
         }
+        EncounterKind::EnemyTown => {
+            // M15-T1: the town's garrison is the defending army; the owner is
+            // the seat the battle is fought against.
+            let owner = lm
+                .game
+                .towns
+                .iter()
+                .find(|t| t.pos == pos)
+                .map(|t| t.owner)
+                .unwrap_or(2);
+            let garrison: Vec<(u16, rustlands_core::game::Unit)> = lm
+                .game
+                .towns
+                .iter()
+                .find(|t| t.pos == pos)
+                .map(|t| t.garrison.iter().map(|s| (s.count, s.unit)).collect())
+                .unwrap_or_default();
+            BattleState {
+                battle: battle::Battle::new(attacker, garrison),
+                attacker_hero: attacker_hero.to_string(),
+                attacker_player,
+                defender_player: Some(owner),
+                encounter: Encounter::Town { pos },
+                paused_at: Instant::now(),
+            }
+        }
     };
     // A hero's level empowers its side (issue #38); neutrals stay plain.
     state
@@ -706,6 +754,85 @@ pub async fn run() -> std::io::Result<()> {
 #[cfg(test)]
 mod unit {
     use super::*;
+
+    fn live_match() -> LiveMatch {
+        LiveMatch {
+            id: "t1".into(),
+            game: Match::new_two_players(),
+            turn_seconds: 60,
+            deadline: Instant::now() + Duration::from_secs(60),
+            conns: HashMap::new(),
+            battle: None,
+            bot: false,
+        }
+    }
+
+    fn seed_garrison(lm: &mut LiveMatch, player: u8, count: u16) -> Pos {
+        let t = lm
+            .game
+            .towns
+            .iter_mut()
+            .find(|t| t.owner == player)
+            .expect("the seat owns a town");
+        t.garrison = vec![rustlands_core::game::HeroStack {
+            unit: rustlands_core::game::RAIDER,
+            count,
+        }];
+        t.pos
+    }
+
+    #[test]
+    fn a_siege_deploys_the_town_garrison_as_the_defender() {
+        // M15-T1: the army behind the walls is the town's garrison, not a hero.
+        let mut lm = live_match();
+        let pos = seed_garrison(&mut lm, 2, 4);
+        let bs = build_battle(&lm, "Ash", 1, pos, EncounterKind::EnemyTown);
+        assert_eq!(bs.defender_player, Some(2));
+        let defenders: Vec<String> = bs
+            .battle
+            .stacks
+            .iter()
+            .filter(|s| s.side == 1)
+            .map(|s| format!("{} {}", s.count, s.unit.kind))
+            .collect();
+        assert_eq!(defenders, vec!["4 raiders".to_string()]);
+    }
+
+    #[test]
+    fn a_won_siege_captures_the_town_and_plants_the_hero() {
+        let mut lm = live_match();
+        let pos = seed_garrison(&mut lm, 2, 1);
+        let bs = build_battle(&lm, "Ash", 1, pos, EncounterKind::EnemyTown);
+        let events = battle_aftermath(&mut lm, bs, 0);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::TownCaptured { .. })),
+            "no capture in {events:?}"
+        );
+        let town = lm.game.towns.iter().find(|t| t.pos == pos).unwrap();
+        assert_eq!(town.owner, 1, "the town changed hands");
+        assert!(town.garrison.is_empty(), "the garrison died with the walls");
+        assert_eq!(lm.game.hero("Ash").pos, pos, "the hero stands in its prize");
+    }
+
+    #[test]
+    fn a_lost_siege_kills_the_attacker_and_leaves_the_town() {
+        let mut lm = live_match();
+        let pos = seed_garrison(&mut lm, 2, 9);
+        let bs = build_battle(&lm, "Ash", 1, pos, EncounterKind::EnemyTown);
+        battle_aftermath(&mut lm, bs, 1);
+        let town = lm.game.towns.iter().find(|t| t.pos == pos).unwrap();
+        assert_eq!(town.owner, 2, "the town stays with its owner");
+        assert_eq!(town.garrison.len(), 1, "the defenders survive on paper");
+        assert!(
+            lm.game
+                .players
+                .iter()
+                .all(|p| p.hero.is_none() || p.hero.as_ref().unwrap().name != "Ash"),
+            "the attacking hero is gone"
+        );
+    }
 
     /// A battle the human just opened on a lone raider: the raider's speed 4
     /// leads the queue ahead of the human's speed-3 riflemen.

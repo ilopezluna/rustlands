@@ -366,6 +366,11 @@ pub enum Event {
         #[serde(rename = "encounterKind")]
         kind: EncounterKind,
     },
+    /// M15-T1: a town changed hands.
+    TownCaptured {
+        pos: Pos,
+        player: u8,
+    },
     /// M14-T3: a dwelling's weekly growth landed in the town's pool.
     Growth {
         player: u8,
@@ -389,6 +394,8 @@ pub enum Event {
 pub enum EncounterKind {
     NeutralStack,
     EnemyHero,
+    /// M15-T1: a foreign town holding a garrison — a siege.
+    EnemyTown,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -396,7 +403,6 @@ pub enum Reject {
     UnknownHero,
     NotYourTurn,
     NoPath,
-    EnemyTown,
     NotEnoughMovement,
     /// A coordinate outside the map grid (#39 review).
     OutOfBounds,
@@ -1079,19 +1085,14 @@ impl Match {
                 }
             }
         }
-        // M3: the enemy town is unnenterable territory this milestone (issue #17) —
-        // not even as an intermediate stop on a longer route.
+        // M3: the enemy town was unreachable until M15-T1 — now it is a siege
+        // (see the town branch in the step loop). It stays off every route as an
+        // INTERMEDIATE stop (shortest_path exempts the destination tile), so a
+        // path through one fails as NoPath.
         for t in &self.towns {
             if t.owner != owner && t.pos != from {
                 blocked.push(t.pos);
             }
-        }
-        if self
-            .towns
-            .iter()
-            .any(|t| t.owner != owner && t.pos == dest && from != dest)
-        {
-            return Err(Reject::EnemyTown);
         }
         let (path_cost, path) =
             shortest_path(from, dest, &blocked, &|p| self.step_cost(p)).ok_or(Reject::NoPath)?;
@@ -1123,6 +1124,32 @@ impl Match {
                 self.step_cost_between(cur, to)
                     .expect("routed tiles are walkable"),
             );
+            // M15-T1: a foreign town is a siege, not a wall. The walk stops on
+            // its tile and the transport builds the battle from the garrison —
+            // but an undefended town falls here and now, no battle at all.
+            let foreign_town = self.towns.iter().find(|t| t.pos == to && t.owner != owner);
+            if let Some(town) = foreign_town {
+                if town.garrison.is_empty() {
+                    spent += to_cost;
+                    self.hero_mut(name).pos = to;
+                    steps.push(to);
+                    let mp_left = mp - spent as u16;
+                    self.hero_mut(name).movement_points = mp_left;
+                    events.push(Event::HeroMoved {
+                        hero: name.to_string(),
+                        walked: steps,
+                        mp_left,
+                    });
+                    events.extend(self.capture_town(to, owner));
+                    return Ok(events);
+                }
+                self.hero_mut(name).movement_points = mp - spent as u16;
+                events.push(Event::EncounterPending {
+                    pos: to,
+                    kind: EncounterKind::EnemyTown,
+                });
+                return Ok(events);
+            }
             // M2: reaching a defender stops the walk and opens a tactical battle
             // (the transport builds it). The steps walked until the defender count:
             // they are deducted from the hero's movement points now.
@@ -1590,6 +1617,23 @@ impl Match {
             });
         }
         events
+    }
+
+    /// M15-T1: a won siege (or an undefended town) changes hands. HoMM3 keeps
+    /// what the town HAS — buildings and the dwelling pool — and loses what it
+    /// was doing: the defending garrison dies and a half-built construction is
+    /// abandoned.
+    pub fn capture_town(&mut self, pos: Pos, player_id: u8) -> Vec<Event> {
+        if let Some(t) = self.towns.iter_mut().find(|t| t.pos == pos) {
+            t.owner = player_id;
+            t.garrison.clear();
+            t.build_queue = None;
+        }
+        self.reveal(); // the new owner's sight follows the town
+        vec![Event::TownCaptured {
+            pos,
+            player: player_id,
+        }]
     }
 
     /// Removes the hero of `player_id` (it lost a battle) and applies elimination.

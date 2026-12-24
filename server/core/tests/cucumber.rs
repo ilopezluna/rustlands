@@ -531,6 +531,67 @@ async fn encounter_kind_enemy_hero(w: &mut GameWorld) {
     )));
 }
 
+#[then("the encounter kind is a town siege")]
+async fn encounter_kind_enemy_town(w: &mut GameWorld) {
+    let events = w.last.as_ref().unwrap().as_ref().unwrap();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::EncounterPending {
+            kind: rustlands_core::game::EncounterKind::EnemyTown,
+            ..
+        }
+    )));
+}
+
+#[then("a town capture is reported")]
+async fn town_capture_reported(w: &mut GameWorld) {
+    let events = w.last.as_ref().unwrap().as_ref().unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::TownCaptured { .. })),
+        "no TownCaptured event in {events:?}"
+    );
+}
+
+#[given(regex = r#"player (\d+)'s town stands at \((\d+),(\d+)\)"#)]
+async fn town_stands_at(w: &mut GameWorld, player: u8, x: u8, y: u8) {
+    let game = w.game.as_mut().unwrap();
+    let t = game.towns.iter_mut().find(|t| t.owner == player).unwrap();
+    t.pos = rustlands_core::game::Pos { x, y };
+}
+
+fn town_at(w: &GameWorld, x: u8, y: u8) -> &rustlands_core::game::Town {
+    w.game
+        .as_ref()
+        .unwrap()
+        .towns
+        .iter()
+        .find(|t| t.pos.x == x && t.pos.y == y)
+        .expect("no town on that tile")
+}
+
+#[then(regex = r#"the town at \((\d+),(\d+)\) belongs to player (\d+)"#)]
+async fn town_owner(w: &mut GameWorld, x: u8, y: u8, player: u8) {
+    assert_eq!(town_at(w, x, y).owner, player, "town owner");
+}
+
+#[then(regex = r#"the town at \((\d+),(\d+)\) lists "([^"]*)""#)]
+async fn town_at_lists(w: &mut GameWorld, x: u8, y: u8, expected: String) {
+    assert_eq!(town_at(w, x, y).buildings.join(", "), expected);
+}
+
+#[then(regex = r#"the town at \((\d+),(\d+)\) has (\d+) ([a-z]+) available"#)]
+async fn town_at_available(w: &mut GameWorld, x: u8, y: u8, count: u16, kind: String) {
+    let got = town_at(w, x, y)
+        .available
+        .iter()
+        .find(|s| s.unit.kind == kind)
+        .map(|s| s.count)
+        .unwrap_or(0);
+    assert_eq!(got, count, "available {kind} at ({x},{y})");
+}
+
 #[then(regex = r#""(\w+?)" have some hit points lost"#)]
 async fn hp_lost_to_retaliation(w: &mut GameWorld, word: String) {
     let kind = rustlands_core::battle::unit_kind(&word).kind;
@@ -645,18 +706,6 @@ async fn army_reads(w: &mut GameWorld, name: String, expected: String) {
         .collect::<Vec<_>>()
         .join("; ");
     assert_eq!(got, expected);
-}
-
-#[then("the move fails as the enemy town")]
-async fn move_fails_enemy_town(w: &mut GameWorld) {
-    let last = w
-        .last
-        .as_ref()
-        .expect("the move step should have run and stored its result");
-    assert!(
-        matches!(last, Err(rustlands_core::game::Reject::EnemyTown)),
-        "expected an EnemyTown rejection, got {last:?}"
-    );
 }
 
 #[when(regex = r#"player (\d+) (?:builds|tries to build) the ([a-z_]+)$"#)]
