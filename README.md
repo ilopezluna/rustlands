@@ -59,6 +59,7 @@ scripts/dev.sh              # NO_OPEN=1 skips the browser; PORT/VITE_PORT overri
 | **M13** | The world grows | A 36x36 adventure map with generated wilds, HoMM3 movement points and terrain costs, server-side three-state fog, an edge-scroll camera and a minimap |
 | **M14** | The economy gains tempo | Four hall tiers whose income doubles (a new city hall), one creature ladder with levels, weekly growth and prices that also sells the starting riflemen, and dwelling pools that refill each week instead of an unlimited shop |
 | **M15** | Towns change hands | An enemy town is a siege you win and capture (garrison fight, buildings and stock kept), a fort–citadel–castle chain that multiplies growth and stiffens the walls, and a town that hires you a new hero after yours dies |
+| **M16** | The third rank | Kennel, wolf den and crypt put the upper half of the creature ladder on sale, a paged recruit panel fits all six kinds in one screen, and the bot takes any town it can beat |
 
 ## Why not build on an existing HoMM engine?
 
