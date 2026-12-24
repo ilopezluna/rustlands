@@ -107,6 +107,9 @@ const state = {
   audioOn: true,
   townScene: null as Phaser.Scene | null,
   townCards: [] as { x: number; y: number; w: number; h: number; name: string; clickable: boolean }[],
+  // M15-T2: which town-screen tab (Halls/Dwellings/Forts) is showing.
+  townTab: 0,
+  townTabs: [] as { x: number; y: number; w: number; h: number; idx: number }[],
   townButtons: [] as { x: number; y: number; unit: string; delta: number }[],
   recr: {} as Record<string, number>,
   // M11-T2: garrison transfer — the shared stepper count and one row per stack.
@@ -365,13 +368,26 @@ const TOWN_BUILDINGS = {
     short: "600s 300c 100m",
     need: ["barracks"],
   },
+  fort: { name: "Fort", cost: "600 scrap + 400 cells", short: "600s 400c", need: [] },
+  citadel: {
+    name: "Citadel",
+    cost: "1200 scrap + 800 cells + 300 comp",
+    short: "1200s 800c 300m",
+    need: ["fort"],
+  },
+  castle: {
+    name: "Castle",
+    cost: "2000 scrap + 1200 cells + 600 comp",
+    short: "2000s 1200c 600m",
+    need: ["citadel"],
+  },
 } as const;
-const TOWN_CARDS: (keyof typeof TOWN_BUILDINGS)[] = [
-  "town_hall",
-  "city_hall",
-  "capital",
-  "barracks",
-  "archery_range",
+type TownBuilding = keyof typeof TOWN_BUILDINGS;
+// M15-T2: eight buildings do not fit one 576 px row, so the grid gets tabs.
+const TOWN_TABS: { label: string; cards: TownBuilding[] }[] = [
+  { label: "Halls", cards: ["town_hall", "city_hall", "capital"] },
+  { label: "Dwellings", cards: ["barracks", "archery_range"] },
+  { label: "Forts", cards: ["fort", "citadel", "castle"] },
 ];
 
 class TownScene extends Phaser.Scene {
@@ -442,60 +458,82 @@ function twRender(town: Phaser.Scene): void {
     town.scene.stop("town");
     return;
   }
-  // Five halls (M14-T1) must fit the 576 px canvas: 104 px cards on a 112 px
-  // pitch, so the row ends at 22 + 4*112 + 104 = 574.
-  for (let i = 0; i < TOWN_CARDS.length; i++) {
+  // M15-T2: tabs keep the catalog inside 576 px — each tab's cards use the
+  // M14-T1 grid (104 px cards, 112 px pitch).
+  state.townTabs = [];
+  const bar = town.add.graphics().setDepth(1).setName("tw:tabbar");
+  bar.fillStyle(0x111111, 0.92);
+  bar.fillRect(16, 170, 320, 22);
+  bar.lineStyle(1, 0x465, 1);
+  bar.strokeRect(16, 170, 320, 22);
+  TOWN_TABS.forEach((tab, idx) => {
+    const active = (state.townTab ?? 0) === idx;
+    town.add
+      .text(26 + idx * 104, 175, tab.label, {
+        color: active ? "#f5b942" : "#bbb",
+        fontSize: "11px",
+      })
+      .setDepth(2)
+      .setName(`tw:tab:${idx}`);
+    state.townTabs.push({ x: 22 + idx * 104, y: 170, w: 100, h: 22, idx });
+  });
+  const cards = TOWN_TABS[state.townTab ?? 0].cards;
+  for (let i = 0; i < cards.length; i++) {
+    const name = cards[i];
     const x = 22 + i * 112;
     const y = 44;
     const w = 104;
     const h = 122;
-    const built = tw.buildings.includes(TOWN_CARDS[i]);
-    const isQueued = tw.queued === TOWN_CARDS[i];
-    const spec = TOWN_BUILDINGS[TOWN_CARDS[i]];
+    const built = tw.buildings.includes(name);
+    const isQueued = tw.queued === name;
+    const spec = TOWN_BUILDINGS[name];
     const missing = spec.need.some((n) => !tw.buildings.includes(n));
     const affordable = canAfford(me, spec.cost);
     const clickable = !built && !isQueued && !missing && affordable && !tw.queued;
     const color = built ? 0x6ee7a8 : isQueued ? 0x6699ff : missing ? 0x666666 : affordable ? 0xf5b942 : 0x8a4444;
-    const g = town.add.graphics().setDepth(1).setName(`tw:card:${TOWN_CARDS[i]}`);
+    const g = town.add.graphics().setDepth(1).setName(`tw:card:${name}`);
     g.fillStyle(0x161616, 0.92);
     g.fillRect(x, y, w, h);
     g.lineStyle(2, color, 1);
     g.strokeRect(x, y, w, h);
-    if (built && town.textures.exists(townSprite(TOWN_CARDS[i]))) {
+    if (built && town.textures.exists(townSprite(name))) {
       town.add
-        .image(x + w / 2, y + 34, townSprite(TOWN_CARDS[i]))
+        .image(x + w / 2, y + 34, townSprite(name))
         .setDisplaySize(44, 44)
         .setDepth(1)
-        .setName(`tw:img:${TOWN_CARDS[i]}`);
+        .setName(`tw:img:${name}`);
     }
     town.add
       .text(x + 5, y + 62, spec.name, { color: "#eee", fontSize: "10px" })
       .setDepth(1)
-      .setName(`tw:lbl:${TOWN_CARDS[i]}`);
+      .setName(`tw:lbl:${name}`);
     town.add
       .text(x + 5, y + 78, spec.short, { color: "#aaa", fontSize: "9px" })
       .setDepth(1)
-      .setName(`tw:cost:${TOWN_CARDS[i]}`);
+      .setName(`tw:cost:${name}`);
     town.add
       .text(x + 5, y + 98, built ? "✓ built" : isQueued ? "building" : missing ? `🔒 ${spec.need[0]}` : !tw.queued && affordable ? "▶ build" : tw.queued ? "queue busy" : "✗ too poor", { color: built ? "#6ee7a8" : isQueued ? "#99bbff" : missing ? "#888" : !tw.queued && affordable ? "#f5b942" : tw.queued ? "#99bbff" : "#d98", fontSize: "9px" })
       .setDepth(1)
-      .setName(`tw:st:${TOWN_CARDS[i]}`);
-    if (clickable) state.townCards.push({ x, y, w, h, name: TOWN_CARDS[i], clickable: true });
+      .setName(`tw:st:${name}`);
+    if (clickable) state.townCards.push({ x, y, w, h, name, clickable: true });
   }
   town.add
     .text(30, 214, `Garrison: ${tw.garrison.map((g) => `${g.count} ${g.kind}`).join("; ") || "empty"}`, { color: "#8c8", fontSize: "11px" })
     .setDepth(1)
     .setName("tw:gar");
-  // M14-T2: level, weekly growth and price mirror `unit_tier` in the core.
-  const rows: [string, string, string][] = [
-    ["riflemen", "unit_riflemen", "L1 · 14/wk · 30 cells"],
-    ["raiders", "unit_raiders", "L1 · 14/wk · 30 cells"],
-    ["archers", "unit_archers", "L2 · 9/wk · 60 cells"],
+  // M14-T2: level, weekly growth and price mirror `unit_tier` in the core; the
+  // growth shown is the fortification multiplier applied (M15-T2).
+  const gpct = tw.buildings.includes("castle") ? 200 : tw.buildings.includes("citadel") ? 150 : 100;
+  const grown = (base: number): number => Math.floor((base * gpct) / 100);
+  const rows: [string, string, number, number, number][] = [
+    ["riflemen", "unit_riflemen", 1, 14, 30],
+    ["raiders", "unit_raiders", 1, 14, 30],
+    ["archers", "unit_archers", 2, 9, 60],
   ];
   // M14-T3: the dwelling pool bounds what a day can buy.
   const avail = (kind: string): number =>
     tw.available?.find((s) => s.kind === kind)?.count ?? 0;
-  rows.forEach(([unit, key, cost], r) => {
+  rows.forEach(([unit, key, lvl, growth, price], r) => {
     // 44 px pitch, 40 px boxes: three rows end at 372, clear of the transfer
     // bar title at 374.
     const y = 240 + r * 44;
@@ -512,7 +550,7 @@ function twRender(town: Phaser.Scene): void {
         .setName(`tw:rimg:${unit}`);
     }
     town.add
-      .text(86, y + 4, `${unit} · ${cost}`, { color: "#ddd", fontSize: "11px" })
+      .text(86, y + 4, `${unit} · L${lvl} · ${grown(growth)}/wk · ${price} cells`, { color: "#ddd", fontSize: "11px" })
       .setDepth(1)
       .setName(`tw:rlb:${unit}`);
     town.add
@@ -597,6 +635,14 @@ function townClick(town: Phaser.Scene, wx: number, wy: number): void {
   if (wx >= 540 && wx <= 592 && wy <= 24) {
     closeTown(town);
     return;
+  }
+  for (const t of state.townTabs) {
+    if (wx >= t.x && wx <= t.x + t.w && wy >= t.y && wy <= t.y + t.h) {
+      state.townTab = t.idx;
+      sfx("blip");
+      twRender(state.townScene ?? town);
+      return;
+    }
   }
   for (const c of state.townCards) {
     if (c.clickable && wx >= c.x && wx <= c.x + c.w && wy >= c.y && wy <= c.y + c.h) {

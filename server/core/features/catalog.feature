@@ -74,6 +74,30 @@ Feature: The full building and unit catalog
     When player 1 tries to recruit 2 scavengers
     Then the recruit is rejected with NotUnlocked
 
+  Scenario: The fortification chain is enforced
+    Given a 36x36 square-tile map
+    And player 1 has 5000 scrap and 5000 cells and 5000 components
+    When player 1 tries to build the citadel
+    Then the build is rejected with MissingPrerequisite
+    When player 1 tries to build the castle
+    Then the build is rejected with MissingPrerequisite
+
+  Scenario: A citadel multiplies what a dwelling stocks
+    Given a 36x36 square-tile map
+    And player 1's town already has the buildings "village_hall, fort, citadel"
+    And player 1 has 2000 scrap and 2000 cells and 2000 components
+    When player 1 builds the barracks
+    And both players end their turns
+    Then the town of player 1 has 21 raiders available
+
+  Scenario: A castle doubles it
+    Given a 36x36 square-tile map
+    And player 1's town already has the buildings "village_hall, fort, citadel, castle"
+    And player 1 has 2000 scrap and 2000 cells and 2000 components
+    When player 1 builds the barracks
+    And both players end their turns
+    Then the town of player 1 has 28 raiders available
+
   Scenario: Placing terrain off the grid is OutOfBounds
     Given a 36x36 square-tile map
     When a blocked tile is attempted at (36,5)
