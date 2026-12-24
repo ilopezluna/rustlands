@@ -57,6 +57,7 @@ scripts/dev.sh              # NO_OPEN=1 skips the browser; PORT/VITE_PORT overri
 | **M11** | Town screen 2.0 | One construction per day (build queue completed at the day rollover), garrison transfer dialog |
 | **M12** | Combat spells | Hero spell points refilled daily, a level-scaling damage spell and a one-round attack buff, cast once per round from the battle bar |
 | **M13** | The world grows | A 36x36 adventure map with generated wilds, HoMM3 movement points and terrain costs, server-side three-state fog, an edge-scroll camera and a minimap |
+| **M14** | The economy gains tempo | Four hall tiers whose income doubles (a new city hall), one creature ladder with levels, weekly growth and prices that also sells the starting riflemen, and dwelling pools that refill each week instead of an unlimited shop |
 
 ## Why not build on an existing HoMM engine?
 
