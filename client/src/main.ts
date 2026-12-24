@@ -57,6 +57,7 @@ type View = {
     buildings: string[];
     garrison: { kind: string; count: number }[];
     queued?: string | null;
+    available?: { kind: string; count: number }[];
   }[];
 };
 
@@ -247,6 +248,10 @@ function describe(events: Record<string, unknown>[]): string {
         out.push(`${String(e.building)} finished in town`);
         sfx("coin", 0.6);
         break;
+      case "growth":
+        out.push(`+${Number(e.count)} ${String(e.kind)} in town`);
+        sfx("coin", 0.4);
+        break;
       default:
         break;
     }
@@ -279,7 +284,7 @@ function hudTopRender(): void {
   set("resScrap", `${me?.scrap ?? 0}`);
   set("resCells", `${me?.cells ?? 0}`);
   set("resComp", `${me?.components ?? 0}`);
-  set("dayLabel", `Day ${v.day}`);
+  set("dayLabel", `Day ${v.day} · week ${Math.floor((v.day - 1) / 7) + 1}`);
   const banner = document.getElementById("turnBanner");
   if (!banner) return;
   const b = state.battle;
@@ -336,11 +341,26 @@ function hudTopRender(): void {
 
 // ---- town screen (M8-T1): a second scene layered over the map ----
 const TOWN_BUILDINGS = {
-  town_hall: { name: "Town Hall", cost: "500 scrap + 300 cells", need: [] },
-  city_hall: { name: "City Hall", cost: "800 scrap + 500 cells + 200 comp", need: ["town_hall"] },
-  capital: { name: "Capital", cost: "1000 scrap + 800 cells + 300 comp", need: ["city_hall"] },
-  barracks: { name: "Barracks", cost: "400 scrap + 200 cells", need: [] },
-  archery_range: { name: "Archery Range", cost: "600 scrap + 300 cells + 100 comp", need: ["barracks"] },
+  town_hall: { name: "Town Hall", cost: "500 scrap + 300 cells", short: "500s 300c", need: [] },
+  city_hall: {
+    name: "City Hall",
+    cost: "800 scrap + 500 cells + 200 comp",
+    short: "800s 500c 200m",
+    need: ["town_hall"],
+  },
+  capital: {
+    name: "Capital",
+    cost: "1000 scrap + 800 cells + 300 comp",
+    short: "1000s 800c 300m",
+    need: ["city_hall"],
+  },
+  barracks: { name: "Barracks", cost: "400 scrap + 200 cells", short: "400s 200c", need: [] },
+  archery_range: {
+    name: "Archery Range",
+    cost: "600 scrap + 300 cells + 100 comp",
+    short: "600s 300c 100m",
+    need: ["barracks"],
+  },
 } as const;
 const TOWN_CARDS: (keyof typeof TOWN_BUILDINGS)[] = [
   "town_hall",
@@ -418,9 +438,13 @@ function twRender(town: Phaser.Scene): void {
     town.scene.stop("town");
     return;
   }
-  for (let i = 0; i < 4; i++) {
-    const x = 30 + i * 140;
-    const y = 46;
+  // Five halls (M14-T1) must fit the 576 px canvas: 104 px cards on a 112 px
+  // pitch, so the row ends at 22 + 4*112 + 104 = 574.
+  for (let i = 0; i < TOWN_CARDS.length; i++) {
+    const x = 22 + i * 112;
+    const y = 44;
+    const w = 104;
+    const h = 122;
     const built = tw.buildings.includes(TOWN_CARDS[i]);
     const isQueued = tw.queued === TOWN_CARDS[i];
     const spec = TOWN_BUILDINGS[TOWN_CARDS[i]];
@@ -430,29 +454,29 @@ function twRender(town: Phaser.Scene): void {
     const color = built ? 0x6ee7a8 : isQueued ? 0x6699ff : missing ? 0x666666 : affordable ? 0xf5b942 : 0x8a4444;
     const g = town.add.graphics().setDepth(1).setName(`tw:card:${TOWN_CARDS[i]}`);
     g.fillStyle(0x161616, 0.92);
-    g.fillRect(x, y, 130, 126);
+    g.fillRect(x, y, w, h);
     g.lineStyle(2, color, 1);
-    g.strokeRect(x, y, 130, 126);
+    g.strokeRect(x, y, w, h);
     if (built && town.textures.exists(townSprite(TOWN_CARDS[i]))) {
       town.add
-        .image(x + 65, y + 44, townSprite(TOWN_CARDS[i]))
-        .setDisplaySize(56, 56)
+        .image(x + w / 2, y + 34, townSprite(TOWN_CARDS[i]))
+        .setDisplaySize(44, 44)
         .setDepth(1)
         .setName(`tw:img:${TOWN_CARDS[i]}`);
     }
     town.add
-      .text(x + 8, y + 84, spec.name, { color: "#eee", fontSize: "12px" })
+      .text(x + 5, y + 62, spec.name, { color: "#eee", fontSize: "10px" })
       .setDepth(1)
       .setName(`tw:lbl:${TOWN_CARDS[i]}`);
     town.add
-      .text(x + 8, y + 100, spec.cost, { color: "#aaa", fontSize: "9px" })
+      .text(x + 5, y + 78, spec.short, { color: "#aaa", fontSize: "9px" })
       .setDepth(1)
       .setName(`tw:cost:${TOWN_CARDS[i]}`);
     town.add
-      .text(x + 8, y + 112, built ? "✓ built" : isQueued ? "building — ready next day" : missing ? `🔒 needs ${spec.need[0]}` : affordable && !tw.queued ? "▶ click to build" : tw.queued ? "queue busy" : "✗ cannot afford", { color: built ? "#6ee7a8" : isQueued ? "#99bbff" : missing ? "#888" : affordable && !tw.queued ? "#f5b942" : tw.queued ? "#99bbff" : "#d98", fontSize: "9px" })
+      .text(x + 5, y + 98, built ? "✓ built" : isQueued ? "building" : missing ? `🔒 ${spec.need[0]}` : !tw.queued && affordable ? "▶ build" : tw.queued ? "queue busy" : "✗ too poor", { color: built ? "#6ee7a8" : isQueued ? "#99bbff" : missing ? "#888" : !tw.queued && affordable ? "#f5b942" : tw.queued ? "#99bbff" : "#d98", fontSize: "9px" })
       .setDepth(1)
       .setName(`tw:st:${TOWN_CARDS[i]}`);
-    if (clickable) state.townCards.push({ x, y, w: 130, h: 126, name: TOWN_CARDS[i], clickable: true });
+    if (clickable) state.townCards.push({ x, y, w, h, name: TOWN_CARDS[i], clickable: true });
   }
   town.add
     .text(30, 214, `Garrison: ${tw.garrison.map((g) => `${g.count} ${g.kind}`).join("; ") || "empty"}`, { color: "#8c8", fontSize: "11px" })
@@ -464,6 +488,9 @@ function twRender(town: Phaser.Scene): void {
     ["raiders", "unit_raiders", "L1 · 14/wk · 30 cells"],
     ["archers", "unit_archers", "L2 · 9/wk · 60 cells"],
   ];
+  // M14-T3: the dwelling pool bounds what a day can buy.
+  const avail = (kind: string): number =>
+    tw.available?.find((s) => s.kind === kind)?.count ?? 0;
   rows.forEach(([unit, key, cost], r) => {
     // 44 px pitch, 40 px boxes: three rows end at 372, clear of the transfer
     // bar title at 374.
@@ -485,7 +512,10 @@ function twRender(town: Phaser.Scene): void {
       .setDepth(1)
       .setName(`tw:rlb:${unit}`);
     town.add
-      .text(86, y + 22, `${state.recr[unit] || 1}`, { color: "#f5b942", fontSize: "13px" })
+      .text(86, y + 22, `${Math.min(state.recr[unit] || 1, avail(unit))} of ${avail(unit)}`, {
+        color: avail(unit) > 0 ? "#f5b942" : "#d98",
+        fontSize: "13px",
+      })
       .setDepth(1)
       .setName(`tw:rn:${unit}`);
     town.add
@@ -497,12 +527,17 @@ function twRender(town: Phaser.Scene): void {
       .setDepth(1)
       .setName(`tw:btn:${unit}:plus`);
     const g2 = town.add.graphics().setDepth(1).setName(`tw:rbtn:${unit}`);
-    g2.fillStyle(0x243, 1);
+    g2.fillStyle(avail(unit) > 0 ? 0x243 : 0x222, 1);
     g2.fillRect(296, y + 6, 96, 26);
     g2.lineStyle(1, 0x465, 1);
     g2.strokeRect(296, y + 6, 96, 26);
     town.add
-      .text(316, y + 13, `Recruit ×${state.recr[unit] || 1}`, { color: "#eee", fontSize: "11px" })
+      .text(
+        316,
+        y + 13,
+        avail(unit) > 0 ? `Recruit ×${Math.min(state.recr[unit] || 1, avail(unit))}` : "none left",
+        { color: avail(unit) > 0 ? "#eee" : "#777", fontSize: "11px" },
+      )
       .setDepth(1)
       .setName(`tw:rbtnlbl:${unit}`);
     state.townButtons.push({ x: 150, y: y + 8, unit, delta: -1 });
@@ -591,7 +626,7 @@ function townClick(town: Phaser.Scene, wx: number, wy: number): void {
   }
   for (const b of state.townButtons) {
     if (wx >= b.x && wx <= b.x + 26 && wy >= b.y && wy <= b.y + 22 && b.delta !== 0) {
-      const next = Math.max(1, (state.recr[b.unit] || 1) + b.delta);
+      const next = Math.min(availOf(b.unit), Math.max(1, (state.recr[b.unit] || 1) + b.delta));
       if (next !== state.recr[b.unit]) {
         state.recr[b.unit] = next;
         if (state.townScene) twRender(state.townScene);
@@ -599,11 +634,22 @@ function townClick(town: Phaser.Scene, wx: number, wy: number): void {
       return;
     }
     if (b.delta === 0 && wx >= b.x && wx <= b.x + 96 && wy >= b.y && wy <= b.y + 30) {
+      const count = Math.min(state.recr[b.unit] || 1, availOf(b.unit));
+      if (count < 1) return; // nothing in the dwelling: the button is dead
       sfx("blip");
-      send({ type: "recruit", unit: b.unit, count: state.recr[b.unit] || 1 });
+      send({ type: "recruit", unit: b.unit, count });
       return;
     }
   }
+}
+
+/// M14-T3: what the own town's dwellings hold for `kind`, straight from the
+/// last snapshot (the server owns the truth).
+function availOf(kind: string): number {
+  const v = state.view;
+  if (!v) return 0;
+  const t = v.towns.find((x) => x.owner === v.you);
+  return t?.available?.find((s) => s.kind === kind)?.count ?? 0;
 }
 
 function canAfford(me: { scrap: number; cells: number; components: number }, cost: string): boolean {

@@ -62,10 +62,10 @@ Feature: The full building and unit catalog
 
   Scenario: The barracks sells the starting stack too
     Given a 36x36 square-tile map
-    And player 1's town already has the buildings "village_hall, barracks"
     And player 1 has 500 scrap and 300 cells
+    And player 1 has built the barracks
     When player 1 recruits 2 riflemen
-    Then player 1 has 500 scrap and 240 cells
+    Then player 1 has 100 scrap and 140 cells
     And player 1's town garrison holds "2 riflemen"
 
   Scenario: A kind with no dwelling yet is NotUnlocked
