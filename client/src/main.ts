@@ -337,11 +337,18 @@ function hudTopRender(): void {
 // ---- town screen (M8-T1): a second scene layered over the map ----
 const TOWN_BUILDINGS = {
   town_hall: { name: "Town Hall", cost: "500 scrap + 300 cells", need: [] },
-  capital: { name: "Capital", cost: "1000 scrap + 800 cells + 300 comp", need: ["town_hall"] },
+  city_hall: { name: "City Hall", cost: "800 scrap + 500 cells + 200 comp", need: ["town_hall"] },
+  capital: { name: "Capital", cost: "1000 scrap + 800 cells + 300 comp", need: ["city_hall"] },
   barracks: { name: "Barracks", cost: "400 scrap + 200 cells", need: [] },
   archery_range: { name: "Archery Range", cost: "600 scrap + 300 cells + 100 comp", need: ["barracks"] },
 } as const;
-const TOWN_CARDS: (keyof typeof TOWN_BUILDINGS)[] = ["town_hall", "capital", "barracks", "archery_range"];
+const TOWN_CARDS: (keyof typeof TOWN_BUILDINGS)[] = [
+  "town_hall",
+  "city_hall",
+  "capital",
+  "barracks",
+  "archery_range",
+];
 
 class TownScene extends Phaser.Scene {
   constructor() {
@@ -359,7 +366,7 @@ class TownScene extends Phaser.Scene {
 }
 
 function townSprite(name: string): SpriteKey {
-  return name === "capital"
+  return name === "capital" || name === "city_hall"
     ? "town_capital"
     : name === "town_hall"
     ? "town_town_hall"
