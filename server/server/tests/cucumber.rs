@@ -501,6 +501,51 @@ async fn recruits_over_wire(w: &mut WSWorld, player: u8, count: u16, unit: Strin
     .await;
 }
 
+/// M15-T3: hire a hero over the socket; waits for the snapshot that SHOWS one.
+#[when(regex = r#"player (\d+) hires a hero$"#)]
+async fn hires_over_wire(w: &mut WSWorld, player: u8) {
+    party_of(player, &w.creator, &w.joiner)
+        .send(&Payload::HireHero)
+        .await;
+    wait_town_snapshot(w, player, move |v: &MatchView| {
+        v.players
+            .iter()
+            .find(|p| p.id == player)
+            .is_some_and(|p| p.hero.is_some())
+    })
+    .await;
+}
+
+#[then(regex = r#"player (\d+) fields no hero$"#)]
+async fn fields_no_hero(w: &mut WSWorld, player: u8) {
+    let v = w.last_view.as_ref().expect("no snapshot yet");
+    assert!(
+        v.players
+            .iter()
+            .find(|p| p.id == player)
+            .is_some_and(|p| p.hero.is_none()),
+        "player {player} still fields a hero"
+    );
+}
+
+#[then(regex = r#"player (\d+) fields a hero again$"#)]
+async fn fields_a_hero_again(w: &mut WSWorld, player: u8) {
+    let v = w.last_view.as_ref().expect("no snapshot yet");
+    assert!(
+        v.players
+            .iter()
+            .find(|p| p.id == player)
+            .is_some_and(|p| p.hero.is_some()),
+        "player {player} fields no hero"
+    );
+}
+
+#[then("the match is still running")]
+async fn match_still_running(w: &mut WSWorld) {
+    let v = w.last_view.as_ref().expect("no snapshot yet");
+    assert_eq!(v.winner, None, "the match is over");
+}
+
 /// M11-T2: a garrison transfer over the socket; waits for the snapshot that
 /// SHOWS the stack on the other side (a stale view must not satisfy the Then).
 #[when(

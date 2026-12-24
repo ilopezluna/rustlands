@@ -14,7 +14,13 @@ pub fn play_turn(m: &mut Match, player: u8) -> Vec<Event> {
         // applies EndTurn below, so acting outside its seat would steal turns.
         return vec![];
     }
-    let mut events = vec![];
+    // M15-T3: a hero-less bot buys one back from its town instead of idling;
+    // a seat with no town has nothing to hire from and just ends the turn.
+    let mut events = if bot_hero(m, player).is_none() {
+        m.hire_hero(player).unwrap_or_default()
+    } else {
+        vec![]
+    };
     while let Some(intent) = next_intent(m, player) {
         match m.apply(intent) {
             Ok(mut evs) => {

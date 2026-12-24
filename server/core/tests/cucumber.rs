@@ -7,6 +7,8 @@ pub struct GameWorld {
     pub last: Option<Result<Vec<Event>, rustlands_core::game::Reject>>,
     pub last_build: Option<Result<(), rustlands_core::game::Reject>>,
     pub last_recruit: Option<Result<(), rustlands_core::game::Reject>>,
+    /// M15-T3: the last hire, so a scenario can pin its reject.
+    pub last_hire: Option<Result<Vec<rustlands_core::game::Event>, rustlands_core::game::Reject>>,
     pub last_transfer: Option<Result<(), rustlands_core::game::Reject>>,
     pub battle: Option<rustlands_core::battle::Battle>,
     pub battle_last: Option<Result<(), rustlands_core::battle::BattleReject>>,
@@ -237,6 +239,32 @@ async fn eliminated(w: &mut GameWorld, player: u8) {
     let game = w.game.as_ref().unwrap();
     let p = game.players.iter().find(|p| p.id == player).unwrap();
     assert!(!p.alive);
+}
+
+#[then(regex = r#"player (\d+) is alive"#)]
+async fn alive(w: &mut GameWorld, player: u8) {
+    let game = w.game.as_ref().unwrap();
+    let p = game.players.iter().find(|p| p.id == player).unwrap();
+    assert!(p.alive, "player {player} was eliminated");
+}
+
+#[given(regex = r#"player (\d+) has no town"#)]
+async fn no_town(w: &mut GameWorld, player: u8) {
+    w.game.as_mut().unwrap().towns.retain(|t| t.owner != player);
+}
+
+#[when(regex = r#"player (\d+) (?:hires|tries to hire) a hero"#)]
+async fn hire_hero(w: &mut GameWorld, player: u8) {
+    let res = w.game.as_mut().unwrap().hire_hero(player);
+    w.last_hire = Some(res);
+}
+
+#[then("the hire is rejected")]
+async fn hire_rejected(w: &mut GameWorld) {
+    assert!(
+        w.last_hire.as_ref().expect("no hire attempted").is_err(),
+        "the hire was accepted"
+    );
 }
 
 #[given(regex = r#"it is player (\d+)'s turn"#)]
@@ -1071,7 +1099,7 @@ async fn view_terrain_counts(w: &mut GameWorld, rough: usize, blocked: usize) {
 // --- T43 exact rejects ---
 
 #[then(
-    regex = r#"the (move|walk|shoot|strike|build|recruit|empower|transfer|cast) is rejected with ([A-Za-z]+)"#
+    regex = r#"the (move|walk|shoot|strike|build|recruit|empower|transfer|cast|hire) is rejected with ([A-Za-z]+)"#
 )]
 async fn exact_reject(w: &mut GameWorld, action: String, want: String) {
     let got = match action.as_str() {
@@ -1087,6 +1115,7 @@ async fn exact_reject(w: &mut GameWorld, action: String, want: String) {
             "{:?}",
             w.last_recruit.as_ref().unwrap().as_ref().unwrap_err()
         ),
+        "hire" => format!("{:?}", w.last_hire.as_ref().unwrap().as_ref().unwrap_err()),
         "transfer" => format!(
             "{:?}",
             w.last_transfer.as_ref().unwrap().as_ref().unwrap_err()

@@ -259,6 +259,10 @@ function describe(events: Record<string, unknown>[]): string {
         out.push("town captured!");
         sfx("bell", 0.7);
         break;
+      case "heroHired":
+        out.push(`${String(e.hero)} rides for you`);
+        sfx("blip", 0.6);
+        break;
       default:
         break;
     }
@@ -292,6 +296,12 @@ function hudTopRender(): void {
   set("resCells", `${me?.cells ?? 0}`);
   set("resComp", `${me?.components ?? 0}`);
   set("dayLabel", `Day ${v.day} · week ${Math.floor((v.day - 1) / 7) + 1}`);
+  // M15-T3: a seat that lost its hero but still owns a town buys another.
+  const hireBtn = document.getElementById("hireBtn") as HTMLButtonElement | null;
+  if (hireBtn) {
+    const ownsTown = v.towns.some((t) => t.owner === v.you);
+    hireBtn.style.display = !me?.hero && ownsTown ? "" : "none";
+  }
   const banner = document.getElementById("turnBanner");
   if (!banner) return;
   const b = state.battle;
@@ -2022,6 +2032,7 @@ document.getElementById("minimap")!.addEventListener("click", (e: MouseEvent) =>
   drawMinimap();
 });
 document.getElementById("endBtn")!.onclick = () => send({ type: "endturn" });
+document.getElementById("hireBtn")!.onclick = () => send({ type: "hirehero" });
 document.getElementById("shootBtn")!.onclick = () => {
   state.shootMode = !state.shootMode;
   log(`shoot mode ${state.shootMode ? "on" : "off"}`);

@@ -287,9 +287,10 @@ fn handle_intent(
         | Payload::BattleSpell { .. }
         | Payload::BattleStrike { .. }
         | Payload::BattleWait => handle_battle(lm, my_player, payload),
-        Payload::Build { .. } | Payload::GarrisonTransfer { .. } | Payload::Recruit { .. } => {
-            handle_town(lm, my_player, payload)
-        }
+        Payload::Build { .. }
+        | Payload::GarrisonTransfer { .. }
+        | Payload::Recruit { .. }
+        | Payload::HireHero => handle_town(lm, my_player, payload),
         payload => handle_adventure(lm, my_player, payload),
     }
 }
@@ -307,6 +308,13 @@ fn handle_town(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<En
     }
     let res = match payload {
         Payload::Build { building } => lm.game.build(my_player, &building),
+        Payload::HireHero => match lm.game.hire_hero(my_player) {
+            Ok(events) => {
+                broadcast(lm, events);
+                return None;
+            }
+            Err(reject) => Err(reject),
+        },
         Payload::GarrisonTransfer {
             to_garrison,
             unit,
