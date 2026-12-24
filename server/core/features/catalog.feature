@@ -9,7 +9,7 @@ Feature: The full building and unit catalog
     Then player 1 has 400 scrap and 200 cells
     And player 1's town queue reads "town_hall"
     When both players end their turns
-    Then player 1's town earns 300 cells a day
+    Then player 1's town earns 200 cells a day
 
   Scenario: capital demands its prerequisite first
     Given a 36x36 square-tile map
@@ -17,17 +17,19 @@ Feature: The full building and unit catalog
     When player 1 tries to build the capital
     Then the build is rejected with MissingPrerequisite
 
-  Scenario: capital pays in full and earns 500 a day
+  Scenario: capital pays in full and earns 800 a day
     Given a 36x36 square-tile map
-    And player 1 has 4100 scrap and 1900 cells and 500 components
+    And player 1 has 5000 scrap and 2400 cells and 700 components
     When player 1 builds the town_hall
-    Then player 1 has 3600 scrap and 1600 cells and 500 components
+    Then player 1 has 4500 scrap and 2100 cells and 700 components
     When both players end their turns
-    Then player 1's town lists "village_hall, town_hall"
-    When player 1 builds the capital
-    Then player 1 has 2600 scrap and 900 cells and 200 components
+    And player 1 builds the city_hall
+    Then player 1 has 3700 scrap and 1700 cells and 500 components
     When both players end their turns
-    Then player 1's town earns 500 cells a day
+    And player 1 builds the capital
+    Then player 1 has 2700 scrap and 1100 cells and 200 components
+    When both players end their turns
+    Then player 1's town earns 800 cells a day
 
   Scenario: archery_range unlocks archers
     Given a 36x36 square-tile map

@@ -753,6 +753,18 @@ async fn town_lists(w: &mut GameWorld, player: u8, expected: String) {
     assert_eq!(t.buildings.join(", "), expected);
 }
 
+// The town's building list is `&'static str`, so a scenario that pre-builds
+// leaks its names: one per running scenario, which the test process outlives.
+#[given(regex = r#"player (\d+)'s town already has the buildings "([^"]*)""#)]
+async fn town_already_has(w: &mut GameWorld, player: u8, list: String) {
+    let game = w.game.as_mut().unwrap();
+    let t = game.towns.iter_mut().find(|t| t.owner == player).unwrap();
+    t.buildings = list
+        .split(", ")
+        .map(|name| &*Box::leak(name.to_string().into_boxed_str()))
+        .collect();
+}
+
 #[then(regex = r#"player (\d+)'s town garrison reads "([^"]*)""#)]
 async fn garrison_reads(w: &mut GameWorld, player: u8, expected: String) {
     let game = w.game.as_ref().unwrap();

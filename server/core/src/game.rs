@@ -222,12 +222,16 @@ pub fn mana_max(level: u16) -> u16 {
     10u16.saturating_mul(level.max(1))
 }
 
-/// Daily cell income a town produces from its hall tier (issue #18).
+/// Daily cell income a town produces from its hall tier (issue #18). Each
+/// tier DOUBLES the one below (M14-T1): HoMM3 pays 500/1000/2000/4000 gold,
+/// so its capital is worth eight villages, not five.
 pub fn town_income(t: &Town) -> u16 {
     if t.buildings.contains(&"capital") {
-        500
+        800
+    } else if t.buildings.contains(&"city_hall") {
+        400
     } else if t.buildings.contains(&"town_hall") {
-        300
+        200
     } else {
         100
     }
@@ -1201,13 +1205,22 @@ impl Match {
     fn building_spec(name: &str) -> Option<(BuildingCost, Option<&'static str>)> {
         match name {
             "town_hall" => Some((vec![(Resource::Scrap, 500), (Resource::Cells, 300)], None)),
+            // M14-T1: the fourth tier HoMM3 has between town hall and capital.
+            "city_hall" => Some((
+                vec![
+                    (Resource::Scrap, 800),
+                    (Resource::Cells, 500),
+                    (Resource::Components, 200),
+                ],
+                Some("town_hall"),
+            )),
             "capital" => Some((
                 vec![
                     (Resource::Scrap, 1000),
                     (Resource::Cells, 800),
                     (Resource::Components, 300),
                 ],
-                Some("town_hall"),
+                Some("city_hall"),
             )),
             "barracks" => Some((vec![(Resource::Scrap, 400), (Resource::Cells, 200)], None)),
             "archery_range" => Some((
@@ -1273,10 +1286,12 @@ impl Match {
         Ok(())
     }
 
-    /// &'static names come straight from the catalog strings.
+    /// &'static names come straight from the catalog strings. A new catalog
+    /// entry needs an arm HERE as well as in `building_spec`.
     fn static_building_name(building: &str) -> &'static str {
         match building {
             "town_hall" => "town_hall",
+            "city_hall" => "city_hall",
             "capital" => "capital",
             "barracks" => "barracks",
             "archery_range" => "archery_range",
