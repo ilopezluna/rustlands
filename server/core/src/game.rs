@@ -253,9 +253,9 @@ pub fn unit_tier(kind: &str) -> Option<UnitTier> {
         "riflemen" => (1, 14, 30, Some("barracks")),
         "raiders" => (1, 14, 30, Some("barracks")),
         "archers" => (2, 9, 60, Some("archery_range")),
-        "scavengers" => (2, 9, 60, None),
-        "wolves" => (3, 7, 120, None),
-        "ghouls" => (3, 7, 120, None),
+        "scavengers" => (2, 9, 60, Some("kennel")),
+        "wolves" => (3, 7, 120, Some("den")),
+        "ghouls" => (3, 7, 120, Some("crypt")),
         _ => return None,
     };
     Some(UnitTier {
@@ -1446,6 +1446,28 @@ impl Match {
                 ],
                 Some("citadel"),
             )),
+            // M16-T1: the dwellings for the upper half of the ladder. Each one
+            // needs the barracks: a town sells its first rank before its third.
+            "kennel" => Some((
+                vec![(Resource::Scrap, 700), (Resource::Cells, 400)],
+                Some("barracks"),
+            )),
+            "den" => Some((
+                vec![
+                    (Resource::Scrap, 900),
+                    (Resource::Cells, 500),
+                    (Resource::Components, 150),
+                ],
+                Some("barracks"),
+            )),
+            "crypt" => Some((
+                vec![
+                    (Resource::Scrap, 900),
+                    (Resource::Cells, 500),
+                    (Resource::Components, 150),
+                ],
+                Some("barracks"),
+            )),
             _ => None,
         }
     }
@@ -1513,6 +1535,9 @@ impl Match {
             "fort" => "fort",
             "citadel" => "citadel",
             "castle" => "castle",
+            "kennel" => "kennel",
+            "den" => "den",
+            "crypt" => "crypt",
             _ => unreachable!(),
         }
     }

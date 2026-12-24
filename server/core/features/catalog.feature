@@ -68,11 +68,43 @@ Feature: The full building and unit catalog
     Then player 1 has 100 scrap and 140 cells
     And player 1's town garrison holds "2 riflemen"
 
-  Scenario: A kind with no dwelling yet is NotUnlocked
+  Scenario: A kind needs its own dwelling
     Given a 36x36 square-tile map
+    And player 1's town already has the buildings "village_hall, barracks"
     And player 1 has 500 scrap and 3000 cells
     When player 1 tries to recruit 2 scavengers
     Then the recruit is rejected with NotUnlocked
+
+  Scenario: The kennel sells scavengers
+    Given a 36x36 square-tile map
+    And player 1's town already has the buildings "village_hall, barracks, kennel"
+    And the town of player 1 has 5 scavengers available
+    And player 1 has 500 scrap and 3000 cells
+    When player 1 recruits 2 scavengers
+    Then player 1 has 500 scrap and 2880 cells
+    And player 1's town garrison holds "2 scavengers"
+
+  Scenario Outline: The upper dwellings stock their kind
+    Given a 36x36 square-tile map
+    And player 1's town already has the buildings "village_hall, barracks"
+    And player 1 has 3000 scrap and 3000 cells and 3000 components
+    When player 1 builds the <building>
+    And both players end their turns
+    Then the town of player 1 has <count> <kind> available
+
+    Examples:
+      | building | kind       | count |
+      | kennel   | scavengers | 9     |
+      | den      | wolves     | 7     |
+      | crypt    | ghouls     | 7     |
+
+  Scenario: A citadel multiplies the upper dwellings too
+    Given a 36x36 square-tile map
+    And player 1's town already has the buildings "village_hall, barracks, fort, citadel"
+    And player 1 has 3000 scrap and 3000 cells and 3000 components
+    When player 1 builds the kennel
+    And both players end their turns
+    Then the town of player 1 has 13 scavengers available
 
   Scenario: The fortification chain is enforced
     Given a 36x36 square-tile map
