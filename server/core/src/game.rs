@@ -198,6 +198,9 @@ pub struct Town {
     /// M11-T1: the building under construction (one per day, completed by the
     /// day rollover). The cost is committed at queue time.
     pub build_queue: Option<&'static str>,
+    /// M14-T3: what the town's dwellings have in stock. Recruiting spends it
+    /// and the first day of every week refills it (HoMM3 pools accumulate).
+    pub available: Vec<HeroStack>,
 }
 
 impl Town {
@@ -210,6 +213,19 @@ impl Town {
             e.count = e.count.saturating_add(count); // a stack caps at 65,535 units
         } else {
             self.garrison.push(HeroStack { unit, count });
+        }
+    }
+
+    /// M14-T3: same merge-by-kind rule as the garrison, for the dwelling pool.
+    pub fn add_to_pool(&mut self, unit_kind: &str, count: u16) {
+        if count == 0 {
+            return;
+        }
+        let unit = crate::battle::unit_kind(unit_kind);
+        if let Some(e) = self.available.iter_mut().find(|e| e.unit.kind == unit.kind) {
+            e.count = e.count.saturating_add(count);
+        } else {
+            self.available.push(HeroStack { unit, count });
         }
     }
 }
@@ -253,6 +269,36 @@ pub fn unit_tier(kind: &str) -> Option<UnitTier> {
 /// M12: a hero's spell-point cap grows with its level (10 per level).
 pub fn mana_max(level: u16) -> u16 {
     10u16.saturating_mul(level.max(1))
+}
+
+/// Every kind the catalog lists, in ladder order — the pool and the weekly
+/// growth iterate this, so a new kind joins the ladder in `unit_tier` AND here.
+pub fn unit_kinds() -> [&'static str; 6] {
+    [
+        "riflemen",
+        "raiders",
+        "archers",
+        "scavengers",
+        "wolves",
+        "ghouls",
+    ]
+}
+
+/// M14-T3: one week of growth lands in the pool for the kinds `building`
+/// sells, and each credit is reported so the log can show it.
+fn stock_dwelling(t: &mut Town, building: &str, events: &mut Vec<Event>) {
+    for kind in unit_kinds() {
+        if let Some(tier) = unit_tier(kind) {
+            if tier.unlocks == Some(building) {
+                t.add_to_pool(kind, tier.growth);
+                events.push(Event::Growth {
+                    player: t.owner,
+                    kind: kind.to_string(),
+                    count: tier.growth,
+                });
+            }
+        }
+    }
 }
 
 /// Daily cell income a town produces from its hall tier (issue #18). Each
@@ -320,6 +366,12 @@ pub enum Event {
         #[serde(rename = "encounterKind")]
         kind: EncounterKind,
     },
+    /// M14-T3: a dwelling's weekly growth landed in the town's pool.
+    Growth {
+        player: u8,
+        kind: String,
+        count: u16,
+    },
     /// M3: town income credited at the day rollover.
     Income {
         player: u8,
@@ -356,6 +408,8 @@ pub enum Reject {
     NotEnoughResources,
     UnknownUnit,
     NotUnlocked,
+    /// M14-T3: the dwelling's pool holds fewer creatures than the request.
+    NotAvailable,
     /// M11-T2: the hero is not standing in its own town.
     NotInTown,
     /// M11-T2: a 7-stack army with no stack of that kind to merge into.
@@ -484,6 +538,10 @@ pub struct TownView {
     /// queue is empty so protocol-1 consumers stay byte-compatible.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued: Option<String>,
+    /// M14-T3: creatures in the town's dwelling pool. Absent when empty, so a
+    /// payload written before the pool existed still parses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub available: Vec<HeroStackView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -623,6 +681,7 @@ impl Match {
                     garrison: vec![],
                     buildings: vec!["village_hall"],
                     build_queue: None,
+                    available: vec![],
                 },
                 Town {
                     owner: 2,
@@ -630,6 +689,7 @@ impl Match {
                     garrison: vec![],
                     buildings: vec!["village_hall"],
                     build_queue: None,
+                    available: vec![],
                 },
             ],
             terrain: vec![Terrain::Clear; MAP_W as usize * MAP_H as usize],
@@ -975,6 +1035,14 @@ impl Match {
                         })
                         .collect(),
                     queued: t.build_queue.map(|b| b.to_string()),
+                    available: t
+                        .available
+                        .iter()
+                        .map(|s| HeroStackView {
+                            kind: s.unit.kind.to_string(),
+                            count: s.count,
+                        })
+                        .collect(),
                 })
                 .collect(),
         }
@@ -1168,8 +1236,19 @@ impl Match {
                     });
                 }
             }
+            // M14-T3: the first day of every week beyond the first refills every
+            // built dwelling — HoMM3 towns accumulate what you do not buy.
+            if self.day > 1 && self.day % 7 == 1 {
+                for t in self.towns.iter_mut() {
+                    for building in t.buildings.clone() {
+                        stock_dwelling(t, building, &mut events);
+                    }
+                }
+            }
             // M11-T1: the queued building completes with the new day, so the
             // client sees it only after a full player cycle (HoMM3 cadence).
+            // A dwelling starts stocked: an empty barracks would be dead stock
+            // until the next week.
             for t in self.towns.iter_mut() {
                 if let Some(queued) = t.build_queue.take() {
                     t.buildings.push(queued);
@@ -1177,6 +1256,7 @@ impl Match {
                         player: t.owner,
                         building: queued.to_string(),
                     });
+                    stock_dwelling(t, queued, &mut events);
                 }
             }
             events.push(Event::MovementReset);
@@ -1359,6 +1439,15 @@ impl Match {
         if !town.buildings.contains(&unlocking) {
             return Err(Reject::NotUnlocked);
         }
+        let have = town
+            .available
+            .iter()
+            .find(|s| s.unit.kind == unit_kind)
+            .map(|s| s.count)
+            .unwrap_or(0);
+        if count > have {
+            return Err(Reject::NotAvailable); // the pool bounds one day's buying
+        }
         let total = price.saturating_mul(count);
         if !Self::afford(
             self.players.iter().find(|p| p.id == player_id).unwrap(),
@@ -1368,6 +1457,9 @@ impl Match {
         }
         let player = self.players.iter_mut().find(|p| p.id == player_id).unwrap();
         Self::pay(player, &[(Resource::Cells, total)]);
+        if let Some(e) = town.available.iter_mut().find(|s| s.unit.kind == unit_kind) {
+            e.count -= count; // the gate above guarantees the pool can pay
+        }
         town.add_to_garrison(unit_kind, count);
         Ok(())
     }

@@ -785,6 +785,35 @@ async fn day_rolls_over(w: &mut GameWorld) {
     game.apply(Intent::EndTurn).unwrap();
 }
 
+#[when(regex = r#"the day rolls over (\d+) times"#)]
+async fn day_rolls_over_n(w: &mut GameWorld, n: u32) {
+    let game = w.game.as_mut().unwrap();
+    for _ in 0..n {
+        game.apply(Intent::EndTurn).unwrap(); // one full cycle per day
+        game.apply(Intent::EndTurn).unwrap();
+    }
+}
+
+#[given(regex = r#"the town of player (\d+) has (\d+) ([a-z]+) available"#)]
+async fn town_has_available(w: &mut GameWorld, player: u8, count: u16, kind: String) {
+    let game = w.game.as_mut().unwrap();
+    let t = game.towns.iter_mut().find(|t| t.owner == player).unwrap();
+    t.add_to_pool(&kind, count);
+}
+
+#[then(regex = r#"the town of player (\d+) has (\d+) ([a-z]+) available"#)]
+async fn town_available_is(w: &mut GameWorld, player: u8, count: u16, kind: String) {
+    let game = w.game.as_ref().unwrap();
+    let t = game.towns.iter().find(|t| t.owner == player).unwrap();
+    let got = t
+        .available
+        .iter()
+        .find(|s| s.unit.kind == kind)
+        .map(|s| s.count)
+        .unwrap_or(0);
+    assert_eq!(got, count, "available {kind}");
+}
+
 #[then(regex = r#"player (\d+)'s town earns (\d+) cells a day"#)]
 async fn income_is(w: &mut GameWorld, player: u8, income: u16) {
     let game = w.game.as_ref().unwrap();
