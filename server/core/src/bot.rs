@@ -37,8 +37,9 @@ pub fn play_turn(m: &mut Match, player: u8) -> Vec<Event> {
         }
     }
     if stands_on_own_town(m, player) {
-        // Cheapest unlocked kind first; the recruit call checks both price and gates.
-        for kind in ["raiders", "archers"] {
+        // M16-T3: the ladder M16-T1 completed, cheapest first; the recruit call
+        // checks the price, the dwelling and the pool.
+        for kind in crate::game::unit_kinds() {
             if m.recruit(player, kind, 1).is_ok() {
                 break;
             }
@@ -115,6 +116,28 @@ fn next_intent(m: &Match, player: u8) -> Option<Intent> {
                 (cost as usize, defender.pos.x, defender.pos.y),
                 defender.pos,
             ));
+        }
+        // M16-T3: a town is the ladder's LAST resort — only when nothing else
+        // was worth doing. An empty garrison always falls; a held one only when
+        // the estimate fight is won.
+    }
+    if candidates.is_empty() {
+        for t in &m.towns {
+            if t.owner == player || t.pos == from {
+                continue;
+            }
+            let garrison: Vec<(u16, Unit)> = t.garrison.iter().map(|s| (s.count, s.unit)).collect();
+            if !garrison.is_empty() && !wins_against(m, player, &garrison) {
+                continue;
+            }
+            let Some((cost, path)) = crate::game::shortest_path(from, t.pos, &blocked, &cost_of)
+            else {
+                continue;
+            };
+            if cost > mp as u32 || !route_is_clean(m, player, &path) {
+                continue;
+            }
+            candidates.push(((cost as usize, t.pos.x, t.pos.y), t.pos));
         }
     }
 
