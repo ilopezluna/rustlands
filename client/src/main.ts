@@ -379,7 +379,7 @@ function townSprite(name: string): SpriteKey {
 
 function enterTown(): void {
   state.inTown = true;
-  state.recr = { raiders: 1, archers: 1 };
+  state.recr = { riflemen: 1, raiders: 1, archers: 1 };
   state.trCount = 1;
   state.townCards = [];
   if (state.scene) {
@@ -458,52 +458,56 @@ function twRender(town: Phaser.Scene): void {
     .text(30, 214, `Garrison: ${tw.garrison.map((g) => `${g.count} ${g.kind}`).join("; ") || "empty"}`, { color: "#8c8", fontSize: "11px" })
     .setDepth(1)
     .setName("tw:gar");
+  // M14-T2: level, weekly growth and price mirror `unit_tier` in the core.
   const rows: [string, string, string][] = [
-    ["raiders", "unit_raiders", "30 cells each"],
-    ["archers", "unit_archers", "60 cells each"],
+    ["riflemen", "unit_riflemen", "L1 · 14/wk · 30 cells"],
+    ["raiders", "unit_raiders", "L1 · 14/wk · 30 cells"],
+    ["archers", "unit_archers", "L2 · 9/wk · 60 cells"],
   ];
   rows.forEach(([unit, key, cost], r) => {
-    const y = 250 + r * 64;
+    // 44 px pitch, 40 px boxes: three rows end at 372, clear of the transfer
+    // bar title at 374.
+    const y = 240 + r * 44;
     const g = town.add.graphics().setDepth(1).setName(`tw:row:${unit}`);
     g.fillStyle(0x161616, 0.92);
-    g.fillRect(30, y, 380, 52);
+    g.fillRect(30, y, 380, 40);
     g.lineStyle(1, 0x465, 1);
-    g.strokeRect(30, y, 380, 52);
+    g.strokeRect(30, y, 380, 40);
     if (town.textures.exists(key as SpriteKey)) {
       town.add
-        .image(58, y + 26, key as SpriteKey)
-        .setDisplaySize(38, 38)
+        .image(58, y + 20, key as SpriteKey)
+        .setDisplaySize(30, 30)
         .setDepth(1)
         .setName(`tw:rimg:${unit}`);
     }
     town.add
-      .text(86, y + 8, `${unit} · ${cost}`, { color: "#ddd", fontSize: "11px" })
+      .text(86, y + 4, `${unit} · ${cost}`, { color: "#ddd", fontSize: "11px" })
       .setDepth(1)
       .setName(`tw:rlb:${unit}`);
     town.add
-      .text(86, y + 28, `${state.recr[unit] || 1}`, { color: "#f5b942", fontSize: "14px" })
+      .text(86, y + 22, `${state.recr[unit] || 1}`, { color: "#f5b942", fontSize: "13px" })
       .setDepth(1)
       .setName(`tw:rn:${unit}`);
     town.add
-      .text(152, y + 20, "−", { color: "#eee", fontSize: "16px" })
+      .text(152, y + 12, "−", { color: "#eee", fontSize: "16px" })
       .setDepth(1)
       .setName(`tw:btn:${unit}:minus`);
     town.add
-      .text(252, y + 20, "+", { color: "#eee", fontSize: "16px" })
+      .text(252, y + 12, "+", { color: "#eee", fontSize: "16px" })
       .setDepth(1)
       .setName(`tw:btn:${unit}:plus`);
     const g2 = town.add.graphics().setDepth(1).setName(`tw:rbtn:${unit}`);
     g2.fillStyle(0x243, 1);
-    g2.fillRect(296, y + 10, 96, 30);
+    g2.fillRect(296, y + 6, 96, 26);
     g2.lineStyle(1, 0x465, 1);
-    g2.strokeRect(296, y + 10, 96, 30);
+    g2.strokeRect(296, y + 6, 96, 26);
     town.add
-      .text(316, y + 19, `Recruit ×${state.recr[unit] || 1}`, { color: "#eee", fontSize: "11px" })
+      .text(316, y + 13, `Recruit ×${state.recr[unit] || 1}`, { color: "#eee", fontSize: "11px" })
       .setDepth(1)
       .setName(`tw:rbtnlbl:${unit}`);
-    state.townButtons.push({ x: 150, y: y + 14, unit, delta: -1 });
-    state.townButtons.push({ x: 250, y: y + 14, unit, delta: 1 });
-    state.townButtons.push({ x: 296, y: y + 10, unit, delta: 0 });
+    state.townButtons.push({ x: 150, y: y + 8, unit, delta: -1 });
+    state.townButtons.push({ x: 250, y: y + 8, unit, delta: 1 });
+    state.townButtons.push({ x: 296, y: y + 6, unit, delta: 0 });
   });
   // M11-T2: garrison transfer bar — one stepper, click a stack to move it.
   state.trBtns = [];

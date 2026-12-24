@@ -60,6 +60,20 @@ Feature: The full building and unit catalog
     When player 1 tries to recruit 2 dragons
     Then the recruit is rejected with UnknownUnit
 
+  Scenario: The barracks sells the starting stack too
+    Given a 36x36 square-tile map
+    And player 1's town already has the buildings "village_hall, barracks"
+    And player 1 has 500 scrap and 300 cells
+    When player 1 recruits 2 riflemen
+    Then player 1 has 500 scrap and 240 cells
+    And player 1's town garrison holds "2 riflemen"
+
+  Scenario: A kind with no dwelling yet is NotUnlocked
+    Given a 36x36 square-tile map
+    And player 1 has 500 scrap and 3000 cells
+    When player 1 tries to recruit 2 scavengers
+    Then the recruit is rejected with NotUnlocked
+
   Scenario: Placing terrain off the grid is OutOfBounds
     Given a 36x36 square-tile map
     When a blocked tile is attempted at (36,5)
