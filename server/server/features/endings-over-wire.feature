@@ -3,16 +3,17 @@ Feature: PvP and the end of the match over the WebSocket
   takes the (2,9) scavengers, and the human hunting it down on its own first
   turn opens the hero-vs-hero battle.
 
-  Scenario: The human hunts the bot down and loses, ending the match
+  Scenario: The human hunts the bot down, loses its hero, and hires another
     Given a live bot match with a 60-second per-turn timer
     When player 1 ends their turn
     When player 1 hunts the enemy hero down at (2,9)
     Then a battle has started
     And the defending side fields an army, not neutrals
     When player 1 quick-resolves the battle
-    Then the game is over with player 2 the winner
-    When further actions are attempted after the game ended
-    Then the action is rejected with "GameOver"
+    Then player 1 fields no hero
+    And the match is still running
+    When player 1 hires a hero
+    Then player 1 fields a hero again
 
   Scenario: A two-human match turns away a third client
     Given a live match with a 60-second per-turn timer

@@ -271,6 +271,23 @@ pub fn mana_max(level: u16) -> u16 {
     10u16.saturating_mul(level.max(1))
 }
 
+/// The names a hired hero can take, in order; the first one nobody fields wins.
+pub const HERO_NAMES: [&str; 4] = ["Ash", "Bolt", "Cinder", "Dune"];
+
+/// M15-T3: the next free hero name, so two seats never share one.
+fn hero_name(players: &[Player]) -> &'static str {
+    HERO_NAMES
+        .iter()
+        .find(|n| {
+            !players
+                .iter()
+                .filter_map(|p| p.hero.as_ref())
+                .any(|h| h.name == **n)
+        })
+        .copied()
+        .unwrap_or("Dune")
+}
+
 /// Every kind the catalog lists, in ladder order — the pool and the weekly
 /// growth iterate this, so a new kind joins the ladder in `unit_tier` AND here.
 pub fn unit_kinds() -> [&'static str; 6] {
@@ -401,6 +418,11 @@ pub enum Event {
         pos: Pos,
         player: u8,
     },
+    /// M15-T3: a town hired its owner a new hero.
+    HeroHired {
+        player: u8,
+        hero: String,
+    },
     /// M14-T3: a dwelling's weekly growth landed in the town's pool.
     Growth {
         player: u8,
@@ -448,6 +470,10 @@ pub enum Reject {
     NotAvailable,
     /// M11-T2: the hero is not standing in its own town.
     NotInTown,
+    /// M15-T3: the seat owns no town, so there is nowhere to hire a hero.
+    NoTown,
+    /// M15-T3: the seat already fields a hero.
+    HasHero,
     /// M11-T2: a 7-stack army with no stack of that kind to merge into.
     ArmyFull,
     GameOver,
@@ -1676,16 +1702,79 @@ impl Match {
     /// was doing: the defending garrison dies and a half-built construction is
     /// abandoned.
     pub fn capture_town(&mut self, pos: Pos, player_id: u8) -> Vec<Event> {
+        let mut loser = None;
         if let Some(t) = self.towns.iter_mut().find(|t| t.pos == pos) {
+            loser = Some(t.owner);
             t.owner = player_id;
             t.garrison.clear();
             t.build_queue = None;
         }
         self.reveal(); // the new owner's sight follows the town
-        vec![Event::TownCaptured {
+        let mut events = vec![Event::TownCaptured {
             pos,
             player: player_id,
-        }]
+        }];
+        // A hero-less seat that just lost its town has nothing left (M15-T3).
+        if let Some(loser) = loser {
+            if loser != player_id {
+                events.extend(self.settle_alive(loser));
+            }
+        }
+        events
+    }
+
+    /// M15-T3: a seat that lost its hero is out only when it has nothing left —
+    /// a town keeps you in the game, because it hires the next hero.
+    pub fn hire_hero(&mut self, player_id: u8) -> Result<Vec<Event>, Reject> {
+        if self.winner.is_some() {
+            return Err(Reject::GameOver);
+        }
+        if self.current_player() != player_id {
+            return Err(Reject::NotYourTurn);
+        }
+        if self
+            .players
+            .iter()
+            .find(|p| p.id == player_id)
+            .and_then(|p| p.hero.as_ref())
+            .is_some()
+        {
+            return Err(Reject::HasHero);
+        }
+        let Some(pos) = self
+            .towns
+            .iter()
+            .find(|t| t.owner == player_id)
+            .map(|t| t.pos)
+        else {
+            return Err(Reject::NoTown);
+        };
+        let cost = [(Resource::Cells, 60), (Resource::Scrap, 100)];
+        let name = hero_name(&self.players).to_string();
+        let player = self.players.iter_mut().find(|p| p.id == player_id).unwrap();
+        if !Self::afford(player, &cost) {
+            return Err(Reject::NotEnoughResources);
+        }
+        Self::pay(player, &cost);
+        let mut hero = Hero {
+            name: name.clone(),
+            owner: player_id,
+            pos,
+            army: vec![HeroStack {
+                unit: RIFLEMAN,
+                count: 10,
+            }],
+            movement_points: 0,
+            level: 1,
+            xp: 0,
+            mana: mana_max(1),
+        };
+        hero.movement_points = hero.daily_allowance();
+        player.hero = Some(hero);
+        Ok(vec![Event::HeroHired {
+            player: player_id,
+            hero: name,
+        }])
     }
 
     /// Removes the hero of `player_id` (it lost a battle) and applies elimination.
@@ -1703,8 +1792,23 @@ impl Match {
         if let Some(name) = name {
             events.push(Event::HeroLost { hero: name });
         }
-        events.extend(self.eliminate(player_id));
+        events.extend(self.settle_alive(player_id));
         events
+    }
+
+    /// M15-T3: a seat is out only with no hero AND no town — losing the hero of
+    /// a landowner leaves it alive to hire another.
+    fn settle_alive(&mut self, player_id: u8) -> Vec<Event> {
+        let has_hero = self
+            .players
+            .iter()
+            .find(|p| p.id == player_id)
+            .is_some_and(|p| p.hero.is_some());
+        let has_town = self.towns.iter().any(|t| t.owner == player_id);
+        if has_hero || has_town {
+            return vec![];
+        }
+        self.eliminate(player_id)
     }
 
     fn eliminate(&mut self, player_id: u8) -> Vec<Event> {
