@@ -717,10 +717,25 @@ fn build_battle(
         .set_hero_level(0, attacker_level)
         .expect("side 0 is a valid battle side");
     if let Some(d) = state.defender_player {
+        // A town has no hero on its walls: the garrison fights at its base
+        // stats plus whatever the fortifications add, never a hero's level
+        // (M15-T2).
+        let level = match state.encounter {
+            Encounter::Town { .. } => 1,
+            _ => hero_level_of(d),
+        };
         state
             .battle
-            .set_hero_level(1, hero_level_of(d))
+            .set_hero_level(1, level)
             .expect("side 1 is a valid battle side");
+    }
+    // M15-T2: the walls stiffen the garrison, on top of the level channel.
+    if let Encounter::Town { pos } = state.encounter {
+        if let Some(t) = lm.game.towns.iter().find(|t| t.pos == pos) {
+            let _ = state
+                .battle
+                .set_defense_bonus(1, rustlands_core::game::defense_bonus(t));
+        }
     }
     // M12: each hero's spell points ride into the battle (a neutral has none).
     let mana_of = |pid: u8| -> (u16, u16) {
@@ -832,6 +847,32 @@ mod unit {
                 .all(|p| p.hero.is_none() || p.hero.as_ref().unwrap().name != "Ash"),
             "the attacking hero is gone"
         );
+    }
+
+    #[test]
+    fn the_walls_stiffen_the_garrison_in_a_siege() {
+        // M15-T2: the fortification chain adds defence to the defending side
+        // through the same channel a hero's level uses.
+        for (chain, want) in [
+            (vec![], 0),
+            (vec!["fort"], 2),
+            (vec!["fort", "citadel"], 4),
+            (vec!["fort", "citadel", "castle"], 6),
+        ] {
+            let mut lm = live_match();
+            let pos = seed_garrison(&mut lm, 2, 4);
+            {
+                let t = lm.game.towns.iter_mut().find(|t| t.pos == pos).unwrap();
+                for b in &chain {
+                    t.buildings.push(Box::leak(b.to_string().into_boxed_str()));
+                }
+            }
+            let bs = build_battle(&lm, "Ash", 1, pos, EncounterKind::EnemyTown);
+            assert_eq!(
+                bs.battle.hero_stats[1].1, want,
+                "defence bonus for {chain:?}"
+            );
+        }
     }
 
     /// A battle the human just opened on a lone raider: the raider's speed 4

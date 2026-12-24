@@ -284,17 +284,47 @@ pub fn unit_kinds() -> [&'static str; 6] {
     ]
 }
 
+/// M15-T2: the fortification chain multiplies the weekly growth of every
+/// dwelling the town owns (HoMM3: citadel x1.5, castle x2.0, in percent so the
+/// arithmetic stays integral).
+pub fn growth_pct(t: &Town) -> u16 {
+    if t.buildings.contains(&"castle") {
+        200
+    } else if t.buildings.contains(&"citadel") {
+        150
+    } else {
+        100
+    }
+}
+
+/// M15-T2: what the walls add to the defending garrison's defence — our
+/// stand-in for HoMM3's walls and moat until sieges get a battle board of
+/// their own. It rides the same channel as a hero's level bonus.
+pub fn defense_bonus(t: &Town) -> i32 {
+    if t.buildings.contains(&"castle") {
+        6
+    } else if t.buildings.contains(&"citadel") {
+        4
+    } else if t.buildings.contains(&"fort") {
+        2
+    } else {
+        0
+    }
+}
+
 /// M14-T3: one week of growth lands in the pool for the kinds `building`
 /// sells, and each credit is reported so the log can show it.
 fn stock_dwelling(t: &mut Town, building: &str, events: &mut Vec<Event>) {
+    let pct = growth_pct(t);
     for kind in unit_kinds() {
         if let Some(tier) = unit_tier(kind) {
             if tier.unlocks == Some(building) {
-                t.add_to_pool(kind, tier.growth);
+                let amount = tier.growth * pct / 100;
+                t.add_to_pool(kind, amount);
                 events.push(Event::Growth {
                     player: t.owner,
                     kind: kind.to_string(),
-                    count: tier.growth,
+                    count: amount,
                 });
             }
         }
@@ -1371,6 +1401,25 @@ impl Match {
                 ],
                 Some("barracks"),
             )),
+            // M15-T2: the fortification chain — HoMM3's walls, growth
+            // multipliers and the garrison's defence bonus.
+            "fort" => Some((vec![(Resource::Scrap, 600), (Resource::Cells, 400)], None)),
+            "citadel" => Some((
+                vec![
+                    (Resource::Scrap, 1200),
+                    (Resource::Cells, 800),
+                    (Resource::Components, 300),
+                ],
+                Some("fort"),
+            )),
+            "castle" => Some((
+                vec![
+                    (Resource::Scrap, 2000),
+                    (Resource::Cells, 1200),
+                    (Resource::Components, 600),
+                ],
+                Some("citadel"),
+            )),
             _ => None,
         }
     }
@@ -1435,6 +1484,9 @@ impl Match {
             "capital" => "capital",
             "barracks" => "barracks",
             "archery_range" => "archery_range",
+            "fort" => "fort",
+            "citadel" => "citadel",
+            "castle" => "castle",
             _ => unreachable!(),
         }
     }

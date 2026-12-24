@@ -258,6 +258,16 @@ impl Battle {
         Ok(())
     }
 
+    /// M15-T2: the fortification chain stiffens the defending side. It rides the
+    /// hero-stat channel, which every damage path already reads.
+    pub fn set_defense_bonus(&mut self, side: u8, bonus: i32) -> Result<(), BattleReject> {
+        if side > 1 {
+            return Err(BattleReject::InvalidSide);
+        }
+        self.hero_stats[side as usize].1 += bonus;
+        Ok(())
+    }
+
     /// M12: seeds a side's spell points and their cap (the transport mirrors the
     /// hero's pool). Sides are battle positions 0/1, never player ids.
     pub fn set_mana(&mut self, side: u8, mana: u16, mana_max: u16) -> Result<(), BattleReject> {
