@@ -53,6 +53,25 @@ pub fn play_turn(m: &mut Match, player: u8) -> Vec<Event> {
 /// winnable encounter (neutral stack or enemy hero). `None` when the ladder
 /// has nothing left for this turn.
 fn next_intent(m: &Match, player: u8) -> Option<Intent> {
+    // M17-T2: a pending level-up comes before any move - the ladder would
+    // otherwise leave the offer unanswered until the turn's end auto-pick.
+    // Policy: attack if it is on the table, else the first option.
+    if let Some(offer) = m
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .and_then(|h| h.pending.first())
+    {
+        let pick = if offer.options[0] == crate::game::Stat::Attack {
+            0
+        } else if offer.options[1] == crate::game::Stat::Attack {
+            1
+        } else {
+            0
+        };
+        return Some(Intent::ChooseLevelUp { pick });
+    }
     let (name, from, mp) = bot_hero(m, player)?;
     let cost_of = |p: Pos| m.step_cost(p);
     let blocked = blocked_for(m, player, from);

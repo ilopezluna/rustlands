@@ -28,12 +28,6 @@ Feature: Hero stats empower their stacks
     When the riflemen strike at (1,5)
     Then the raiders stand on 62 hp
 
-  Scenario: Leveling up raises attack and defense by one each
-    Given a 36x36 square-tile map
-    Given hero "Ash" of player 1 is on 45 XP
-    When the aftermath awards player 1's hero for 100 dead hit points
-    Then "Ash" stands on 1 attack and 1 defense
-
   Scenario: A side beyond 0/1 is not a battle side
     Given a battle with attacker stacks "20 riflemen" and defender stacks "10 raiders"
     And the raiders are placed at (1,5)

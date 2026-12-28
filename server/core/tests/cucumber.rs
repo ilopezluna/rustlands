@@ -1106,6 +1106,109 @@ async fn hero_stats_are(w: &mut GameWorld, name: String, atk: u8, def: u8) {
     );
 }
 
+// --- M17-T2: the level-up choice ---
+
+fn stat_named(name: &str) -> rustlands_core::game::Stat {
+    use rustlands_core::game::Stat;
+    match name {
+        "attack" => Stat::Attack,
+        "defense" => Stat::Defense,
+        "power" => Stat::Power,
+        "knowledge" => Stat::Knowledge,
+        other => panic!("no such stat {other}"),
+    }
+}
+
+fn hero_named<'a>(
+    game: &'a rustlands_core::game::Match,
+    name: &str,
+) -> &'a rustlands_core::game::Hero {
+    game.players
+        .iter()
+        .filter_map(|p| p.hero.as_ref())
+        .find(|h| h.name == name)
+        .expect("hero in the match")
+}
+
+#[given(
+    regex = r#"hero "([^"]+?)" of player (\d+) has a pending level-up offering (\w+) and (\w+)"#
+)]
+async fn hero_pending_offer(w: &mut GameWorld, name: String, _player: u8, a: String, b: String) {
+    let game = w.game.as_mut().unwrap();
+    let hero = game
+        .players
+        .iter_mut()
+        .find(|p| p.hero.as_ref().map(|h| h.name == name).unwrap_or(false))
+        .and_then(|p| p.hero.as_mut())
+        .expect("hero in the match");
+    hero.pending.push(rustlands_core::game::LevelUpOffer {
+        level: hero.level + 1,
+        options: [stat_named(&a), stat_named(&b)],
+    });
+}
+
+#[then(regex = r#""([^"]+?)" has a pending level-up with (\d+) options"#)]
+async fn hero_has_offer(w: &mut GameWorld, name: String, count: usize) {
+    let hero = hero_named(w.game.as_ref().unwrap(), &name);
+    let got = hero.pending.first().map(|o| o.options.len()).unwrap_or(0);
+    assert_eq!(got, count, "{name} must be holding a level-up offer");
+}
+
+#[then(regex = r#""([^"]+?)" still stands on (\d+) attack and (\d+) defense"#)]
+async fn hero_stats_unchanged(w: &mut GameWorld, name: String, atk: u8, def: u8) {
+    let hero = hero_named(w.game.as_ref().unwrap(), &name);
+    assert_eq!(
+        (hero.attack, hero.defense),
+        (atk, def),
+        "{name}'s stats must not move before the pick"
+    );
+}
+
+#[then(regex = r#""([^"]+?)"'s pending options read "([^"]+)" and "([^"]+)""#)]
+async fn hero_offer_reads(w: &mut GameWorld, name: String, a: String, b: String) {
+    let hero = hero_named(w.game.as_ref().unwrap(), &name);
+    let offer = hero.pending.first().expect("a pending offer");
+    assert_eq!(
+        [offer.options[0], offer.options[1]],
+        [stat_named(&a), stat_named(&b)],
+        "{name}'s offered pair"
+    );
+}
+
+#[then(regex = r#""([^"]+?)" has no pending level-up"#)]
+async fn hero_no_offer(w: &mut GameWorld, name: String) {
+    let hero = hero_named(w.game.as_ref().unwrap(), &name);
+    assert!(
+        hero.pending.is_empty(),
+        "{name} still holds {} offer(s)",
+        hero.pending.len()
+    );
+}
+
+#[when(regex = r#"player (\d+) picks option (\d+)"#)]
+async fn pick_levelup(w: &mut GameWorld, _player: u8, pick: u8) {
+    let game = w.game.as_mut().unwrap();
+    w.last = Some(game.apply(Intent::ChooseLevelUp { pick }));
+}
+
+#[then(regex = r#"the level-up event grants "([^"]+)""#)]
+async fn levelup_event(w: &mut GameWorld, stat: String) {
+    let events = w
+        .last
+        .as_ref()
+        .expect("a resolved intent")
+        .as_ref()
+        .expect("the pick must succeed");
+    let want = stat_named(&stat);
+    let granted = events.iter().any(|e| {
+        matches!(
+            e,
+            rustlands_core::game::Event::LevelUpChosen { stat, .. } if *stat == want
+        )
+    });
+    assert!(granted, "no LevelUpChosen event granted {stat}");
+}
+
 #[then(regex = r#""([^"]+?)" reads level (\d+) on (\d+) XP"#)]
 async fn hero_level_xp(w: &mut GameWorld, name: String, level: u16, xp: u64) {
     let game = w.game.as_ref().unwrap();
@@ -1187,11 +1290,12 @@ async fn view_terrain_counts(w: &mut GameWorld, rough: usize, blocked: usize) {
 // --- T43 exact rejects ---
 
 #[then(
-    regex = r#"the (move|walk|shoot|strike|build|recruit|empower|transfer|cast|hire|stat seeding) is rejected with ([A-Za-z]+)"#
+    regex = r#"the (move|walk|shoot|strike|build|recruit|empower|transfer|cast|hire|stat seeding|pick) is rejected with ([A-Za-z]+)"#
 )]
 async fn exact_reject(w: &mut GameWorld, action: String, want: String) {
     let got = match action.as_str() {
         "move" => format!("{:?}", w.last.as_ref().unwrap().as_ref().unwrap_err()),
+        "pick" => format!("{:?}", w.last.as_ref().unwrap().as_ref().unwrap_err()),
         "walk" | "shoot" | "strike" | "empower" | "cast" | "stat seeding" => {
             format!(
                 "{:?}",
