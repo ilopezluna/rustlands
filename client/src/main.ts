@@ -51,6 +51,8 @@ type View = {
       defense?: number;
       power?: number;
       knowledge?: number;
+      // M17-T2: levels waiting for this seat's pick (owner-only on the wire).
+      pending?: { level: number; options: string[] }[];
       army: { kind: string; count: number }[];
     } | null;
   }[];
@@ -181,6 +183,43 @@ function registerAudioBtn(): void {
 function send(payload: Record<string, unknown>): void {
   state.ws?.send(JSON.stringify({ protocol: 1, ...payload }));
 }
+
+/// M17-T2: the level-up pick. A DOM overlay over the 576 px canvas (the canvas
+/// hit test would fight a Phaser modal), keys 1/2 or a click. The server owns
+/// the pair; the client only renders it and answers with the index.
+function renderLevelUp(): void {
+  const box = document.getElementById("levelupBox");
+  if (!box) return;
+  const v = state.view;
+  const me = v?.players.find((p) => p.id === v.you);
+  const hero = me?.hero ?? null;
+  const offer = hero?.pending?.[0];
+  if (!hero || !offer) {
+    box.style.display = "none";
+    return;
+  }
+  box.style.display = "flex";
+  const title = document.getElementById("levelupTitle");
+  if (title) title.textContent = `${hero.name} reached level ${offer.level} — pick one`;
+  for (let i = 0; i < 2; i++) {
+    const b = document.getElementById(`levelup${i}`);
+    if (!b) continue;
+    b.textContent = `${i + 1} · ${offer.options[i] ?? "?"}`;
+    b.onclick = () => {
+      send({ type: "levelup", pick: i });
+      box.style.display = "none";
+    };
+  }
+}
+
+document.addEventListener("keydown", (e) => {
+  const box = document.getElementById("levelupBox");
+  if (!box || box.style.display === "none") return;
+  const pick = e.key === "1" ? 0 : e.key === "2" ? 1 : null;
+  if (pick === null) return;
+  send({ type: "levelup", pick });
+  box.style.display = "none";
+});
 
 function hud(): string {
   if (state.battle) return battleHud();
@@ -345,6 +384,7 @@ function hudTopRender(): void {
     set("heroName", "no hero");
     set("mpChip", "—");
     set("statChip", "—");
+    renderLevelUp();
     row.replaceChildren();
     return;
   }
@@ -356,6 +396,7 @@ function hudTopRender(): void {
     "statChip",
     `A${hero.attack ?? 0} D${hero.defense ?? 0} P${hero.power ?? 0} K${hero.knowledge ?? 0}`,
   );
+  renderLevelUp();
   row.replaceChildren();
   for (const s of hero.army) {
     const chip = document.createElement("span");

@@ -31,6 +31,10 @@
          makes a 36x36 map navigable (HoMM3's own answer). */
       #minimap { position: absolute; right: 6px; bottom: 6px; width: 72px; height: 72px; z-index: 9; border: 2px solid #6b532b; border-radius: 4px; background: #000; image-rendering: pixelated; cursor: crosshair; }
       #toasts { position: absolute; top: 10px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; z-index: 10; }
+      /* M17-T2: the level-up pick, over the canvas, above every other layer. */
+      #levelupBox { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 20; flex-direction: column; align-items: center; gap: 8px; background: rgba(24, 20, 12, 0.96); border: 1px solid #8a6a2b; border-radius: 8px; padding: 12px 16px; color: #f0e2bd; text-shadow: 1px 1px 0 #1c1408; }
+      #levelupBox .row { display: flex; gap: 8px; }
+      #levelupBox button { min-width: 90px; }
       .toast { background: rgba(24, 20, 12, 0.92); border: 1px solid #8a6a2b; border-radius: 6px; color: #eee; padding: 6px 14px; opacity: 1; transition: opacity 0.6s; }
       .toast.gone { opacity: 0; }
       .bpanel { position: absolute; top: 8px; left: 8px; z-index: 9; display: flex; gap: 8px; align-items: center; background: #241a0e url("ui/panelIn_brown.png"); background-size: cover; image-rendering: pixelated; border: 1px solid #6a5a3b; border-radius: 8px; padding: 6px 10px; color: #f0e2bd; text-shadow: 1px 1px 0 #1c1408; }
@@ -82,6 +86,13 @@
       </div>
       <div id="game"></div>
       <div id="toasts"></div>
+      <div id="levelupBox" style="display:none">
+        <div id="levelupTitle">level up</div>
+        <div class="row">
+          <button id="levelup0">1</button>
+          <button id="levelup1">2</button>
+        </div>
+      </div>
     </div>
     <div id="log">rustlands M6 — look &amp; feel</div>
     <script type="module" src="/src/main.ts"></script>

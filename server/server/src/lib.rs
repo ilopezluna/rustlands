@@ -576,20 +576,23 @@ fn handle_adventure(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Opti
     if lm.game.current_player() != my_player {
         return Some(error("not your turn"));
     }
-    let intent = if let Payload::Move { dest } = payload {
-        let hero = lm
-            .game
-            .players
-            .iter()
-            .find(|p| p.id == my_player)
-            .and_then(|p| p.hero.as_ref())
-            .map(|h| h.name.clone());
-        match hero {
-            Some(hero) => Intent::Move { hero, dest },
-            None => return Some(error("you have no hero left")),
+    let intent = match payload {
+        Payload::Move { dest } => {
+            let hero = lm
+                .game
+                .players
+                .iter()
+                .find(|p| p.id == my_player)
+                .and_then(|p| p.hero.as_ref())
+                .map(|h| h.name.clone());
+            match hero {
+                Some(hero) => Intent::Move { hero, dest },
+                None => return Some(error("you have no hero left")),
+            }
         }
-    } else {
-        Intent::EndTurn
+        // M17-T2: the level-up pick is an adventure-phase intent like a move.
+        Payload::LevelUp { pick } => Intent::ChooseLevelUp { pick },
+        _ => Intent::EndTurn,
     };
     let is_end_turn = matches!(intent, Intent::EndTurn);
     let mover_hero = lm

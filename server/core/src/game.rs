@@ -130,6 +130,56 @@ pub const GHOUL: Unit = Unit {
     kind: "ghouls",
 };
 
+/// M17-T2: the four primary stats a level-up can offer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Stat {
+    Attack,
+    Defense,
+    Power,
+    Knowledge,
+}
+
+impl Stat {
+    fn from_index(i: u64) -> Stat {
+        match i % 4 {
+            0 => Stat::Attack,
+            1 => Stat::Defense,
+            2 => Stat::Power,
+            _ => Stat::Knowledge,
+        }
+    }
+}
+
+/// M17-T2: one level crossed and waiting for the player's pick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LevelUpOffer {
+    pub level: u16,
+    pub options: [Stat; 2],
+}
+
+/// The two stats a level-up offers, drawn DETERMINISTICALLY from the hero's own
+/// identity (FNV-1a over name + xp + level): the core stays free of `rand`, the
+/// suite is reproducible, and two heroes of the same seat still diverge because
+/// their names and XP differ. The offset is 1..=3, so the pair is always distinct.
+fn levelup_options(name: &str, xp: u64, level: u16) -> [Stat; 2] {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let bytes = name
+        .bytes()
+        .chain(xp.to_le_bytes())
+        .chain(u64::from(level).to_le_bytes());
+    for b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let first = h % 4;
+    let offset = 1 + (h >> 17) % 3;
+    [
+        Stat::from_index(first),
+        Stat::from_index((first + offset) % 4),
+    ]
+}
+
 /// One kind+count entry of a hero's army (one stack per kind, duplicates merge).
 #[derive(Debug, Clone)]
 pub struct HeroStack {
@@ -159,6 +209,10 @@ pub struct Hero {
     pub defense: u8,
     pub power: u8,
     pub knowledge: u8,
+    /// M17-T2: levels already crossed and still waiting for the player's pick.
+    /// A double level-up queues two offers; the day rollover that ends the
+    /// player's turn resolves what is left with each offer's first option.
+    pub pending: Vec<LevelUpOffer>,
 }
 
 impl Hero {
@@ -178,6 +232,16 @@ impl Hero {
             i32::from(self.defense),
             i32::from(self.power),
         )
+    }
+
+    /// M17-T2: raises one primary stat by a point.
+    pub fn grant(&mut self, stat: Stat) {
+        match stat {
+            Stat::Attack => self.attack = self.attack.saturating_add(1),
+            Stat::Defense => self.defense = self.defense.saturating_add(1),
+            Stat::Power => self.power = self.power.saturating_add(1),
+            Stat::Knowledge => self.knowledge = self.knowledge.saturating_add(1),
+        }
     }
 
     /// The faction's starting profile: one stack of riflemen, the primary stats
@@ -200,6 +264,7 @@ impl Hero {
             defense: 0,
             power: 1,
             knowledge: 1,
+            pending: vec![],
         };
         hero.movement_points = hero.daily_allowance();
         hero
@@ -409,7 +474,14 @@ pub fn town_income(t: &Town) -> u16 {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Intent {
-    Move { hero: String, dest: Pos },
+    Move {
+        hero: String,
+        dest: Pos,
+    },
+    /// M17-T2: answer the current player's oldest pending level-up.
+    ChooseLevelUp {
+        pick: u8,
+    },
     EndTurn,
 }
 
@@ -443,6 +515,12 @@ pub enum Event {
     HeroLeveledUp {
         hero: String,
         level: u16,
+    },
+    /// M17-T2: a level-up's stat was granted (the player's pick, or the first
+    /// option when the turn ended with the offer unanswered).
+    LevelUpChosen {
+        hero: String,
+        stat: Stat,
     },
     MovementReset,
     TurnStarted {
@@ -520,6 +598,10 @@ pub enum Reject {
     HasHero,
     /// M11-T2: a 7-stack army with no stack of that kind to merge into.
     ArmyFull,
+    /// M17-T2: no level-up is waiting for a pick.
+    NoPendingLevelUp,
+    /// M17-T2: the pick is not one of the two offered options.
+    BadPick,
     GameOver,
 }
 
@@ -689,6 +771,16 @@ pub struct HeroView {
     pub power: u8,
     #[serde(default)]
     pub knowledge: u8,
+    /// M17-T2: levels waiting for a pick. Only the OWNING seat ever sees these.
+    #[serde(default)]
+    pub pending: Vec<LevelUpOfferView>,
+}
+
+/// M17-T2: one pending level-up as the owner sees it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LevelUpOfferView {
+    pub level: u16,
+    pub options: [Stat; 2],
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1019,8 +1111,31 @@ impl Match {
         }
         match intent {
             Intent::Move { hero, dest } => self.apply_move(&hero, dest),
+            Intent::ChooseLevelUp { pick } => self.apply_levelup(pick),
             Intent::EndTurn => self.apply_end_turn(),
         }
+    }
+
+    /// M17-T2: grants the picked stat of the current player's oldest offer.
+    fn apply_levelup(&mut self, pick: u8) -> Result<Vec<Event>, Reject> {
+        let id = self.current_player();
+        let player = self
+            .players
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or(Reject::UnknownHero)?;
+        let hero = player.hero.as_mut().ok_or(Reject::UnknownHero)?;
+        let offer = *hero.pending.first().ok_or(Reject::NoPendingLevelUp)?;
+        let stat = *offer
+            .options
+            .get(usize::from(pick))
+            .ok_or(Reject::BadPick)?;
+        hero.pending.remove(0);
+        hero.grant(stat);
+        Ok(vec![Event::LevelUpChosen {
+            hero: hero.name.clone(),
+            stat,
+        }])
     }
 
     /// Serializable snapshot of the match for the player identified by `you`.
@@ -1087,6 +1202,18 @@ impl Match {
                             defense: h.defense,
                             power: h.power,
                             knowledge: h.knowledge,
+                            // M17-T2: an offer is the owner's business alone.
+                            pending: if p.id == you {
+                                h.pending
+                                    .iter()
+                                    .map(|o| LevelUpOfferView {
+                                        level: o.level,
+                                        options: o.options,
+                                    })
+                                    .collect()
+                            } else {
+                                vec![]
+                            },
                             army: h
                                 .army
                                 .iter()
@@ -1339,6 +1466,23 @@ impl Match {
             break;
         }
         let mut events = vec![];
+        // M17-T2: a level-up still unanswered when the player ends its turn
+        // resolves with its first option - the game never blocks on a decision.
+        if let Some(h) = self
+            .players
+            .get_mut(old)
+            .and_then(|p| p.hero.as_mut())
+            .filter(|h| !h.pending.is_empty())
+        {
+            while !h.pending.is_empty() {
+                let offer = h.pending.remove(0);
+                h.grant(offer.options[0]);
+                events.push(Event::LevelUpChosen {
+                    hero: h.name.clone(),
+                    stat: offer.options[0],
+                });
+            }
+        }
         if wrapped {
             self.day += 1;
             for p in &mut self.players {
@@ -1753,12 +1897,15 @@ impl Match {
         hero.xp += dead_pool / 10;
         let next = level_for_xp(hero.xp);
         if next > hero.level {
-            // M17-T1: each threshold crossed raises attack and defense by one.
-            // M17-T2 turns this automatic grant into the player's choice.
-            let gained = u8::try_from(next - hero.level).unwrap_or(u8::MAX);
+            // M17-T2: each threshold crossed becomes an offer the player answers;
+            // the level itself goes up now, the stat only on the pick.
+            for level in (hero.level + 1)..=next {
+                hero.pending.push(LevelUpOffer {
+                    level,
+                    options: levelup_options(&hero.name, hero.xp, level),
+                });
+            }
             hero.level = next;
-            hero.attack = hero.attack.saturating_add(gained);
-            hero.defense = hero.defense.saturating_add(gained);
             events.push(Event::HeroLeveledUp {
                 hero: hero.name.clone(),
                 level: next,

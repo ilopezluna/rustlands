@@ -1036,6 +1036,40 @@ async fn hero_mana_wire(w: &mut WSWorld, player: u8, mana: u16) {
 
 // --- M17-T1: primary stats on the wire ---
 
+#[then(regex = r#"player (\d+)'s hero has no pending level-up on the wire"#)]
+async fn hero_no_offer_wire(w: &mut WSWorld, player: u8) {
+    let v = w.last_view.as_ref().expect("no snapshot captured");
+    let hero = v
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .expect("the player has no hero");
+    assert!(
+        hero.pending.is_empty(),
+        "player {player} arrived with a level-up already waiting"
+    );
+}
+
+/// M17-T2: a pick with nothing waiting is REFUSED - an error reply carries no
+/// snapshot, so this step captures the reason instead of draining views.
+#[when(regex = r#"player (\d+) picks level-up option (\d+)"#)]
+async fn wire_pick_levelup(w: &mut WSWorld, player: u8, pick: u8) {
+    let party = party_of(player, &w.creator, &w.joiner);
+    party.send(&Payload::LevelUp { pick }).await;
+    w.last_error = None;
+    for _ in 0..4 {
+        match party.recv(Duration::from_secs(2)).await {
+            Some(Payload::Error { reason, .. }) => {
+                w.last_error = Some(reason);
+                return;
+            }
+            Some(_) => {}
+            None => break,
+        }
+    }
+}
+
 #[then(
     regex = r#"player (\d+)'s hero stands on (\d+) attack, (\d+) defense, (\d+) power and (\d+) knowledge"#
 )]

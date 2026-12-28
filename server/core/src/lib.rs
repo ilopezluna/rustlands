@@ -50,6 +50,10 @@ pub enum Payload {
     },
     /// Player intent: end the current turn.
     EndTurn,
+    /// M17-T2: answer a pending level-up with one of its two options.
+    LevelUp {
+        pick: u8,
+    },
     /// M2: the tactical battle for this match (None when no battle is running).
     BattleMove {
         dest: Hex,
