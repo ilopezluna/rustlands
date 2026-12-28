@@ -5,16 +5,16 @@ Feature: Hero spells on the battle board (M12-T1)
   Scenario: A level-1 burst takes 10 hit points off the target
     Given a battle with attacker stacks "10 riflemen" and defender stacks "10 raiders"
     And the raiders are placed at (1,5)
-    And the attacker hero level is 1
+    And the attacker hero casts with 1 power
     And the attacker has 10 mana
     When the attacker casts static_burst at (1,5)
     Then the raiders stand on 90 hp
     And the attacker has 5 mana left
 
-  Scenario: Spell power scales with the hero level
+  Scenario: Spell power scales with the hero's power
     Given a battle with attacker stacks "10 riflemen" and defender stacks "10 raiders"
     And the raiders are placed at (1,5)
-    And the attacker hero level is 3
+    And the attacker hero casts with 3 power
     And the attacker has 10 mana
     When the attacker casts static_burst at (1,5)
     Then the raiders stand on 80 hp
@@ -86,11 +86,11 @@ Feature: Hero spells on the battle board (M12-T1)
     When the defender side plays its turns
     Then the defender side wins the battle
 
-  Scenario: Mana refills with the new day and grows with the level
+  Scenario: Mana refills with the new day and grows with knowledge
     Given a 36x36 square-tile map
     Then player 1's hero mana reads 10
     When player 1's hero is spent down to 2 mana
     And both players end their turns
     Then player 1's hero mana reads 10
-    When player 1's hero reaches level 3
+    When player 1's hero reaches 3 knowledge
     Then player 1's hero mana max reads 30

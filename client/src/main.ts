@@ -46,6 +46,11 @@ type View = {
       pos: Pos;
       movement_points: number;
       level?: number;
+      // M17-T1: the four primary stats (attack · defense · power · knowledge).
+      attack?: number;
+      defense?: number;
+      power?: number;
+      knowledge?: number;
       army: { kind: string; count: number }[];
     } | null;
   }[];
@@ -339,12 +344,18 @@ function hudTopRender(): void {
     // A defeated hero must also clear the stale army chips.
     set("heroName", "no hero");
     set("mpChip", "—");
+    set("statChip", "—");
     row.replaceChildren();
     return;
   }
   set("heroName", `${hero.name} · L${hero.level ?? 1}`);
   // M13-T2: the day's movement points (HoMM3 scale, the slowest stack's pace).
   set("mpChip", `${hero.movement_points}`);
+  // M17-T1: the four primary stats, in HoMM3's own order.
+  set(
+    "statChip",
+    `A${hero.attack ?? 0} D${hero.defense ?? 0} P${hero.power ?? 0} K${hero.knowledge ?? 0}`,
+  );
   row.replaceChildren();
   for (const s of hero.army) {
     const chip = document.createElement("span");
@@ -1920,7 +1931,9 @@ function battlePanelsRender(): void {
     const name = el.querySelector(".pname") as HTMLElement;
     const army = el.querySelector(".parmy") as HTMLElement;
     const hero = player?.hero;
-    name.textContent = hero ? `${hero.name} · L${hero.level}` : "—";
+    name.textContent = hero
+      ? `${hero.name} · L${hero.level} · A${hero.attack ?? 0} D${hero.defense ?? 0} P${hero.power ?? 0}`
+      : "—";
     army.replaceChildren();
     if (!hero) continue;
     for (const s of hero.army) {

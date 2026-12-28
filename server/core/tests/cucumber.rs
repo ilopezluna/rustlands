@@ -974,18 +974,36 @@ async fn garrison_holds(w: &mut GameWorld, player: u8, count: u16) {
 
 // --- M5 hero progression ---
 
-#[given(regex = r#"the attacker hero level is (\d+)"#)]
-async fn attacker_hero_level(w: &mut GameWorld, level: u16) {
+#[given(regex = r#"the attacker hero stands on (\d+) attack, (\d+) defense and (\d+) power"#)]
+async fn attacker_hero_stats(w: &mut GameWorld, atk: u16, def: u16, power: u16) {
     w.battle
         .as_mut()
         .unwrap()
-        .set_hero_level(0, level)
+        .set_hero_stats(0, i32::from(atk), i32::from(def), i32::from(power))
         .expect("side 0 is a valid battle side");
 }
 
-#[when(regex = r#"the attacker's level is set on side (\d+)"#)]
-async fn set_level_on_side(w: &mut GameWorld, side: u8) {
-    w.battle_last = Some(w.battle.as_mut().unwrap().set_hero_level(side, 2));
+#[given(regex = r#"the defender hero stands on (\d+) attack, (\d+) defense and (\d+) power"#)]
+async fn defender_hero_stats(w: &mut GameWorld, atk: u16, def: u16, power: u16) {
+    w.battle
+        .as_mut()
+        .unwrap()
+        .set_hero_stats(1, i32::from(atk), i32::from(def), i32::from(power))
+        .expect("side 1 is a valid battle side");
+}
+
+#[given(regex = r#"the attacker hero casts with (\d+) power"#)]
+async fn attacker_hero_power(w: &mut GameWorld, power: u16) {
+    w.battle
+        .as_mut()
+        .unwrap()
+        .set_hero_stats(0, 0, 0, i32::from(power))
+        .expect("side 0 is a valid battle side");
+}
+
+#[when(regex = r#"the attacker's stats are set on side (\d+)"#)]
+async fn set_stats_on_side(w: &mut GameWorld, side: u8) {
+    w.battle_last = Some(w.battle.as_mut().unwrap().set_hero_stats(side, 2, 2, 2));
 }
 
 #[then(regex = r#"the ([^"]+?) stand on (\d+) hp"#)]
@@ -1016,6 +1034,76 @@ async fn hero_on_xp(w: &mut GameWorld, name: String, _player: u8, xp: u64) {
 async fn award_xp(w: &mut GameWorld, player: u8, pool: u64) {
     let game = w.game.as_mut().unwrap();
     w.last = Some(Ok(game.award_xp(player, pool)));
+}
+
+// --- M17-T1: primary stats ---
+
+#[given(regex = r#"hero "([^"]+?)" of player (\d+) stands on (\d+) knowledge"#)]
+async fn hero_knowledge(w: &mut GameWorld, name: String, _player: u8, knowledge: u8) {
+    let game = w.game.as_mut().unwrap();
+    let hero = game
+        .players
+        .iter_mut()
+        .find(|p| p.hero.as_ref().map(|h| h.name == name).unwrap_or(false))
+        .and_then(|p| p.hero.as_mut())
+        .expect("hero in the match");
+    hero.knowledge = knowledge;
+}
+
+#[given(regex = r#"hero "([^"]+?)" of player (\d+) has spent all its mana"#)]
+async fn hero_spends_all_mana(w: &mut GameWorld, name: String, _player: u8) {
+    let game = w.game.as_mut().unwrap();
+    let hero = game
+        .players
+        .iter_mut()
+        .find(|p| p.hero.as_ref().map(|h| h.name == name).unwrap_or(false))
+        .and_then(|p| p.hero.as_mut())
+        .expect("hero in the match");
+    hero.mana = 0;
+}
+
+#[then(regex = r#""([^"]+?)" has a spell-point cap of (\d+)"#)]
+async fn hero_mana_cap(w: &mut GameWorld, name: String, cap: u16) {
+    let game = w.game.as_ref().unwrap();
+    let hero = game
+        .players
+        .iter()
+        .filter_map(|p| p.hero.as_ref())
+        .find(|h| h.name == name)
+        .expect("hero in the match");
+    assert_eq!(
+        rustlands_core::game::mana_max(hero.knowledge),
+        cap,
+        "{name}'s spell-point cap"
+    );
+}
+
+#[then(regex = r#""([^"]+?)" stands on (\d+) mana"#)]
+async fn hero_mana_is(w: &mut GameWorld, name: String, mana: u16) {
+    let game = w.game.as_ref().unwrap();
+    let hero = game
+        .players
+        .iter()
+        .filter_map(|p| p.hero.as_ref())
+        .find(|h| h.name == name)
+        .expect("hero in the match");
+    assert_eq!(hero.mana, mana, "{name}'s spell points");
+}
+
+#[then(regex = r#""([^"]+?)" stands on (\d+) attack and (\d+) defense"#)]
+async fn hero_stats_are(w: &mut GameWorld, name: String, atk: u8, def: u8) {
+    let game = w.game.as_ref().unwrap();
+    let hero = game
+        .players
+        .iter()
+        .filter_map(|p| p.hero.as_ref())
+        .find(|h| h.name == name)
+        .expect("hero in the match");
+    assert_eq!(
+        (hero.attack, hero.defense),
+        (atk, def),
+        "{name}'s primary stats"
+    );
 }
 
 #[then(regex = r#""([^"]+?)" reads level (\d+) on (\d+) XP"#)]
@@ -1099,12 +1187,12 @@ async fn view_terrain_counts(w: &mut GameWorld, rough: usize, blocked: usize) {
 // --- T43 exact rejects ---
 
 #[then(
-    regex = r#"the (move|walk|shoot|strike|build|recruit|empower|transfer|cast|hire) is rejected with ([A-Za-z]+)"#
+    regex = r#"the (move|walk|shoot|strike|build|recruit|empower|transfer|cast|hire|stat seeding) is rejected with ([A-Za-z]+)"#
 )]
 async fn exact_reject(w: &mut GameWorld, action: String, want: String) {
     let got = match action.as_str() {
         "move" => format!("{:?}", w.last.as_ref().unwrap().as_ref().unwrap_err()),
-        "walk" | "shoot" | "strike" | "empower" | "cast" => {
+        "walk" | "shoot" | "strike" | "empower" | "cast" | "stat seeding" => {
             format!(
                 "{:?}",
                 w.battle_last.as_ref().unwrap().as_ref().unwrap_err()
@@ -1261,7 +1349,7 @@ async fn hero_mana_max(w: &mut GameWorld, player: u8, max: u16) {
         .as_ref()
         .unwrap();
     assert_eq!(
-        rustlands_core::game::mana_max(hero.level),
+        rustlands_core::game::mana_max(hero.knowledge),
         max,
         "hero mana max"
     );
@@ -1272,8 +1360,8 @@ async fn hero_spent_mana(w: &mut GameWorld, player: u8, mana: u16) {
     w.game.as_mut().unwrap().set_mana(player, mana);
 }
 
-#[when(regex = r#"player (\d+)'s hero reaches level (\d+)"#)]
-async fn hero_reaches_level(w: &mut GameWorld, player: u8, level: u16) {
+#[when(regex = r#"player (\d+)'s hero reaches (\d+) knowledge"#)]
+async fn hero_reaches_knowledge(w: &mut GameWorld, player: u8, knowledge: u8) {
     let game = w.game.as_mut().unwrap();
     game.players
         .iter_mut()
@@ -1282,7 +1370,7 @@ async fn hero_reaches_level(w: &mut GameWorld, player: u8, level: u16) {
         .hero
         .as_mut()
         .unwrap()
-        .level = level;
+        .knowledge = knowledge;
 }
 
 // --- M13-T3 fog of war ---

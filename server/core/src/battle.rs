@@ -188,8 +188,10 @@ pub struct Battle {
     pub queue: Vec<usize>,
     pub round: u32,
     pub winner: Option<u8>, // side
-    /// (attack, defense) bonus per side from a participating hero's level.
+    /// (attack, defense) bonus per side from a participating hero's stats.
     pub hero_stats: [(i32, i32); 2],
+    /// M17-T1: the hero's POWER per side - what scales a spell's damage.
+    pub hero_power: [i32; 2],
     /// M12: spell points per side, and their cap (from the hero's level),
     /// mirrored from the hero by the transport.
     pub mana: [u16; 2],
@@ -241,20 +243,28 @@ impl Battle {
             round: 1,
             winner: None,
             hero_stats: [(0, 0), (0, 0)],
+            hero_power: [0, 0],
             mana: [0, 0],
             mana_max: [0, 0],
             casts: [false, false],
         }
     }
 
-    /// Applies a side's hero level: +1/+1 per level past 1 (issue #38).
+    /// Applies a side's hero primary stats (M17-T1): attack and defense ride the
+    /// same channel the damage paths already read, power is kept for spells.
     /// Sides are battle positions 0/1, never player ids.
-    pub fn set_hero_level(&mut self, side: u8, level: u16) -> Result<(), BattleReject> {
+    pub fn set_hero_stats(
+        &mut self,
+        side: u8,
+        attack: i32,
+        defense: i32,
+        power: i32,
+    ) -> Result<(), BattleReject> {
         if side > 1 {
             return Err(BattleReject::InvalidSide);
         }
-        let bonus = i32::from(level.min(30).saturating_sub(1));
-        self.hero_stats[side as usize] = (bonus, bonus);
+        self.hero_stats[side as usize] = (attack, defense);
+        self.hero_power[side as usize] = power;
         Ok(())
     }
 
@@ -325,7 +335,8 @@ impl Battle {
             return Err(BattleReject::NotFriendly);
         }
         if spell == "static_burst" {
-            let hp = 10 + 5 * self.hero_stats[s].0.max(0) as u64;
+            // M17-T1: the burst is powered by the hero's POWER, not its attack.
+            let hp = 10 + 5 * self.hero_power[s].max(1).saturating_sub(1) as u64;
             let defender = &mut self.stacks[d_idx];
             defender.pool -= defender.pool.min(hp);
             defender.count = defender.pool.div_ceil(defender.unit.hp as u64) as u16;

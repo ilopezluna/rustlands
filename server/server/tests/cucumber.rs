@@ -1034,6 +1034,38 @@ async fn hero_mana_wire(w: &mut WSWorld, player: u8, mana: u16) {
     assert_eq!(hero.mana, mana, "the hero's spell points after the battle");
 }
 
+// --- M17-T1: primary stats on the wire ---
+
+#[then(
+    regex = r#"player (\d+)'s hero stands on (\d+) attack, (\d+) defense, (\d+) power and (\d+) knowledge"#
+)]
+async fn hero_stats_wire(w: &mut WSWorld, player: u8, atk: u8, def: u8, power: u8, knowledge: u8) {
+    let v = w.last_view.as_ref().expect("no snapshot captured");
+    let hero = v
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .expect("the player has no hero");
+    assert_eq!(
+        (hero.attack, hero.defense, hero.power, hero.knowledge),
+        (atk, def, power, knowledge),
+        "the hero's primary stats on the snapshot"
+    );
+}
+
+#[then(regex = r#"player (\d+)'s hero has a spell-point cap of (\d+)"#)]
+async fn hero_mana_cap_wire(w: &mut WSWorld, player: u8, cap: u16) {
+    let v = w.last_view.as_ref().expect("no snapshot captured");
+    let hero = v
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .expect("the player has no hero");
+    assert_eq!(hero.mana_max, cap, "the hero's spell-point cap");
+}
+
 async fn drain_battle_snapshots(w: &mut WSWorld, player: u8) {
     let party = party_of(player, &w.creator, &w.joiner);
     let mut views = vec![];
