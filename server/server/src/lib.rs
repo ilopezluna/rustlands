@@ -642,16 +642,18 @@ fn build_battle(
             .map(|h| h.army.iter().map(|s| (s.count, s.unit)).collect())
             .unwrap_or_default()
     };
-    let hero_level_of = |pid: u8| -> u16 {
+    // M17-T1: a hero's primary stats ride into the battle; a neutral has none
+    // (0/0/1 - plain coefficients and the base spell).
+    let hero_stats_of = |pid: u8| -> (i32, i32, i32) {
         lm.game
             .players
             .iter()
             .find(|p| p.id == pid)
             .and_then(|p| p.hero.as_ref())
-            .map(|h| h.level)
-            .unwrap_or(1)
+            .map(|h| h.battle_stats())
+            .unwrap_or((0, 0, 1))
     };
-    let attacker_level = hero_level_of(attacker_player);
+    let (attacker_atk, attacker_def, attacker_power) = hero_stats_of(attacker_player);
     let attacker = army_of(attacker_player);
     let mut state = match kind {
         EncounterKind::NeutralStack => {
@@ -719,25 +721,25 @@ fn build_battle(
             }
         }
     };
-    // A hero's level empowers its side (issue #38); neutrals stay plain.
+    // A hero's stats empower its side (M17-T1); neutrals stay plain.
     state
         .battle
-        .set_hero_level(0, attacker_level)
+        .set_hero_stats(0, attacker_atk, attacker_def, attacker_power)
         .expect("side 0 is a valid battle side");
     if let Some(d) = state.defender_player {
         // A town has no hero on its walls: the garrison fights at its base
-        // stats plus whatever the fortifications add, never a hero's level
+        // stats plus whatever the fortifications add, never a hero's numbers
         // (M15-T2).
-        let level = match state.encounter {
-            Encounter::Town { .. } => 1,
-            _ => hero_level_of(d),
+        let (atk, def, power) = match state.encounter {
+            Encounter::Town { .. } => (0, 0, 1),
+            _ => hero_stats_of(d),
         };
         state
             .battle
-            .set_hero_level(1, level)
+            .set_hero_stats(1, atk, def, power)
             .expect("side 1 is a valid battle side");
     }
-    // M15-T2: the walls stiffen the garrison, on top of the level channel.
+    // M15-T2: the walls stiffen the garrison, on top of the stats channel.
     if let Encounter::Town { pos } = state.encounter {
         if let Some(t) = lm.game.towns.iter().find(|t| t.pos == pos) {
             let _ = state
@@ -752,7 +754,7 @@ fn build_battle(
             .iter()
             .find(|p| p.id == pid)
             .and_then(|p| p.hero.as_ref())
-            .map(|h| (h.mana, rustlands_core::game::mana_max(h.level)))
+            .map(|h| (h.mana, rustlands_core::game::mana_max(h.knowledge)))
             .unwrap_or((0, 0))
     };
     let (mana0, max0) = mana_of(attacker_player);

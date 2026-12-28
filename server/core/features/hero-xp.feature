@@ -21,5 +21,5 @@ Feature: Heroes earn XP and level up
   Scenario: A side beyond 0/1 is not a battle side
     Given a battle with attacker stacks "20 riflemen" and defender stacks "10 raiders"
     And the raiders are placed at (1,5)
-    When the attacker's level is set on side 2
-    Then the empower is rejected with InvalidSide
+    When the attacker's stats are set on side 2
+    Then the stat seeding is rejected with InvalidSide

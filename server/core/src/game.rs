@@ -144,12 +144,21 @@ pub struct Hero {
     pub pos: Pos,
     pub movement_points: u16,
     pub army: Vec<HeroStack>,
-    /// M12: spell points. Refilled to `mana_max(level)` at the day rollover.
+    /// M12: spell points. Refilled to `mana_max(knowledge)` at the day rollover.
     pub mana: u16,
     /// Battle wins: +1 XP per 10 hit points the loser deployed (issue #38).
     pub xp: u64,
-    /// 1, +1 per threshold crossed; each level grants +1/+1 to the hero's stacks.
+    /// 1, +1 per threshold crossed. Levels no longer hand out a flat bonus:
+    /// they raise the primary stats below (M17-T1).
     pub level: u16,
+    /// M17-T1: HoMM3's four primary stats. Attack and defense add to every
+    /// friendly stack on the battle board, power scales the hero's spell damage
+    /// and knowledge caps its spell points. Seeded at 0/0/1/1: a hero at level 1
+    /// must leave the unit's own coefficients untouched (the M2 pins).
+    pub attack: u8,
+    pub defense: u8,
+    pub power: u8,
+    pub knowledge: u8,
 }
 
 impl Hero {
@@ -160,6 +169,40 @@ impl Hero {
             .map(|s| s.unit.speed)
             .min()
             .map_or(2000, movement_allowance)
+    }
+
+    /// M17-T1: the (attack, defense, power) a battle seeds for this hero's side.
+    pub fn battle_stats(&self) -> (i32, i32, i32) {
+        (
+            i32::from(self.attack),
+            i32::from(self.defense),
+            i32::from(self.power),
+        )
+    }
+
+    /// The faction's starting profile: one stack of riflemen, the primary stats
+    /// 0/0/1/1 and a full mana pool. ONE place builds a hero, so a new field
+    /// cannot be missed by the spawn or by a hire (M17-T1).
+    pub fn new(name: &str, owner: u8, pos: Pos) -> Self {
+        let mut hero = Hero {
+            name: name.to_string(),
+            owner,
+            pos,
+            movement_points: 0,
+            army: vec![HeroStack {
+                unit: RIFLEMAN,
+                count: 10,
+            }],
+            mana: mana_max(1),
+            xp: 0,
+            level: 1,
+            attack: 0,
+            defense: 0,
+            power: 1,
+            knowledge: 1,
+        };
+        hero.movement_points = hero.daily_allowance();
+        hero
     }
 }
 
@@ -266,9 +309,10 @@ pub fn unit_tier(kind: &str) -> Option<UnitTier> {
     })
 }
 
-/// M12: a hero's spell-point cap grows with its level (10 per level).
-pub fn mana_max(level: u16) -> u16 {
-    10u16.saturating_mul(level.max(1))
+/// M17-T1: a hero's spell-point cap follows its KNOWLEDGE stat (10 per point),
+/// replacing the level-driven cap of M12.
+pub fn mana_max(knowledge: u8) -> u16 {
+    10u16.saturating_mul(u16::from(knowledge.max(1)))
 }
 
 /// The names a hired hero can take, in order; the first one nobody fields wins.
@@ -631,11 +675,20 @@ pub struct HeroView {
     /// Battle-won experience (1 per 10 loser pool) and the current level.
     pub level: u16,
     pub xp: u64,
-    /// M12: spell points left and their cap for this level.
+    /// M12: spell points left and their cap for this knowledge.
     #[serde(default)]
     pub mana: u16,
     #[serde(default)]
     pub mana_max: u16,
+    /// M17-T1: the four primary stats. Defaults keep older payloads readable.
+    #[serde(default)]
+    pub attack: u8,
+    #[serde(default)]
+    pub defense: u8,
+    #[serde(default)]
+    pub power: u8,
+    #[serde(default)]
+    pub knowledge: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -697,24 +750,7 @@ impl Match {
     /// Two-player start: "Ash" (player 1) top-left, "Bolt" (player 2) bottom-right,
     /// fresh daily movement points, no piles or neutrals. Tests place extras explicitly.
     pub fn new_two_players() -> Self {
-        let hero = |name: &str, owner: u8, pos: Pos| {
-            let mut hero = Hero {
-                name: name.to_string(),
-                owner,
-                pos,
-                // Filled from the seed army below: the slowest stack sets the pace.
-                movement_points: 0,
-                army: vec![crate::game::HeroStack {
-                    unit: RIFLEMAN,
-                    count: 10,
-                }],
-                mana: mana_max(1),
-                xp: 0,
-                level: 1,
-            };
-            hero.movement_points = hero.daily_allowance();
-            hero
-        };
+        let hero = Hero::new;
         let mut game = Self {
             players: vec![
                 Player {
@@ -1046,7 +1082,11 @@ impl Match {
                             level: h.level,
                             xp: h.xp,
                             mana: h.mana,
-                            mana_max: mana_max(h.level),
+                            mana_max: mana_max(h.knowledge),
+                            attack: h.attack,
+                            defense: h.defense,
+                            power: h.power,
+                            knowledge: h.knowledge,
                             army: h
                                 .army
                                 .iter()
@@ -1304,7 +1344,7 @@ impl Match {
             for p in &mut self.players {
                 if let Some(h) = &mut p.hero {
                     h.movement_points = h.daily_allowance();
-                    h.mana = mana_max(h.level); // M12: spell points refill daily
+                    h.mana = mana_max(h.knowledge); // M17-T1: the knowledge cap
                 }
             }
             // M3: town income lands with the day cycle (issue #18).
@@ -1375,7 +1415,7 @@ impl Match {
     pub fn set_mana(&mut self, player_id: u8, mana: u16) {
         if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
             if let Some(h) = p.hero.as_mut() {
-                h.mana = mana.min(mana_max(h.level));
+                h.mana = mana.min(mana_max(h.knowledge));
             }
         }
     }
@@ -1713,7 +1753,12 @@ impl Match {
         hero.xp += dead_pool / 10;
         let next = level_for_xp(hero.xp);
         if next > hero.level {
+            // M17-T1: each threshold crossed raises attack and defense by one.
+            // M17-T2 turns this automatic grant into the player's choice.
+            let gained = u8::try_from(next - hero.level).unwrap_or(u8::MAX);
             hero.level = next;
+            hero.attack = hero.attack.saturating_add(gained);
+            hero.defense = hero.defense.saturating_add(gained);
             events.push(Event::HeroLeveledUp {
                 hero: hero.name.clone(),
                 level: next,
@@ -1781,20 +1826,7 @@ impl Match {
             return Err(Reject::NotEnoughResources);
         }
         Self::pay(player, &cost);
-        let mut hero = Hero {
-            name: name.clone(),
-            owner: player_id,
-            pos,
-            army: vec![HeroStack {
-                unit: RIFLEMAN,
-                count: 10,
-            }],
-            movement_points: 0,
-            level: 1,
-            xp: 0,
-            mana: mana_max(1),
-        };
-        hero.movement_points = hero.daily_allowance();
+        let hero = Hero::new(&name, player_id, pos);
         player.hero = Some(hero);
         Ok(vec![Event::HeroHired {
             player: player_id,

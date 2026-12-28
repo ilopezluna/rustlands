@@ -26,7 +26,7 @@ Feature: Hero stats empower their stacks
     And the raiders are placed at (1,5)
     And the defender hero stands on 0 attack, 2 defense and 1 power
     When the riflemen strike at (1,5)
-    Then the raiders stand on 61 hp
+    Then the raiders stand on 62 hp
 
   Scenario: Leveling up raises attack and defense by one each
     Given a 36x36 square-tile map

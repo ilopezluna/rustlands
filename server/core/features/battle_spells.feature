@@ -86,11 +86,11 @@ Feature: Hero spells on the battle board (M12-T1)
     When the defender side plays its turns
     Then the defender side wins the battle
 
-  Scenario: Mana refills with the new day and grows with the level
+  Scenario: Mana refills with the new day and grows with knowledge
     Given a 36x36 square-tile map
     Then player 1's hero mana reads 10
     When player 1's hero is spent down to 2 mana
     And both players end their turns
     Then player 1's hero mana reads 10
-    When player 1's hero reaches level 3
+    When player 1's hero reaches 3 knowledge
     Then player 1's hero mana max reads 30

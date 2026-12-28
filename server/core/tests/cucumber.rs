@@ -1349,7 +1349,7 @@ async fn hero_mana_max(w: &mut GameWorld, player: u8, max: u16) {
         .as_ref()
         .unwrap();
     assert_eq!(
-        rustlands_core::game::mana_max(hero.level),
+        rustlands_core::game::mana_max(hero.knowledge),
         max,
         "hero mana max"
     );
@@ -1360,8 +1360,8 @@ async fn hero_spent_mana(w: &mut GameWorld, player: u8, mana: u16) {
     w.game.as_mut().unwrap().set_mana(player, mana);
 }
 
-#[when(regex = r#"player (\d+)'s hero reaches level (\d+)"#)]
-async fn hero_reaches_level(w: &mut GameWorld, player: u8, level: u16) {
+#[when(regex = r#"player (\d+)'s hero reaches (\d+) knowledge"#)]
+async fn hero_reaches_knowledge(w: &mut GameWorld, player: u8, knowledge: u8) {
     let game = w.game.as_mut().unwrap();
     game.players
         .iter_mut()
@@ -1370,7 +1370,7 @@ async fn hero_reaches_level(w: &mut GameWorld, player: u8, level: u16) {
         .hero
         .as_mut()
         .unwrap()
-        .level = level;
+        .knowledge = knowledge;
 }
 
 // --- M13-T3 fog of war ---
