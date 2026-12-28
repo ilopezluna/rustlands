@@ -1119,6 +1119,23 @@ fn stat_named(name: &str) -> rustlands_core::game::Stat {
     }
 }
 
+fn offer_stat(name: &str) -> rustlands_core::game::Offer {
+    rustlands_core::game::Offer::Stat {
+        stat: stat_named(name),
+    }
+}
+
+fn skill_named(name: &str) -> rustlands_core::game::SkillKind {
+    use rustlands_core::game::SkillKind;
+    match name {
+        "logistics" => SkillKind::Logistics,
+        "pathfinding" => SkillKind::Pathfinding,
+        "scouting" => SkillKind::Scouting,
+        "mysticism" => SkillKind::Mysticism,
+        other => panic!("no such skill {other}"),
+    }
+}
+
 fn hero_named<'a>(
     game: &'a rustlands_core::game::Match,
     name: &str,
@@ -1131,7 +1148,7 @@ fn hero_named<'a>(
 }
 
 #[given(
-    regex = r#"hero "([^"]+?)" of player (\d+) has a pending level-up offering (\w+) and (\w+)"#
+    regex = r#"hero "([^"]+?)" of player (\d+) has a pending level-up offering (\w+) and (\w+)$"#
 )]
 async fn hero_pending_offer(w: &mut GameWorld, name: String, _player: u8, a: String, b: String) {
     let game = w.game.as_mut().unwrap();
@@ -1143,7 +1160,38 @@ async fn hero_pending_offer(w: &mut GameWorld, name: String, _player: u8, a: Str
         .expect("hero in the match");
     hero.pending.push(rustlands_core::game::LevelUpOffer {
         level: hero.level + 1,
-        options: [stat_named(&a), stat_named(&b)],
+        options: [offer_stat(&a), offer_stat(&b)],
+    });
+}
+
+/// M17-T3: an offer whose second option is a skill rank.
+#[given(
+    regex = r#"hero "([^"]+?)" of player (\d+) has a pending level-up offering (\w+) and the skill (\w+) at rank (\d+)$"#
+)]
+async fn hero_pending_skill_offer(
+    w: &mut GameWorld,
+    name: String,
+    _player: u8,
+    a: String,
+    skill: String,
+    rank: u8,
+) {
+    let game = w.game.as_mut().unwrap();
+    let hero = game
+        .players
+        .iter_mut()
+        .find(|p| p.hero.as_ref().map(|h| h.name == name).unwrap_or(false))
+        .and_then(|p| p.hero.as_mut())
+        .expect("hero in the match");
+    hero.pending.push(rustlands_core::game::LevelUpOffer {
+        level: hero.level + 1,
+        options: [
+            offer_stat(&a),
+            rustlands_core::game::Offer::Skill {
+                skill: skill_named(&skill),
+                rank,
+            },
+        ],
     });
 }
 
@@ -1170,8 +1218,47 @@ async fn hero_offer_reads(w: &mut GameWorld, name: String, a: String, b: String)
     let offer = hero.pending.first().expect("a pending offer");
     assert_eq!(
         [offer.options[0], offer.options[1]],
-        [stat_named(&a), stat_named(&b)],
+        [offer_stat(&a), offer_stat(&b)],
         "{name}'s offered pair"
+    );
+}
+
+/// M17-T3: the skill half of the pool — one level-up in three offers one.
+#[then(regex = r#""([^"]+?)"'s pending options read "([^"]+)" and the skill (\w+) at rank (\d+)"#)]
+async fn hero_offer_reads_skill(
+    w: &mut GameWorld,
+    name: String,
+    a: String,
+    skill: String,
+    rank: u8,
+) {
+    let hero = hero_named(w.game.as_ref().unwrap(), &name);
+    let offer = hero.pending.first().expect("a pending offer");
+    assert_eq!(
+        [offer.options[0], offer.options[1]],
+        [
+            offer_stat(&a),
+            rustlands_core::game::Offer::Skill {
+                skill: skill_named(&skill),
+                rank,
+            }
+        ],
+        "{name}'s offered pair"
+    );
+}
+
+/// M17-T3: every skill maxed leaves the pool with stats alone.
+#[then(regex = r#""([^"]+?)"'s pending options are both stats"#)]
+async fn hero_offer_both_stats(w: &mut GameWorld, name: String) {
+    let hero = hero_named(w.game.as_ref().unwrap(), &name);
+    let offer = hero.pending.first().expect("a pending offer");
+    assert!(
+        offer
+            .options
+            .iter()
+            .all(|o| matches!(o, rustlands_core::game::Offer::Stat { .. })),
+        "{name} was offered a skill it has maxed out: {:?}",
+        offer.options
     );
 }
 
@@ -1199,11 +1286,11 @@ async fn levelup_event(w: &mut GameWorld, stat: String) {
         .expect("a resolved intent")
         .as_ref()
         .expect("the pick must succeed");
-    let want = stat_named(&stat);
+    let want = offer_stat(&stat);
     let granted = events.iter().any(|e| {
         matches!(
             e,
-            rustlands_core::game::Event::LevelUpChosen { stat, .. } if *stat == want
+            rustlands_core::game::Event::LevelUpChosen { offer, .. } if *offer == want
         )
     });
     assert!(granted, "no LevelUpChosen event granted {stat}");
@@ -1229,6 +1316,47 @@ async fn level_up_event(w: &mut GameWorld, name: String, level: u16) {
         e,
         Event::HeroLeveledUp { hero, level: lvl } if hero == &name && *lvl == level
     )));
+}
+
+// --- M17-T3: secondary skills ---
+
+#[given(regex = r#"hero "([^"]+?)" of player (\d+) has (\w+) rank (\d+)"#)]
+async fn hero_skill_rank(w: &mut GameWorld, name: String, _player: u8, skill: String, rank: u8) {
+    let game = w.game.as_mut().unwrap();
+    let hero = game
+        .players
+        .iter_mut()
+        .find(|p| p.hero.as_ref().map(|h| h.name == name).unwrap_or(false))
+        .and_then(|p| p.hero.as_mut())
+        .expect("hero in the match");
+    let kind = skill_named(&skill);
+    hero.skills.retain(|s| s.kind != kind);
+    hero.skills.push(rustlands_core::game::Skill { kind, rank });
+}
+
+#[given(regex = r#"hero "([^"]+?)" of player (\d+) has every skill at rank (\d+)"#)]
+async fn hero_all_skills(w: &mut GameWorld, name: String, _player: u8, rank: u8) {
+    let game = w.game.as_mut().unwrap();
+    let hero = game
+        .players
+        .iter_mut()
+        .find(|p| p.hero.as_ref().map(|h| h.name == name).unwrap_or(false))
+        .and_then(|p| p.hero.as_mut())
+        .expect("hero in the match");
+    hero.skills = rustlands_core::game::ALL_SKILLS
+        .iter()
+        .map(|kind| rustlands_core::game::Skill { kind: *kind, rank })
+        .collect();
+}
+
+#[then(regex = r#""([^"]+?)" has (\w+) at rank (\d+)"#)]
+async fn hero_skill_is(w: &mut GameWorld, name: String, skill: String, rank: u8) {
+    let hero = hero_named(w.game.as_ref().unwrap(), &name);
+    assert_eq!(
+        hero.skill_rank(skill_named(&skill)),
+        rank,
+        "{name}'s {skill} rank"
+    );
 }
 
 // --- M5 terrain ---

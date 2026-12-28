@@ -63,9 +63,12 @@ fn next_intent(m: &Match, player: u8) -> Option<Intent> {
         .and_then(|p| p.hero.as_ref())
         .and_then(|h| h.pending.first())
     {
-        let pick = if offer.options[0] == crate::game::Stat::Attack {
+        let attack = crate::game::Offer::Stat {
+            stat: crate::game::Stat::Attack,
+        };
+        let pick = if offer.options[0] == attack {
             0
-        } else if offer.options[1] == crate::game::Stat::Attack {
+        } else if offer.options[1] == attack {
             1
         } else {
             0
@@ -73,7 +76,10 @@ fn next_intent(m: &Match, player: u8) -> Option<Intent> {
         return Some(Intent::ChooseLevelUp { pick });
     }
     let (name, from, mp) = bot_hero(m, player)?;
-    let cost_of = |p: Pos| m.step_cost(p);
+    let pathfinding = m
+        .hero(&name)
+        .skill_rank(crate::game::SkillKind::Pathfinding);
+    let cost_of = |p: Pos| m.step_cost(p, pathfinding);
     let blocked = blocked_for(m, player, from);
 
     let mut candidates: Vec<((usize, u8, u8), Pos)> = vec![];

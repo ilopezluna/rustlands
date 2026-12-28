@@ -59,3 +59,24 @@ Feature: A level-up offers two stats and waits for the pick (M17-T2)
     When the bot plays player 2's turn
     Then "Bolt" has no pending level-up
     And "Bolt" stands on 1 attack and 0 defense
+
+  Scenario: A skill joins the offer once the draw asks for one
+    Given a 36x36 square-tile map
+    Given hero "Ash" of player 1 is on 65 XP
+    When the aftermath awards player 1's hero for 100 dead hit points
+    Then "Ash"'s pending options read "power" and the skill pathfinding at rank 1
+
+  Scenario: Picking a skill raises its rank and leaves the stats alone
+    Given a 36x36 square-tile map
+    Given hero "Ash" of player 1 has logistics rank 1
+    Given hero "Ash" of player 1 has a pending level-up offering attack and the skill logistics at rank 2
+    When player 1 picks option 1
+    Then "Ash" has logistics at rank 2
+    And "Ash" still stands on 0 attack and 0 defense
+
+  Scenario: A maxed skill never comes back into the pool
+    Given a 36x36 square-tile map
+    Given hero "Ash" of player 1 has every skill at rank 3
+    Given hero "Ash" of player 1 is on 65 XP
+    When the aftermath awards player 1's hero for 100 dead hit points
+    Then "Ash"'s pending options are both stats

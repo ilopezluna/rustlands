@@ -23,6 +23,10 @@ const COL = { grid: 0x232323, p1: 0xf5b942, p2: 0x6ec7f5, pile: 0x6ee7a8, stack:
 type Pos = { x: number; y: number };
 type Hex = { col: number; row: number };
 
+// M17-T2/T3: one level-up option — a primary stat or a skill rank, tagged the
+// way the core's `Offer` serializes.
+type Offer = { kind: "stat"; stat: string } | { kind: "skill"; skill: string; rank: number };
+
 type View = {
   match_id: string;
   you: number;
@@ -52,7 +56,9 @@ type View = {
       power?: number;
       knowledge?: number;
       // M17-T2: levels waiting for this seat's pick (owner-only on the wire).
-      pending?: { level: number; options: string[] }[];
+      pending?: { level: number; options: Offer[] }[];
+      // M17-T3: learned secondary skills (owner-only, like the offer).
+      skills?: { kind: string; rank: number }[];
       army: { kind: string; count: number }[];
     } | null;
   }[];
@@ -184,6 +190,26 @@ function send(payload: Record<string, unknown>): void {
   state.ws?.send(JSON.stringify({ protocol: 1, ...payload }));
 }
 
+/// M17-T3: the four skills as the panel and the pick show them, with the rank
+/// as pips (filled to the rank, hollow to three).
+const SKILL_LABEL: Record<string, string> = {
+  logistics: "log",
+  pathfinding: "path",
+  scouting: "scout",
+  mysticism: "myst",
+};
+
+function pips(rank: number): string {
+  return "●".repeat(Math.max(0, Math.min(3, rank))) + "○".repeat(Math.max(0, 3 - rank));
+}
+
+function offerLabel(offer: Offer | undefined): string {
+  if (!offer) return "?";
+  return offer.kind === "skill"
+    ? `${SKILL_LABEL[offer.skill] ?? offer.skill} ${pips(offer.rank)}`
+    : offer.stat;
+}
+
 /// M17-T2: the level-up pick. A DOM overlay over the 576 px canvas (the canvas
 /// hit test would fight a Phaser modal), keys 1/2 or a click. The server owns
 /// the pair; the client only renders it and answers with the index.
@@ -204,7 +230,7 @@ function renderLevelUp(): void {
   for (let i = 0; i < 2; i++) {
     const b = document.getElementById(`levelup${i}`);
     if (!b) continue;
-    b.textContent = `${i + 1} · ${offer.options[i] ?? "?"}`;
+    b.textContent = `${i + 1} · ${offerLabel(offer.options[i])}`;
     b.onclick = () => {
       send({ type: "levelup", pick: i });
       box.style.display = "none";
@@ -384,6 +410,7 @@ function hudTopRender(): void {
     set("heroName", "no hero");
     set("mpChip", "—");
     set("statChip", "—");
+    set("skillChip", "");
     renderLevelUp();
     row.replaceChildren();
     return;
@@ -396,6 +423,15 @@ function hudTopRender(): void {
     "statChip",
     `A${hero.attack ?? 0} D${hero.defense ?? 0} P${hero.power ?? 0} K${hero.knowledge ?? 0}`,
   );
+  // M17-T3: learned skills with rank pips, hidden while the hero has none.
+  const skills = hero.skills ?? [];
+  const skillChip = document.getElementById("skillChip");
+  if (skillChip) {
+    skillChip.textContent = skills
+      .map((s) => `${SKILL_LABEL[s.kind] ?? s.kind} ${pips(s.rank)}`)
+      .join("  ");
+    skillChip.style.display = skills.length ? "" : "none";
+  }
   renderLevelUp();
   row.replaceChildren();
   for (const s of hero.army) {
@@ -1298,11 +1334,18 @@ function battleClick(b: BattleView, wx: number, wy: number): void {
 function fogTier(v: View, x: number, y: number): 0 | 1 | 2 {
   if (v.seen && v.seen[x * MAP + y] !== "1") return 0;
   const me = v.players.find((p) => p.id === v.you);
-  const centres: Pos[] = [];
-  if (me?.hero) centres.push(me.hero.pos);
+  // M17-T3: scouting widens the HERO's ring, exactly like the core's `seen`
+  // writer; the town keeps its own five tiles.
+  const centres: { pos: Pos; reach: number }[] = [];
+  if (me?.hero) {
+    const rank = me.hero.skills?.find((s) => s.kind === "scouting")?.rank ?? 0;
+    centres.push({ pos: me.hero.pos, reach: HERO_SIGHT + rank });
+  }
   const town = v.towns.find((t) => t.owner === v.you);
-  if (town) centres.push(town.pos);
-  const near = centres.some((c) => Math.max(Math.abs(c.x - x), Math.abs(c.y - y)) <= HERO_SIGHT);
+  if (town) centres.push({ pos: town.pos, reach: HERO_SIGHT });
+  const near = centres.some(
+    (c) => Math.max(Math.abs(c.pos.x - x), Math.abs(c.pos.y - y)) <= c.reach,
+  );
   return near ? 2 : 1;
 }
 
@@ -1446,14 +1489,17 @@ function drawMap(): void {
 
 // ---- steering arrow (M6-T4) ----
 // Advisory weighted route on the snapshot terrain: same point costs as the
-// core (clear 100, rough 125, road 75, a diagonal 141%, no corner cutting), so
-// the arrow's reachability is truthful. Never authoritative; in a tie it may
-// draw a different but equally cheap route.
+// core (clear 100, rough 125 - or 115/110/105 with pathfinding - road 75, a
+// diagonal 141%, no corner cutting), so the arrow's reachability is truthful.
+// Never authoritative; in a tie it may draw a different but equally cheap route.
 const STEP_COST: Record<string, number> = { "=": 125, r: 75 };
+// M17-T3: the core's PATHFINDING_ROUGH, mirrored (index = rank - 1).
+const PATHFINDING_ROUGH = [115, 110, 105];
 
 function hoverPath(v: View, goal: { x: number; y: number }): { path: Pos[]; cost: number } | null {
   const hero = v.players.find((p) => p.id === v.you)?.hero;
   if (!hero) return null;
+  const pathfinding = hero.skills?.find((s) => s.kind === "pathfinding")?.rank ?? 0;
   const terrain = v.terrain ?? "";
   const occupied = (x: number, y: number): boolean =>
     v.neutrals.some((n) => n.pos.x === x && n.pos.y === y) ||
@@ -1463,7 +1509,13 @@ function hoverPath(v: View, goal: { x: number; y: number }): { path: Pos[]; cost
     v.towns.some((t) => t.owner !== v.you && t.pos.x === x && t.pos.y === y);
   const passable = (x: number, y: number, isGoal: boolean): boolean =>
     terrain[x * MAP + y] !== "x" && !enemyTown(x, y) && (!occupied(x, y) || isGoal);
-  const price = (x: number, y: number): number => STEP_COST[terrain[x * MAP + y] ?? "."] ?? 100;
+  const price = (x: number, y: number): number => {
+    const mark = terrain[x * MAP + y] ?? ".";
+    if (mark === "=" && pathfinding > 0) {
+      return PATHFINDING_ROUGH[Math.min(pathfinding, 3) - 1];
+    }
+    return STEP_COST[mark] ?? 100;
+  };
   const key = (p: { x: number; y: number }): string => `${p.x},${p.y}`;
   const start = { x: hero.pos.x, y: hero.pos.y };
   const goalKey = key(goal);
