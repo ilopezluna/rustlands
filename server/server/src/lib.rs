@@ -19,7 +19,7 @@ use axum::{
 use futures_util::{SinkExt, StreamExt};
 use rustlands_core::{
     battle,
-    game::{EncounterKind, Event, Intent, Match, Pos},
+    game::{EncounterKind, Event, Intent, Match, Pos, SkillKind},
     Envelope, Payload,
 };
 use tokio::sync::mpsc;
@@ -508,7 +508,9 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
 /// A diagonal arrival pays the tile's base cost, not its 141% (the step's
 /// direction is gone by the time the battle is over — M13-T2).
 fn charge_entry(lm: &mut LiveMatch, hero: &str, pos: Pos) {
-    let cost = lm.game.step_cost(pos).unwrap_or_default();
+    // M17-T3: the settle charge prices the tile for THIS hero's pathfinding.
+    let pathfinding = lm.game.hero(hero).skill_rank(SkillKind::Pathfinding);
+    let cost = lm.game.step_cost(pos, pathfinding).unwrap_or_default();
     let game = &mut lm.game;
     if let Some(h) = game
         .players

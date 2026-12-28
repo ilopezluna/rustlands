@@ -27,6 +27,9 @@ pub const HERO_SIGHT: u8 = 5;
 pub const CLEAR_COST: u16 = 100;
 pub const ROUGH_COST: u16 = 125;
 pub const ROAD_COST: u16 = 75;
+/// M17-T3: rough ground for pathfinding rank 1 / 2 / 3 (index = rank - 1);
+/// rank 0 climbs the plain `ROUGH_COST`.
+pub const PATHFINDING_ROUGH: [u16; 3] = [115, 110, 105];
 /// A diagonal costs 141% of its destination tile (HoMM3's 1.41, rounded).
 pub const DIAGONAL_PCT: u16 = 141;
 
@@ -37,6 +40,15 @@ pub fn movement_allowance(slowest_speed: u16) -> u16 {
         1300, 1360, 1430, 1500, 1560, 1630, 1700, 1760, 1830, 1900, 1960, 2000,
     ];
     TABLE.get(slowest_speed as usize).copied().unwrap_or(2000)
+}
+
+/// M17-T3: rough ground a hero with this pathfinding rank walks on.
+fn rough_cost(pathfinding: u8) -> u16 {
+    if pathfinding == 0 {
+        ROUGH_COST
+    } else {
+        PATHFINDING_ROUGH[usize::from(pathfinding.min(MAX_SKILL_RANK)) - 1]
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,18 +163,54 @@ impl Stat {
     }
 }
 
+/// M17-T3: HoMM3's secondary skills — the four levers of the adventure map,
+/// one helper each (the daily allowance, the step cost, the sight ring, the
+/// mana the day hands back).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SkillKind {
+    Logistics,
+    Pathfinding,
+    Scouting,
+    Mysticism,
+}
+
+pub const ALL_SKILLS: [SkillKind; 4] = [
+    SkillKind::Logistics,
+    SkillKind::Pathfinding,
+    SkillKind::Scouting,
+    SkillKind::Mysticism,
+];
+
+/// Three ranks, like HoMM3's basic/advanced/expert.
+pub const MAX_SKILL_RANK: u8 = 3;
+
+/// One learned skill and the rank it stands on (1..=3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Skill {
+    pub kind: SkillKind,
+    pub rank: u8,
+}
+
+/// M17-T2/T3: what a level-up offers — a primary stat or a skill rank.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Offer {
+    Stat { stat: Stat },
+    Skill { skill: SkillKind, rank: u8 },
+}
+
 /// M17-T2: one level crossed and waiting for the player's pick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LevelUpOffer {
     pub level: u16,
-    pub options: [Stat; 2],
+    pub options: [Offer; 2],
 }
 
-/// The two stats a level-up offers, drawn DETERMINISTICALLY from the hero's own
-/// identity (FNV-1a over name + xp + level): the core stays free of `rand`, the
-/// suite is reproducible, and two heroes of the same seat still diverge because
-/// their names and XP differ. The offset is 1..=3, so the pair is always distinct.
-fn levelup_options(name: &str, xp: u64, level: u16) -> [Stat; 2] {
+/// FNV-1a over the hero's own identity (name + xp + level): the core stays free
+/// of `rand`, the suite is reproducible, and two heroes of the same seat still
+/// diverge because their names and XP differ.
+fn hero_hash(name: &str, xp: u64, level: u16) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let bytes = name
         .bytes()
@@ -172,12 +220,45 @@ fn levelup_options(name: &str, xp: u64, level: u16) -> [Stat; 2] {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
+    h
+}
+
+/// The two stats a level-up offers. The offset is 1..=3, so the pair is always
+/// distinct.
+fn stat_pair(h: u64) -> [Stat; 2] {
     let first = h % 4;
     let offset = 1 + (h >> 17) % 3;
     [
         Stat::from_index(first),
         Stat::from_index((first + offset) % 4),
     ]
+}
+
+/// M17-T3: one level-up in three offers a skill in place of the second stat
+/// (HoMM3 weights skills below stats). The kind is drawn from those still below
+/// rank 3 — a maxed skill never comes back — and the offer carries the rank the
+/// pick would bring it to.
+fn levelup_options(hero: &Hero, level: u16) -> [Offer; 2] {
+    let h = hero_hash(&hero.name, hero.xp, level);
+    let [first, second] = stat_pair(h);
+    let second = match (h >> 33) % 3 {
+        0 => {
+            let open: Vec<SkillKind> = ALL_SKILLS
+                .iter()
+                .copied()
+                .filter(|k| hero.skill_rank(*k) < MAX_SKILL_RANK)
+                .collect();
+            match open.get((h >> 7) as usize % open.len().max(1)) {
+                Some(kind) => Offer::Skill {
+                    skill: *kind,
+                    rank: hero.skill_rank(*kind) + 1,
+                },
+                None => Offer::Stat { stat: second },
+            }
+        }
+        _ => Offer::Stat { stat: second },
+    };
+    [Offer::Stat { stat: first }, second]
 }
 
 /// One kind+count entry of a hero's army (one stack per kind, duplicates merge).
@@ -209,6 +290,8 @@ pub struct Hero {
     pub defense: u8,
     pub power: u8,
     pub knowledge: u8,
+    /// M17-T3: learned secondary skills, one entry per kind, rank 1..=3.
+    pub skills: Vec<Skill>,
     /// M17-T2: levels already crossed and still waiting for the player's pick.
     /// A double level-up queues two offers; the day rollover that ends the
     /// player's turn resolves what is left with each offer's first option.
@@ -216,13 +299,17 @@ pub struct Hero {
 }
 
 impl Hero {
-    /// The points this hero's army buys per day: its slowest stack sets the pace.
+    /// The points this hero's army buys per day: its slowest stack sets the
+    /// pace, and logistics buys +10 / +20 / +30 % on top of it (M17-T3). ONE
+    /// helper, because the spawn seed, the day rollover and the view all read it.
     pub fn daily_allowance(&self) -> u16 {
-        self.army
+        let base = self
+            .army
             .iter()
             .map(|s| s.unit.speed)
             .min()
-            .map_or(2000, movement_allowance)
+            .map_or(2000, movement_allowance);
+        base + base / 10 * u16::from(self.skill_rank(SkillKind::Logistics))
     }
 
     /// M17-T1: the (attack, defense, power) a battle seeds for this hero's side.
@@ -234,13 +321,39 @@ impl Hero {
         )
     }
 
-    /// M17-T2: raises one primary stat by a point.
-    pub fn grant(&mut self, stat: Stat) {
-        match stat {
-            Stat::Attack => self.attack = self.attack.saturating_add(1),
-            Stat::Defense => self.defense = self.defense.saturating_add(1),
-            Stat::Power => self.power = self.power.saturating_add(1),
-            Stat::Knowledge => self.knowledge = self.knowledge.saturating_add(1),
+    /// M17-T3: the rank this hero holds in a skill; 0 when it never learned it.
+    pub fn skill_rank(&self, kind: SkillKind) -> u8 {
+        self.skills
+            .iter()
+            .find(|s| s.kind == kind)
+            .map_or(0, |s| s.rank)
+    }
+
+    /// M17-T3: raises a skill one rank, capped at three.
+    pub fn learn(&mut self, kind: SkillKind) {
+        if let Some(s) = self.skills.iter_mut().find(|s| s.kind == kind) {
+            s.rank = (s.rank + 1).min(MAX_SKILL_RANK);
+        } else {
+            self.skills.push(Skill { kind, rank: 1 });
+        }
+    }
+
+    /// M17-T3: what the day's rollover hands back — the knowledge cap plus
+    /// mysticism's +2 / +4 / +6, the one surplus the cap itself does not model.
+    pub fn daily_mana(&self) -> u16 {
+        mana_max(self.knowledge) + 2 * u16::from(self.skill_rank(SkillKind::Mysticism))
+    }
+
+    /// M17-T2: applies a picked level-up option.
+    pub fn grant(&mut self, offer: Offer) {
+        match offer {
+            Offer::Stat { stat } => match stat {
+                Stat::Attack => self.attack = self.attack.saturating_add(1),
+                Stat::Defense => self.defense = self.defense.saturating_add(1),
+                Stat::Power => self.power = self.power.saturating_add(1),
+                Stat::Knowledge => self.knowledge = self.knowledge.saturating_add(1),
+            },
+            Offer::Skill { skill, .. } => self.learn(skill),
         }
     }
 
@@ -264,6 +377,7 @@ impl Hero {
             defense: 0,
             power: 1,
             knowledge: 1,
+            skills: vec![],
             pending: vec![],
         };
         hero.movement_points = hero.daily_allowance();
@@ -516,11 +630,11 @@ pub enum Event {
         hero: String,
         level: u16,
     },
-    /// M17-T2: a level-up's stat was granted (the player's pick, or the first
+    /// M17-T2: a level-up's option was granted (the player's pick, or the first
     /// option when the turn ended with the offer unanswered).
     LevelUpChosen {
         hero: String,
-        stat: Stat,
+        offer: Offer,
     },
     MovementReset,
     TurnStarted {
@@ -771,6 +885,9 @@ pub struct HeroView {
     pub power: u8,
     #[serde(default)]
     pub knowledge: u8,
+    /// M17-T3: learned skills and their ranks. Owner-only, like the offer.
+    #[serde(default)]
+    pub skills: Vec<Skill>,
     /// M17-T2: levels waiting for a pick. Only the OWNING seat ever sees these.
     #[serde(default)]
     pub pending: Vec<LevelUpOfferView>,
@@ -780,7 +897,7 @@ pub struct HeroView {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LevelUpOfferView {
     pub level: u16,
-    pub options: [Stat; 2],
+    pub options: [Offer; 2],
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -895,22 +1012,24 @@ impl Match {
 
     /// The tiles `player_id` can see RIGHT NOW: a Chebyshev radius of
     /// `HERO_SIGHT` around the hero and around every town it owns (M13-T3).
+    /// M17-T3: scouting widens the HERO's ring (+1 / +2 / +3); a town sees its
+    /// own five tiles whatever its owner has learned.
     pub fn vision_of(&self, player_id: u8) -> Vec<bool> {
         let mut visible = vec![false; MAP_W as usize * MAP_H as usize];
         let centres = self
             .towns
             .iter()
             .filter(|t| t.owner == player_id)
-            .map(|t| t.pos)
+            .map(|t| (t.pos, HERO_SIGHT))
             .chain(
                 self.players
                     .iter()
                     .filter_map(|p| p.hero.as_ref())
                     .filter(|h| h.owner == player_id)
-                    .map(|h| h.pos),
+                    .map(|h| (h.pos, HERO_SIGHT + h.skill_rank(SkillKind::Scouting))),
             );
-        let reach = i16::from(HERO_SIGHT);
-        for c in centres {
+        for (c, reach) in centres {
+            let reach = i16::from(reach);
             for dx in -reach..=reach {
                 for dy in -reach..=reach {
                     let (x, y) = (i16::from(c.x) + dx, i16::from(c.y) + dy);
@@ -957,21 +1076,24 @@ impl Match {
     }
 
     /// The points one step onto this tile costs, before any diagonal factor.
-    pub fn step_cost(&self, pos: Pos) -> Option<u16> {
+    /// `pathfinding` is the mover's rank: it cheapens rough ground (M17-T3) and
+    /// nothing else.
+    pub fn step_cost(&self, pos: Pos, pathfinding: u8) -> Option<u16> {
         if pos.x >= MAP_W || pos.y >= MAP_H {
             return None;
         }
         match self.terrain[tile_index(pos.x, pos.y)] {
             Terrain::Clear => Some(CLEAR_COST),
-            Terrain::Rough => Some(ROUGH_COST),
+            Terrain::Rough => Some(rough_cost(pathfinding)),
             Terrain::Road => Some(ROAD_COST),
             Terrain::Blocked => None,
         }
     }
 
-    /// One step's price including the 141% diagonal factor (M13-T2).
-    pub fn step_cost_between(&self, from: Pos, to: Pos) -> Option<u16> {
-        let base = self.step_cost(to)?;
+    /// One step's price including the 141% diagonal factor (M13-T2). The skill
+    /// discount rides the BASE, so a diagonal rough step stays 141% of it.
+    pub fn step_cost_between(&self, from: Pos, to: Pos, pathfinding: u8) -> Option<u16> {
+        let base = self.step_cost(to, pathfinding)?;
         Some(if from.x != to.x && from.y != to.y {
             base * DIAGONAL_PCT / 100
         } else {
@@ -1126,15 +1248,15 @@ impl Match {
             .ok_or(Reject::UnknownHero)?;
         let hero = player.hero.as_mut().ok_or(Reject::UnknownHero)?;
         let offer = *hero.pending.first().ok_or(Reject::NoPendingLevelUp)?;
-        let stat = *offer
+        let picked = *offer
             .options
             .get(usize::from(pick))
             .ok_or(Reject::BadPick)?;
         hero.pending.remove(0);
-        hero.grant(stat);
+        hero.grant(picked);
         Ok(vec![Event::LevelUpChosen {
             hero: hero.name.clone(),
-            stat,
+            offer: picked,
         }])
     }
 
@@ -1202,6 +1324,12 @@ impl Match {
                             defense: h.defense,
                             power: h.power,
                             knowledge: h.knowledge,
+                            // M17-T3: skills are the owner's business too.
+                            skills: if p.id == you {
+                                h.skills.clone()
+                            } else {
+                                vec![]
+                            },
                             // M17-T2: an offer is the owner's business alone.
                             pending: if p.id == you {
                                 h.pending
@@ -1288,7 +1416,7 @@ impl Match {
         if dest.x >= MAP_W || dest.y >= MAP_H {
             return Err(Reject::NoPath);
         }
-        let (owner, from, mp) = {
+        let (owner, from, mp, pathfinding) = {
             let h = self
                 .players
                 .iter()
@@ -1298,7 +1426,12 @@ impl Match {
             if h.owner != self.current_player() {
                 return Err(Reject::NotYourTurn);
             }
-            (h.owner, h.pos, h.movement_points)
+            (
+                h.owner,
+                h.pos,
+                h.movement_points,
+                h.skill_rank(SkillKind::Pathfinding),
+            )
         };
         let mut blocked = vec![];
         for p in &self.players {
@@ -1318,7 +1451,8 @@ impl Match {
             }
         }
         let (path_cost, path) =
-            shortest_path(from, dest, &blocked, &|p| self.step_cost(p)).ok_or(Reject::NoPath)?;
+            shortest_path(from, dest, &blocked, &|p| self.step_cost(p, pathfinding))
+                .ok_or(Reject::NoPath)?;
         // An arrival that opens a battle only pays for the APPROACH: the
         // encounter tile's own cost is charged when the walk stops there
         // (and the win keeps it, issue #39 review).
@@ -1329,7 +1463,9 @@ impl Match {
                 } else {
                     from
                 };
-                let last_cost = self.step_cost_between(approach, last).unwrap_or(0);
+                let last_cost = self
+                    .step_cost_between(approach, last, pathfinding)
+                    .unwrap_or(0);
                 path_cost as u64 - u64::from(last_cost)
             }
             _ => path_cost as u64,
@@ -1344,7 +1480,7 @@ impl Match {
         let mut cur = from;
         for to in path {
             let to_cost = u32::from(
-                self.step_cost_between(cur, to)
+                self.step_cost_between(cur, to, pathfinding)
                     .expect("routed tiles are walkable"),
             );
             // M15-T1: a foreign town is a siege, not a wall. The walk stops on
@@ -1479,7 +1615,7 @@ impl Match {
                 h.grant(offer.options[0]);
                 events.push(Event::LevelUpChosen {
                     hero: h.name.clone(),
-                    stat: offer.options[0],
+                    offer: offer.options[0],
                 });
             }
         }
@@ -1488,7 +1624,7 @@ impl Match {
             for p in &mut self.players {
                 if let Some(h) = &mut p.hero {
                     h.movement_points = h.daily_allowance();
-                    h.mana = mana_max(h.knowledge); // M17-T1: the knowledge cap
+                    h.mana = h.daily_mana(); // M17-T1 cap + M17-T3 mysticism
                 }
             }
             // M3: town income lands with the day cycle (issue #18).
@@ -1900,10 +2036,8 @@ impl Match {
             // M17-T2: each threshold crossed becomes an offer the player answers;
             // the level itself goes up now, the stat only on the pick.
             for level in (hero.level + 1)..=next {
-                hero.pending.push(LevelUpOffer {
-                    level,
-                    options: levelup_options(&hero.name, hero.xp, level),
-                });
+                let options = levelup_options(hero, level);
+                hero.pending.push(LevelUpOffer { level, options });
             }
             hero.level = next;
             events.push(Event::HeroLeveledUp {
