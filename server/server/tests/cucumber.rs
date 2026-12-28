@@ -1100,6 +1100,25 @@ async fn hero_mana_cap_wire(w: &mut WSWorld, player: u8, cap: u16) {
     assert_eq!(hero.mana_max, cap, "the hero's spell-point cap");
 }
 
+/// M17-T3: skills ride the owner's snapshot; a fresh hero carries none. The
+/// skill itself cannot be SEEDED through the wire (like T2's offer), so this
+/// pins the payload shape and the core suite owns the rule.
+#[then(regex = r#"player (\d+)'s hero carries no skills on the wire"#)]
+async fn hero_no_skills_wire(w: &mut WSWorld, player: u8) {
+    let v = w.last_view.as_ref().expect("no snapshot captured");
+    let hero = v
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .expect("the player has no hero");
+    assert!(
+        hero.skills.is_empty(),
+        "player {player} arrived with skills already learned: {:?}",
+        hero.skills
+    );
+}
+
 async fn drain_battle_snapshots(w: &mut WSWorld, player: u8) {
     let party = party_of(player, &w.creator, &w.joiner);
     let mut views = vec![];
