@@ -1302,6 +1302,9 @@ impl Match {
                     unit: crate::game::ARCHER,
                     count: 4,
                 });
+                // M18-T4: the army just changed, so the day-1 pool must be ITS
+                // allowance — `Hero::new` computed one from riflemen alone.
+                h.movement_points = h.daily_allowance();
             }
         }
         self.place_neutral(WOLF, 4, Pos { x: 10, y: 13 });
@@ -2486,6 +2489,24 @@ mod numeric_bounds_tests {
         // A zero count must not bypass the gating: village_hell... village_hall
         // unlocks nothing, so raiders stay locked even at zero cost.
         assert_eq!(m.recruit(1, "raiders", 0), Err(Reject::NotUnlocked));
+    }
+
+    #[test]
+    fn a_standard_seeded_hero_starts_on_its_own_allowance() {
+        // M18-T4: the seed adds archers (speed 3) AFTER Hero::new computed the
+        // pool from riflemen alone, so day 1 shipped 1560 for a 1500 hero.
+        let mut m = Match::new_two_players();
+        m.seed_standard();
+        for p in &m.players {
+            if let Some(h) = &p.hero {
+                assert_eq!(
+                    h.movement_points,
+                    h.daily_allowance(),
+                    "{} starts day 1 on someone else's allowance",
+                    h.name
+                );
+            }
+        }
     }
 
     #[test]
