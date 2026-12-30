@@ -62,6 +62,7 @@ scripts/dev.sh              # NO_OPEN=1 skips the browser; PORT/VITE_PORT overri
 | **M16** | The third rank | Kennel, wolf den and crypt put the upper half of the creature ladder on sale, a paged recruit panel fits all six kinds in one screen, and the bot takes any town it can beat |
 | **M17** | The hero becomes someone | Four primary stats replace the flat level bonus, a level-up offers two options and waits for the pick, and four secondary skills upgrade the map's own levers (logistics, pathfinding, scouting, mysticism) |
 | **M18** | The map pays out | Artefacts lie on the map and walk into a six-slot bag, three of them pull the levers a hero already has (a longer day, a stiffer battle side, more spell points), and an inventory row plus map sprites make the loot visible |
+| **M19** | The book opens | Sixteen spells pinned in one table across four schools and served to the battle bar, a three-tier mage guild whose level caps what a visiting hero can learn, and two adventure spells (town portal, far sight) cast from a map HUD built off the snapshot |
 
 ## Why not build on an existing HoMM engine?
 
