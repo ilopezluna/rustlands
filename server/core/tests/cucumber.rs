@@ -1629,7 +1629,8 @@ async fn attacker_mana(w: &mut GameWorld, mana: u16) {
     w.battle
         .as_mut()
         .unwrap()
-        .set_mana(0, mana, rustlands_core::game::mana_max(1))
+        // M19-T2: a fixture pool bigger than a level-1 cap needs headroom.
+        .set_mana(0, mana, mana.max(rustlands_core::game::mana_max(1)))
         .expect("side 0 is a valid battle side");
 }
 
@@ -1641,7 +1642,7 @@ async fn defender_mana(w: &mut GameWorld, mana: u16) {
         rustlands_core::game::SpellKind::Overcharge,
     ];
     let b = w.battle.as_mut().unwrap();
-    b.set_mana(1, mana, rustlands_core::game::mana_max(1))
+    b.set_mana(1, mana, mana.max(rustlands_core::game::mana_max(1)))
         .expect("side 1 is a valid battle side");
     b.set_spells(1, &book)
         .expect("side 1 is a valid battle side");
@@ -1652,13 +1653,37 @@ async fn defender_plays(w: &mut GameWorld) {
     w.battle.as_mut().unwrap().play_side_turns(1);
 }
 
-#[when(regex = r#"the attacker casts (\w+) at \((\d+),(\d+)\)"#)]
-async fn cast_spell(w: &mut GameWorld, spell: String, col: u8, row: u8) {
+#[when(regex = r#"the (attacker|defender) casts (\w+) at \((\d+),(\d+)\)"#)]
+async fn cast_spell(w: &mut GameWorld, side: String, spell: String, col: u8, row: u8) {
+    let side = if side == "attacker" { 0u8 } else { 1u8 };
     w.battle_last = Some(w.battle.as_mut().unwrap().cast_spell(
-        0,
+        side,
         &spell,
         rustlands_core::battle::Hex { col, row },
     ));
+}
+
+/// M19-T2: the all-side spells aim at no stack — the hex is ignored.
+#[when(regex = r"the (attacker|defender) casts (\w+)$")]
+async fn cast_spell_all(w: &mut GameWorld, side: String, spell: String) {
+    let side = if side == "attacker" { 0u8 } else { 1u8 };
+    w.battle_last = Some(w.battle.as_mut().unwrap().cast_spell(
+        side,
+        &spell,
+        rustlands_core::battle::Hex { col: 0, row: 0 },
+    ));
+}
+
+#[given(regex = r"the (\w+) start the battle on (\d+) hp")]
+async fn stack_starts_wounded(w: &mut GameWorld, kind: String, hp: u64) {
+    let b = w.battle.as_mut().unwrap();
+    let s = b
+        .stacks
+        .iter_mut()
+        .find(|s| s.unit.kind == kind && s.count > 0)
+        .unwrap_or_else(|| panic!("no live {kind} stack"));
+    s.pool = hp;
+    s.count = s.pool.div_ceil(s.unit.hp as u64) as u16;
 }
 
 #[then(regex = r"the attacker has (\d+) mana left")]
@@ -1788,7 +1813,7 @@ async fn acting_stack_is(w: &mut GameWorld, kind: String) {
     );
 }
 
-#[then(regex = r#"the (\w+) carry an attack bonus of (\d+)"#)]
+#[then(regex = r#"the (\w+) carry an attack bonus of (-?\d+)"#)]
 async fn stack_atk_bonus(w: &mut GameWorld, kind: String, bonus: i32) {
     let b = w.battle.as_ref().unwrap();
     let s = b
@@ -1797,6 +1822,33 @@ async fn stack_atk_bonus(w: &mut GameWorld, kind: String, bonus: i32) {
         .find(|s| s.unit.kind == kind && s.count > 0)
         .unwrap_or_else(|| panic!("no live {kind} stack"));
     assert_eq!(s.atk_bonus, bonus, "{kind} attack bonus");
+}
+
+// --- M19-T2 the effects ---
+
+#[then(regex = r#"the (\w+) carry a defense bonus of (-?\d+)"#)]
+async fn stack_def_bonus(w: &mut GameWorld, kind: String, bonus: i32) {
+    let b = w.battle.as_ref().unwrap();
+    let s = b
+        .stacks
+        .iter()
+        .find(|s| s.unit.kind == kind && s.count > 0)
+        .unwrap_or_else(|| panic!("no live {kind} stack"));
+    assert_eq!(s.def_bonus, bonus, "{kind} defense bonus");
+}
+
+#[given(regex = r#"the (attacker|defender) hero knows the spells "([^"]+?)""#)]
+async fn side_knows(w: &mut GameWorld, side: String, list: String) {
+    let side = if side == "attacker" { 0u8 } else { 1u8 };
+    let book: Vec<rustlands_core::game::SpellKind> = list
+        .split(", ")
+        .map(|n| rustlands_core::game::spell_by_name(n).expect("a spell of the table"))
+        .collect();
+    w.battle
+        .as_mut()
+        .unwrap()
+        .set_spells(side, &book)
+        .expect("a valid battle side");
 }
 
 #[then(regex = r#"player (\d+)'s hero mana reads (\d+)"#)]

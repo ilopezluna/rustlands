@@ -96,6 +96,7 @@ type BattleView = {
     hp?: number;
     hp_max?: number;
     atk_bonus?: number;
+    def_bonus?: number;
   }[];
   queue?: { kind: string; side: number }[];
   // M12: your spell points, their cap, the burst's price and the round's cast.
@@ -2002,13 +2003,15 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
     ).setOrigin(0.5, 0.8); // tall units STAND on the hex (pitch 36 caps up top)
     // HoMM3 count plate at the hex's bottom-right.
     ensurePlate(scene, `${k}:plate`, c.x + 6, c.y + 9);
-    // M12: a buffed stack carries an upward arrow next to its count.
+    // M12: a buffed stack carries an upward arrow next to its count; M19-T2 adds
+    // the defense mark (a shield when hardened, a down arrow when softened).
+    const marks = `${s.atk_bonus ? "↑" : ""}${s.def_bonus ? (s.def_bonus > 0 ? "⛨" : "↓") : ""}`;
     ensureText(
       scene,
       `${k}:plate:txt`,
       c.x + 8,
       c.y + 10,
-      `${s.count}${s.atk_bonus ? "↑" : ""}`,
+      `${s.count}${marks}`,
       "#fff",
       9,
     );
@@ -2036,7 +2039,17 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
     const mine = s.side === b.your_side;
     line.lineStyle(
       2,
-      s.defending ? 0x8ac5ff : s.atk_bonus ? 0x6ee7a8 : mine ? 0xffd27a : 0x111111,
+      s.defending
+        ? 0x8ac5ff
+        : s.def_bonus
+        ? s.def_bonus > 0
+          ? 0x9ad0ff
+          : 0xff8a8a
+        : s.atk_bonus
+        ? 0x6ee7a8
+        : mine
+        ? 0xffd27a
+        : 0x111111,
       1,
     );
     line.strokeCircle(c.x, c.y, 15);

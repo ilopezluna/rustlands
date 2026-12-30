@@ -75,6 +75,9 @@ pub struct BattleStackView {
     /// M12: attack bonus from `overcharge` (0 when unbuffed).
     #[serde(default)]
     pub atk_bonus: i32,
+    /// M19-T2: signed defense mark from `stone_skin` / `meltdown`.
+    #[serde(default)]
+    pub def_bonus: i32,
     /// Current hit points of the WHOLE stack (count × unit hp, minus wounds).
     #[serde(default)]
     pub hp: u64,
@@ -483,6 +486,7 @@ impl Battle {
                     ranged: s.unit.ranged,
                     defending: s.defending,
                     atk_bonus: s.atk_bonus,
+                    def_bonus: s.def_bonus,
                     hp: s.pool,
                     hp_max: s.initial_pool,
                 })
@@ -1027,5 +1031,43 @@ mod path_tests {
             ),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod spell_tests {
+    use super::*;
+    use crate::game::SpellKind;
+
+    /// M19-T2: `Raise` is the one effect that aims at a stack that was wiped —
+    /// it comes back with the hit points the spell gives, and it rejoins the
+    /// queue at the next rebuild (it does not take a turn it never had).
+    #[test]
+    fn bedrock_raises_a_wiped_stack() {
+        let mut b = Battle::new(
+            parse_army("10 riflemen; 5 archers"),
+            parse_army("10 raiders"),
+        );
+        b.set_spells(0, &[SpellKind::Bedrock]).unwrap();
+        b.set_mana(0, 20, 20).unwrap();
+        let pos = b
+            .stacks
+            .iter()
+            .find(|s| s.unit.kind == "riflemen")
+            .unwrap()
+            .pos;
+        let idx = b
+            .stacks
+            .iter()
+            .position(|s| s.unit.kind == "riflemen")
+            .unwrap();
+        b.stacks[idx].pool = 0;
+        b.stacks[idx].count = 0;
+
+        b.cast_spell(0, "bedrock", pos)
+            .expect("a raise may aim at a wiped stack");
+
+        assert_eq!(b.stacks[idx].pool, 40, "bedrock's base hit points");
+        assert_eq!(b.stacks[idx].count, 4, "40 hp of 10-hp riflemen");
     }
 }
