@@ -768,6 +768,25 @@ fn build_battle(
         let (mana1, max1) = mana_of(d);
         let _ = state.battle.set_mana(1, mana1, max1);
     }
+    // M19-T1: each hero's book rides into the battle; a neutral and a town
+    // garrison have none (no hero stands on those walls).
+    let spells_of = |pid: u8| -> Vec<rustlands_core::game::SpellKind> {
+        lm.game
+            .players
+            .iter()
+            .find(|p| p.id == pid)
+            .and_then(|p| p.hero.as_ref())
+            .map(|h| h.spells.clone())
+            .unwrap_or_default()
+    };
+    let _ = state.battle.set_spells(0, &spells_of(attacker_player));
+    if let Some(d) = state.defender_player {
+        let book = match state.encounter {
+            Encounter::Town { .. } => vec![],
+            _ => spells_of(d),
+        };
+        let _ = state.battle.set_spells(1, &book);
+    }
     state
 }
 

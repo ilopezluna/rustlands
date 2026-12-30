@@ -2,7 +2,7 @@
 
 use std::collections::{hash_map, HashMap, VecDeque};
 
-use crate::game::Unit;
+use crate::game::{spell_by_name, spell_spec, SpellEffect, SpellKind, TargetClass, Unit};
 
 pub const BATTLE_COLS: u8 = 15;
 pub const BATTLE_ROWS: u8 = 11;
@@ -40,6 +40,21 @@ pub struct BattleView {
     /// M12: whether your hero still has this round's cast.
     #[serde(default)]
     pub can_cast: bool,
+    /// M19-T1: your hero's book, with each spell's price, school and aim — the
+    /// client builds its spell bar from this instead of fixed buttons.
+    #[serde(default)]
+    pub your_spells: Vec<BattleSpellView>,
+}
+
+/// M19-T1: one spell of the casting side's book as the board serves it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct BattleSpellView {
+    pub kind: SpellKind,
+    pub name: String,
+    pub school: crate::game::School,
+    pub level: u8,
+    pub cost: u16,
+    pub target: crate::game::TargetClass,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -180,6 +195,9 @@ pub struct BattleStack {
     pub defending: bool,   // +3 defense until its next turn
     /// M12: attack bonus from `overcharge`, until this stack's next action.
     pub atk_bonus: i32,
+    /// M19-T1: defense mark from `stone_skin` / `meltdown` (signed), until the
+    /// stack's next action.
+    pub def_bonus: i32,
 }
 
 #[derive(Debug)]
@@ -196,6 +214,8 @@ pub struct Battle {
     /// mirrored from the hero by the transport.
     pub mana: [u16; 2],
     pub mana_max: [u16; 2],
+    /// M19-T1: each side's book — the spells it may cast, mirrored from the hero.
+    pub spells: [Vec<SpellKind>; 2],
     /// M12: one hero cast per side per round.
     pub casts: [bool; 2],
 }
@@ -229,6 +249,7 @@ impl Battle {
                     retaliations: 0,
                     defending: false,
                     atk_bonus: 0,
+                    def_bonus: 0,
                 });
             }
         }
@@ -246,6 +267,7 @@ impl Battle {
             hero_power: [0, 0],
             mana: [0, 0],
             mana_max: [0, 0],
+            spells: [vec![], vec![]],
             casts: [false, false],
         }
     }
@@ -289,64 +311,154 @@ impl Battle {
         Ok(())
     }
 
-    /// M12: the damage spell's price.
+    /// M12: the damage spell's price (kept for old payloads; the book serves the
+    /// per-spell price in `your_spells` since M19-T1).
     pub const SPELL_COST: u16 = 5;
     /// M12: the support spell's price and its attack bonus.
     pub const BUFF_COST: u16 = 3;
     pub const BUFF_ATTACK: i32 = 3;
 
-    /// A spell's mana price; None for a name the table does not know.
-    fn spell_cost(spell: &str) -> Option<u16> {
-        match spell {
-            "static_burst" => Some(Self::SPELL_COST),
-            "overcharge" => Some(Self::BUFF_COST),
-            _ => None,
+    /// M19-T1: the book this side may cast from (the transport mirrors the
+    /// hero's `spells`). Sides are battle positions 0/1, never player ids.
+    pub fn set_spells(&mut self, side: u8, spells: &[SpellKind]) -> Result<(), BattleReject> {
+        if side > 1 {
+            return Err(BattleReject::InvalidSide);
         }
+        self.spells[side as usize] = spells.to_vec();
+        Ok(())
     }
 
-    /// The hero casts — `static_burst`: `10 + 5 x (level - 1)` hit points off an
-    /// ENEMY stack, no retaliation; `overcharge`: `+3` attack to a FRIENDLY
-    /// stack until its next action. One cast per round per side, and a cast
-    /// never touches the queue: the acting stack keeps its turn.
+    /// M19-T1: `base + per_power x (power - 1)`, the shape `static_burst` pinned,
+    /// with the `max(1)` guard so a stat-less side still casts the base amount.
+    fn amount(base: u16, per_power: u16, power: i32) -> u64 {
+        u64::from(base) + u64::from(per_power) * u64::from(power.max(1).saturating_sub(1) as u8)
+    }
+
+    /// M19-T1: takes `hp` hit points off one stack, recomputing its count from
+    /// the pool the way every damage path does.
+    fn wound(&mut self, idx: usize, hp: u64) {
+        let s = &mut self.stacks[idx];
+        s.pool -= s.pool.min(hp);
+        s.count = s.pool.div_ceil(s.unit.hp as u64) as u16;
+    }
+
+    /// M19-T1: gives `hp` hit points back, capped at the stack's deployment pool
+    /// (a spell never raises a stack above what it deployed with).
+    fn mend(&mut self, idx: usize, hp: u64) {
+        let s = &mut self.stacks[idx];
+        s.pool = (s.pool + hp).min(s.initial_pool);
+        s.count = s.pool.div_ceil(s.unit.hp as u64) as u16;
+    }
+
+    /// The hero casts a spell from its book — one cast per round per side, never
+    /// touching the queue: the acting stack keeps its turn.
     pub fn cast_spell(&mut self, side: u8, spell: &str, target: Hex) -> Result<(), BattleReject> {
         if side > 1 {
             return Err(BattleReject::InvalidSide);
         }
         let s = side as usize;
-        let Some(cost) = Self::spell_cost(spell) else {
+        let Some(kind) = spell_by_name(spell) else {
             return Err(BattleReject::UnknownSpell);
         };
+        let spec = spell_spec(kind);
+        if !self.spells[s].contains(&kind) {
+            return Err(BattleReject::UnknownSpell);
+        }
         if self.casts[s] {
             return Err(BattleReject::AlreadyCast);
         }
-        if self.mana[s] < cost {
+        if self.mana[s] < spec.cost {
             return Err(BattleReject::NotEnoughMana);
         }
-        let d_idx = self
+        let power = self.hero_power[s];
+        match spec.effect {
+            SpellEffect::DamageAll { base, per_power } => {
+                let hp = Self::amount(base, per_power, power);
+                for i in 0..self.stacks.len() {
+                    if self.stacks[i].count > 0 && self.stacks[i].side != side {
+                        self.wound(i, hp);
+                    }
+                }
+            }
+            SpellEffect::HealAll { base, per_power } => {
+                let hp = Self::amount(base, per_power, power);
+                for i in 0..self.stacks.len() {
+                    if self.stacks[i].side == side {
+                        self.mend(i, hp);
+                    }
+                }
+            }
+            SpellEffect::Dispel => {
+                let idx = self.aim(side, spec.target, target)?;
+                self.stacks[idx].atk_bonus = 0;
+                self.stacks[idx].def_bonus = 0;
+                self.stacks[idx].defending = false;
+            }
+            SpellEffect::Attack(delta) => {
+                let idx = self.aim(side, spec.target, target)?;
+                self.stacks[idx].atk_bonus += delta;
+            }
+            SpellEffect::Defense(delta) => {
+                let idx = self.aim(side, spec.target, target)?;
+                self.stacks[idx].def_bonus += delta;
+            }
+            SpellEffect::Damage { base, per_power } => {
+                let idx = self.aim(side, spec.target, target)?;
+                let hp = Self::amount(base, per_power, power);
+                self.wound(idx, hp);
+            }
+            SpellEffect::Heal { base, per_power } => {
+                let idx = self.aim(side, spec.target, target)?;
+                let hp = Self::amount(base, per_power, power);
+                self.mend(idx, hp);
+            }
+            SpellEffect::Raise { base, per_power } => {
+                // Unlike `Heal`, a raised stack may be one that was wiped: it
+                // rejoins the round order at the next rebuild (it does not take
+                // a turn it never had).
+                let idx = self.raise_target(side, target)?;
+                let hp = Self::amount(base, per_power, power);
+                self.mend(idx, hp);
+            }
+        }
+        self.mana[s] -= spec.cost;
+        self.casts[s] = true;
+        self.check_winner();
+        Ok(())
+    }
+
+    /// The stack a single-target spell is aimed at, validated against the
+    /// spell's target class (empty hex -> NoStackAt, wrong side -> NotEnemy /
+    /// NotFriendly, the way the M12 spells already answered).
+    fn aim(&self, side: u8, class: TargetClass, target: Hex) -> Result<usize, BattleReject> {
+        let idx = self
             .stacks
             .iter()
             .position(|st| st.pos == target && st.count > 0)
             .ok_or(BattleReject::NoStackAt)?;
-        let friendly = self.stacks[d_idx].side == side;
-        if spell == "static_burst" && friendly {
-            return Err(BattleReject::NotEnemy);
+        let friendly = self.stacks[idx].side == side;
+        match class {
+            TargetClass::Any => {}
+            TargetClass::Enemy | TargetClass::AllEnemies if friendly => {
+                return Err(BattleReject::NotEnemy)
+            }
+            TargetClass::Friend | TargetClass::AllFriends if !friendly => {
+                return Err(BattleReject::NotFriendly)
+            }
+            _ => {}
         }
-        if spell == "overcharge" && !friendly {
-            return Err(BattleReject::NotFriendly);
-        }
-        if spell == "static_burst" {
-            // M17-T1: the burst is powered by the hero's POWER, not its attack.
-            let hp = 10 + 5 * self.hero_power[s].max(1).saturating_sub(1) as u64;
-            let defender = &mut self.stacks[d_idx];
-            defender.pool -= defender.pool.min(hp);
-            defender.count = defender.pool.div_ceil(defender.unit.hp as u64) as u16;
-        } else {
-            self.stacks[d_idx].atk_bonus = Self::BUFF_ATTACK;
-        }
-        self.mana[s] -= cost;
-        self.casts[s] = true;
-        self.check_winner();
-        Ok(())
+        Ok(idx)
+    }
+
+    /// A raise may aim at a stack that was wiped (count 0) — the only effect that
+    /// brings one back.
+    fn raise_target(&self, side: u8, target: Hex) -> Result<usize, BattleReject> {
+        let idx = self
+            .stacks
+            .iter()
+            .position(|st| st.pos == target && st.side == side)
+            .ok_or(BattleReject::NoStackAt)?;
+        Ok(idx)
     }
 
     /// Serializable snapshot for a receiving side.
@@ -389,6 +501,20 @@ impl Battle {
             spell_cost: Self::SPELL_COST,
             buff_cost: Self::BUFF_COST,
             can_cast: !self.casts[your_side.min(1) as usize],
+            your_spells: self.spells[your_side.min(1) as usize]
+                .iter()
+                .map(|&kind| {
+                    let spec = spell_spec(kind);
+                    BattleSpellView {
+                        kind,
+                        name: spec.name.to_string(),
+                        school: spec.school,
+                        level: spec.level,
+                        cost: spec.cost,
+                        target: spec.target,
+                    }
+                })
+                .collect(),
         }
     }
 
@@ -553,10 +679,12 @@ impl Battle {
         i32::from(stack.unit.attack) + self.hero_stats[stack.side as usize].0 + stack.atk_bonus
     }
 
-    /// A stack's defense including its side's hero bonus and the defend mark.
+    /// A stack's defense including its side's hero bonus, its spell mark and the
+    /// defend mark.
     fn defense_used(&self, stack: &BattleStack) -> i32 {
         i32::from(stack.unit.defense)
             + self.hero_stats[stack.side as usize].1
+            + stack.def_bonus
             + if stack.defending { 3 } else { 0 }
     }
 
@@ -634,6 +762,7 @@ impl Battle {
     fn clear_turn_marks(&mut self, idx: usize) {
         self.stacks[idx].defending = false;
         self.stacks[idx].atk_bonus = 0;
+        self.stacks[idx].def_bonus = 0;
     }
 
     /// Rebuilds the queue from the alive stacks (speed desc, attacker first on ties).
