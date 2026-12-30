@@ -1307,6 +1307,23 @@ async fn seen_covers_map(w: &mut WSWorld) {
     );
 }
 
+/// M20-T1: a mine on the snapshot — unowned until somebody walks onto it.
+#[then(regex = r"^the snapshot lists the mine at \((\d+),(\d+)\) as (player \d+|unowned)$")]
+async fn mine_wire(w: &mut WSWorld, x: u8, y: u8, who: String) {
+    let v = w.last_view.as_ref().expect("no snapshot captured");
+    let mine = v
+        .mines
+        .iter()
+        .find(|m| m.pos.x == x && m.pos.y == y)
+        .unwrap_or_else(|| panic!("no mine at ({x},{y}): {:?}", v.mines));
+    let want = if who == "unowned" {
+        None
+    } else {
+        Some(who.replace("player ", "").parse::<u8>().unwrap())
+    };
+    assert_eq!(mine.owner, want, "the mine at ({x},{y}) on the wire");
+}
+
 /// M19-T4: a map spell over the socket — the payload carries the aim.
 #[when(regex = r"player (\d+) casts ([a-z_]+) on the map at \((\d+),(\d+)\)$")]
 async fn adventure_cast_wire(w: &mut WSWorld, player: u8, spell: String, x: u8, y: u8) {

@@ -79,6 +79,9 @@ type View = {
     queued?: string | null;
     available?: { kind: string; count: number }[];
   }[];
+  // M20-T1: the mines this seat has seen; `owner` is null until somebody takes
+  // one, and the amount is what it pays every day.
+  mines?: { pos: Pos; resource: string; amount: number; owner: number | null }[];
   // M19-T4: the map spells this seat's hero knows, priced — the only source the
   // client has for the adventure HUD, so no spell name is hard-coded there.
   adventure_spells?: { name: string; school: string; cost: number; tile: boolean }[];
@@ -401,6 +404,10 @@ function describe(events: Record<string, unknown>[]): string {
       case "artifactFound":
         out.push(`+ ${artifactLook(String(e.artifact)).name}`);
         sfx("coin", 0.7);
+        break;
+      case "mineCaptured":
+        out.push(`⛏ ${String(e.resource)} mine +${Number(e.amount)}/day`);
+        sfx("coin", 0.9);
         break;
       case "spellLearned":
         // M19-T3: the guild's lesson — the only way a hero's book grows today.
@@ -1834,6 +1841,7 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
   const want = {
     pile: new Set<string>(),
     artifact: new Set<string>(),
+    mine: new Set<string>(),
     neu: new Set<string>(),
     town: new Set<string>(),
     hero: new Set<string>(),
@@ -1856,6 +1864,18 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
     const c = centre(pile.pos.x, pile.pos.y);
     ensureSprite(scene, `${k}:img`, c.x, c.y, pileSprite(pile.resource), COL.pile, 20);
     ensureText(scene, `${k}:txt`, c.x + 10, c.y - 6, `${pile.amount}`, "#6ee7a8");
+  }
+  for (const mine of v.mines ?? []) {
+    // M20-T1: its own prefix — the pile arm pops whatever it drops, and a mine
+    // is never taken off the map.
+    const k = `mine:${mine.pos.x},${mine.pos.y}`;
+    want.mine.add(`${k}:img`);
+    want.mine.add(`${k}:txt`);
+    const c = centre(mine.pos.x, mine.pos.y);
+    // The pile texture stands in until mine art exists; the owner tints it.
+    const tint = mine.owner === null ? 0x8a8a8a : mine.owner === 1 ? 0xf5b942 : 0x6ec7f5;
+    ensureSprite(scene, `${k}:img`, c.x, c.y, pileSprite(mine.resource), tint, 22);
+    ensureText(scene, `${k}:txt`, c.x + 11, c.y - 6, `${mine.amount}`, "#c9c9c9", 8);
   }
   for (const stack of v.neutrals) {
     const k = `neu:${stack.pos.x},${stack.pos.y}`;
@@ -1958,6 +1978,8 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
         if (n.endsWith(":img")) popAndDestroy(scene, o);
         else o.destroy();
       }
+    } else if (n.startsWith("mine:")) {
+      if (!want.mine.has(n)) o.destroy();
     } else if (n.startsWith("neu:")) {
       if (!want.neu.has(n)) o.destroy();
     } else if (n.startsWith("town:")) {
