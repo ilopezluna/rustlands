@@ -1307,6 +1307,40 @@ async fn seen_covers_map(w: &mut WSWorld) {
     );
 }
 
+/// M20-T2: a chest question on the owner's snapshot.
+#[then(regex = r"^the snapshot offers player (\d+) a chest of (\d+) scrap or (\d+) xp$")]
+async fn chest_offer_wire(w: &mut WSWorld, player: u8, scrap: u16, xp: u64) {
+    let v = w.last_view.as_ref().expect("no snapshot captured");
+    assert_eq!(v.you, player, "the snapshot belongs to another seat");
+    let offer = v
+        .chest_offer
+        .as_ref()
+        .unwrap_or_else(|| panic!("no chest offer for player {player}"));
+    assert_eq!((offer.scrap, offer.xp), (scrap, xp), "the chest's rewards");
+}
+
+#[then("the snapshot offers no chest")]
+async fn no_chest_offer_wire(w: &mut WSWorld) {
+    let v = w.last_view.as_ref().expect("no snapshot captured");
+    assert!(v.chest_offer.is_none(), "a chest is still waiting");
+}
+
+/// M20-T2: the pick over the socket.
+#[when(regex = r"^player (\d+) picks the chest's option (\d+)$")]
+async fn chest_pick_wire(w: &mut WSWorld, player: u8, pick: u8) {
+    let party = party_of(player, &w.creator, &w.joiner);
+    party.send(&Payload::Chest { pick }).await;
+    let mut views = vec![];
+    for _ in 0..5 {
+        match party.recv(Duration::from_secs(2)).await {
+            Some(Payload::Snapshot { view, .. }) => views.push(view),
+            Some(_) => {}
+            None => break,
+        }
+    }
+    w.last_view = views.last().cloned();
+}
+
 /// M20-T1: a mine on the snapshot — unowned until somebody walks onto it.
 #[then(regex = r"^the snapshot lists the mine at \((\d+),(\d+)\) as (player \d+|unowned)$")]
 async fn mine_wire(w: &mut WSWorld, x: u8, y: u8, who: String) {

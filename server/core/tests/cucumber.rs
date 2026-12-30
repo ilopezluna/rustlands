@@ -1924,6 +1924,62 @@ async fn view_lists_mine_fog(w: &mut GameWorld, x: u8, y: u8, hx: u8, hy: u8) {
     assert!(!has(hx, hy), "the mine at ({hx},{hy}) is out of sight");
 }
 
+// --- M20-T2 the chests ---
+
+#[given(regex = r"^a chest of (\d+) scrap or (\d+) xp stands at \((\d+),(\d+)\)$")]
+async fn chest_stands(w: &mut GameWorld, scrap: u16, xp: u64, x: u8, y: u8) {
+    w.game
+        .as_mut()
+        .unwrap()
+        .place_chest(scrap, xp, Pos { x, y });
+}
+
+/// Walks the hero onto the chest so the pending question is the walk's own.
+#[given(regex = r#"^"([^"]+?)" has found the chest at \((\d+),(\d+)\)$"#)]
+async fn chest_found(w: &mut GameWorld, name: String, x: u8, y: u8) {
+    let game = w.game.as_mut().unwrap();
+    game.apply(Intent::Move {
+        hero: name,
+        dest: Pos { x, y },
+    })
+    .expect("a walk onto the chest must be legal");
+}
+
+#[when(regex = r"^player (\d+) picks the chest's option (\d+)$")]
+async fn chest_pick(w: &mut GameWorld, _player: u8, pick: u8) {
+    let res = w.game.as_mut().unwrap().apply(Intent::ChooseChest { pick });
+    w.last = Some(res);
+}
+
+#[then(regex = r"^a chest is pending for player (\d+)$")]
+async fn chest_pending(w: &mut GameWorld, player: u8) {
+    let game = w.game.as_ref().unwrap();
+    let p = game
+        .pending_chest
+        .unwrap_or_else(|| panic!("no chest is waiting for player {player}"));
+    assert_eq!(p.player, player, "the chest belongs to another seat");
+}
+
+#[then(regex = r"^no chest is pending for player (\d+)$")]
+async fn no_chest_pending(w: &mut GameWorld, _player: u8) {
+    assert!(
+        w.game.as_ref().unwrap().pending_chest.is_none(),
+        "a chest is still waiting"
+    );
+}
+
+#[then(regex = r#"^"([^"]+?)" is on (\d+) XP$"#)]
+async fn hero_xp_then(w: &mut GameWorld, name: String, xp: u64) {
+    let hero = hero_named(w.game.as_ref().unwrap(), &name);
+    assert_eq!(hero.xp, xp, "{name}'s experience");
+}
+
+#[then(regex = r"^the chest pick is rejected with ([A-Za-z]+)$")]
+async fn chest_rejected(w: &mut GameWorld, want: String) {
+    let got = format!("{:?}", w.last.as_ref().unwrap().as_ref().unwrap_err());
+    assert_eq!(got, want, "wrong reject for the chest pick");
+}
+
 #[then(regex = r"player (\d+)'s hero does not know ([a-z_]+)$")]
 async fn hero_does_not_know(w: &mut GameWorld, player: u8, spell: String) {
     let kind = rustlands_core::game::spell_by_name(&spell).expect("a spell of the table");

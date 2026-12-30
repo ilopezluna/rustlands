@@ -79,6 +79,8 @@ type View = {
     queued?: string | null;
     available?: { kind: string; count: number }[];
   }[];
+  // M20-T2: the chest this seat is being asked about (owner-only on the wire).
+  chest_offer?: { pos: Pos; scrap: number; xp: number };
   // M20-T1: the mines this seat has seen; `owner` is null until somebody takes
   // one, and the amount is what it pays every day.
   mines?: { pos: Pos; resource: string; amount: number; owner: number | null }[];
@@ -249,6 +251,31 @@ function renderLevelUp(): void {
     b.textContent = `${i + 1} · ${offerLabel(offer.options[i])}`;
     b.onclick = () => {
       send({ type: "levelup", pick: i });
+      box.style.display = "none";
+    };
+  }
+}
+
+/// M20-T2: the chest question. It does NOT close on ESC — the pick is the
+/// turn's action; the server keeps it waiting until the seat answers.
+function renderChest(): void {
+  const box = document.getElementById("chestBox");
+  if (!box) return;
+  const offer = state.view?.chest_offer;
+  if (!offer) {
+    box.style.display = "none";
+    return;
+  }
+  box.style.display = "flex";
+  const title = document.getElementById("chestTitle");
+  if (title) title.textContent = "a chest — pick one";
+  const labels = [`+${offer.scrap} scrap`, `+${offer.xp} xp`];
+  for (let i = 0; i < 2; i++) {
+    const b = document.getElementById(`chest${i}`);
+    if (!b) continue;
+    b.textContent = labels[i];
+    b.onclick = () => {
+      send({ type: "chest", pick: i });
       box.style.display = "none";
     };
   }
@@ -2346,6 +2373,7 @@ function render(): void {
   battlePanelsRender();
   spellButtonsRender();
   adventureHudRender();
+  renderChest();
   (window as unknown as { RL: unknown }).RL = {
     view: state.view,
     battle: state.battle,
