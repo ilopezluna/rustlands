@@ -1119,6 +1119,34 @@ async fn hero_no_skills_wire(w: &mut WSWorld, player: u8) {
     );
 }
 
+/// M18-T1: the artefacts this seat has seen ride the snapshot.
+#[then(regex = r"the snapshot carries an artefact on \((\d+),(\d+)\)")]
+async fn wire_artifact_on(w: &mut WSWorld, x: u8, y: u8) {
+    let v = w.last_view.as_ref().expect("no snapshot captured");
+    assert!(
+        v.artifacts.iter().any(|a| a.pos.x == x && a.pos.y == y),
+        "no artefact on ({x},{y}) on the snapshot: {:?}",
+        v.artifacts
+    );
+}
+
+/// M18-T1: a fresh hero's bag is empty (the payload shape the panel reads).
+#[then(regex = r"player (\d+)'s hero carries no artefacts on the wire")]
+async fn hero_no_artifacts_wire(w: &mut WSWorld, player: u8) {
+    let v = w.last_view.as_ref().expect("no snapshot captured");
+    let hero = v
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .expect("the player has no hero");
+    assert!(
+        hero.artifacts.is_empty(),
+        "player {player} arrived carrying {:?}",
+        hero.artifacts
+    );
+}
+
 async fn drain_battle_snapshots(w: &mut WSWorld, player: u8) {
     let party = party_of(player, &w.creator, &w.joiner);
     let mut views = vec![];
