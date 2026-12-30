@@ -1176,7 +1176,10 @@ async fn battle_book_wire(w: &mut WSWorld, name: String, cost: u16, target: Stri
         .find(|s| s.name == name)
         .unwrap_or_else(|| panic!("{name} is not on the served book: {:?}", bv.your_spells));
     assert_eq!(s.cost, cost, "{name}'s price on the view");
-    assert_eq!(format!("{:?}", s.target).to_lowercase(), target.to_lowercase());
+    assert_eq!(
+        format!("{:?}", s.target).to_lowercase(),
+        target.to_lowercase()
+    );
 }
 
 async fn drain_battle_snapshots(w: &mut WSWorld, player: u8) {
