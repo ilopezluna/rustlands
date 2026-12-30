@@ -1359,6 +1359,117 @@ async fn hero_skill_is(w: &mut GameWorld, name: String, skill: String, rank: u8)
     );
 }
 
+// --- M18-T1: artefacts ---
+
+fn artifact_named(name: &str) -> rustlands_core::game::ArtifactKind {
+    use rustlands_core::game::ArtifactKind;
+    match name {
+        "swift boots" => ArtifactKind::SwiftBoots,
+        "oiled blade" => ArtifactKind::OiledBlade,
+        "charged cell" => ArtifactKind::ChargedCell,
+        other => panic!("no such artefact {other}"),
+    }
+}
+
+#[given(regex = r#"an artefact "([^"]+?)" on \((\d+),(\d+)\)"#)]
+async fn place_artifact(w: &mut GameWorld, name: String, x: u8, y: u8) {
+    w.game
+        .as_mut()
+        .unwrap()
+        .place_artifact(artifact_named(&name), Pos { x, y });
+}
+
+#[given(regex = r#"hero "([^"]+?)" of player (\d+) carries "([^"]+?)""#)]
+async fn hero_carries(w: &mut GameWorld, name: String, _player: u8, artifact: String) {
+    assert!(
+        w.game
+            .as_mut()
+            .unwrap()
+            .hero_mut(&name)
+            .take(artifact_named(&artifact)),
+        "the bag must accept one artefact"
+    );
+}
+
+#[given(regex = r#"hero "([^"]+?)" of player (\d+) carrying (\d+) artefacts"#)]
+async fn hero_carries_n(w: &mut GameWorld, name: String, _player: u8, count: usize) {
+    let hero = w.game.as_mut().unwrap().hero_mut(&name);
+    for i in 0..count {
+        let kind = rustlands_core::game::ALL_ARTIFACTS[i % 3];
+        assert!(hero.take(kind), "the bag must accept {count} artefacts");
+    }
+}
+
+#[then(regex = r#""([^"]+?)" carries "([^"]+?)""#)]
+async fn hero_carries_is(w: &mut GameWorld, name: String, artifact: String) {
+    let hero = w.game.as_ref().unwrap().hero(&name);
+    assert!(
+        hero.carries(artifact_named(&artifact)),
+        "{name} must carry {artifact}, carries {:?}",
+        hero.artifacts
+    );
+}
+
+#[then(regex = r#""([^"]+?)" carries (\d+) artefacts"#)]
+async fn hero_bag_size(w: &mut GameWorld, name: String, count: usize) {
+    let hero = w.game.as_ref().unwrap().hero(&name);
+    assert_eq!(hero.artifacts.len(), count, "{name}'s bag");
+}
+
+#[then(regex = r#"the artefact at \((\d+),(\d+)\) is gone"#)]
+async fn artifact_gone(w: &mut GameWorld, x: u8, y: u8) {
+    let game = w.game.as_ref().unwrap();
+    assert!(
+        !game.artifacts.iter().any(|a| a.pos == Pos { x, y }),
+        "an artefact still lies on ({x},{y})"
+    );
+}
+
+#[then(regex = r#"the artefact at \((\d+),(\d+)\) stands there"#)]
+async fn artifact_stands(w: &mut GameWorld, x: u8, y: u8) {
+    let game = w.game.as_ref().unwrap();
+    assert!(
+        game.artifacts.iter().any(|a| a.pos == Pos { x, y }),
+        "the artefact on ({x},{y}) was swallowed"
+    );
+}
+
+#[then(regex = r"the view sends an artefact on \((\d+),(\d+)\)")]
+async fn view_lists_artifact(w: &mut GameWorld, x: u8, y: u8) {
+    let v = w.last_view.as_ref().expect("a built view");
+    assert!(
+        v.artifacts.iter().any(|a| a.pos == Pos { x, y }),
+        "no artefact on ({x},{y}) in the view: {:?}",
+        v.artifacts
+    );
+}
+
+#[then(regex = r"the view sends no artefact on \((\d+),(\d+)\)")]
+async fn view_withholds_artifact(w: &mut GameWorld, x: u8, y: u8) {
+    let v = w.last_view.as_ref().expect("a built view");
+    assert!(
+        !v.artifacts.iter().any(|a| a.pos == Pos { x, y }),
+        "the artefact on ({x},{y}) leaked into the view: {:?}",
+        v.artifacts
+    );
+}
+
+#[then(regex = r"player (\d+)'s hero carries no artefacts in the view")]
+async fn hero_artifacts_withheld(w: &mut GameWorld, player: u8) {
+    let v = w.last_view.as_ref().expect("a built view");
+    let hero = v
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .expect("the other hero is in sight");
+    assert!(
+        hero.artifacts.is_empty(),
+        "player {player}'s bag leaked: {:?}",
+        hero.artifacts
+    );
+}
+
 // --- M5 terrain ---
 
 #[given(regex = r#"a rough tile at \((\d+),(\d+)\)"#)]
@@ -1388,9 +1499,9 @@ async fn blocked_tile(w: &mut GameWorld, x: u8, y: u8) {
         .expect("in-bounds terrain");
 }
 
-#[when("the view for player 1 is built")]
-async fn build_view(w: &mut GameWorld) {
-    let v = w.game.as_ref().unwrap().view_for("t", 60, 1);
+#[when(regex = r"the view for player (\d+) is built")]
+async fn build_view(w: &mut GameWorld, player: u8) {
+    let v = w.game.as_ref().unwrap().view_for("t", 60, player);
     w.last_view = Some(v);
 }
 

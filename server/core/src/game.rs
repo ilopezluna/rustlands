@@ -261,6 +261,26 @@ fn levelup_options(hero: &Hero, level: u16) -> [Offer; 2] {
     [Offer::Stat { stat: first }, second]
 }
 
+/// M18-T1: what a hero can find on the road. Three kinds to start; T2 gives
+/// each one a lever to pull.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactKind {
+    SwiftBoots,
+    OiledBlade,
+    ChargedCell,
+}
+
+pub const ALL_ARTIFACTS: [ArtifactKind; 3] = [
+    ArtifactKind::SwiftBoots,
+    ArtifactKind::OiledBlade,
+    ArtifactKind::ChargedCell,
+];
+
+/// M18-T1: the bag's size — six chips fit the hero panel, and HoMM3's own
+/// sixteen-slot window is a milestone of its own.
+pub const MAX_ARTIFACTS: usize = 6;
+
 /// One kind+count entry of a hero's army (one stack per kind, duplicates merge).
 #[derive(Debug, Clone)]
 pub struct HeroStack {
@@ -292,6 +312,8 @@ pub struct Hero {
     pub knowledge: u8,
     /// M17-T3: learned secondary skills, one entry per kind, rank 1..=3.
     pub skills: Vec<Skill>,
+    /// M18-T1: what the hero picked up on the road, capped at `MAX_ARTIFACTS`.
+    pub artifacts: Vec<ArtifactKind>,
     /// M17-T2: levels already crossed and still waiting for the player's pick.
     /// A double level-up queues two offers; the day rollover that ends the
     /// player's turn resolves what is left with each offer's first option.
@@ -327,6 +349,22 @@ impl Hero {
             .iter()
             .find(|s| s.kind == kind)
             .map_or(0, |s| s.rank)
+    }
+
+    /// M18-T1: whether the hero found this artefact.
+    pub fn carries(&self, kind: ArtifactKind) -> bool {
+        self.artifacts.contains(&kind)
+    }
+
+    /// M18-T1: puts an artefact in the bag. A duplicate still takes a slot but
+    /// counts once (one copy of a kind is the rule until T2 says otherwise);
+    /// a full bag refuses and the artefact stays on the map.
+    pub fn take(&mut self, kind: ArtifactKind) -> bool {
+        if self.artifacts.len() >= MAX_ARTIFACTS {
+            return false;
+        }
+        self.artifacts.push(kind);
+        true
     }
 
     /// M17-T3: raises a skill one rank, capped at three.
@@ -378,6 +416,7 @@ impl Hero {
             power: 1,
             knowledge: 1,
             skills: vec![],
+            artifacts: vec![],
             pending: vec![],
         };
         hero.movement_points = hero.daily_allowance();
@@ -390,6 +429,15 @@ pub struct Pile {
     pub pos: Pos,
     pub resource: Resource,
     pub amount: u16,
+}
+
+/// M18-T1: an artefact waiting on the map. A separate list from `piles`: a pile
+/// is a resource plus an amount, an artefact has no amount and the resource
+/// branch must not grow a second head.
+#[derive(Debug, Clone, Copy)]
+pub struct MapArtifact {
+    pub pos: Pos,
+    pub artifact: ArtifactKind,
 }
 
 #[derive(Debug, Clone)]
@@ -613,6 +661,12 @@ pub enum Event {
         amount: u16,
         at: Pos,
     },
+    /// M18-T1: the walk picked an artefact up.
+    ArtifactFound {
+        owner: u8,
+        artifact: ArtifactKind,
+        at: Pos,
+    },
     CombatResolved {
         at: Pos,
         attacker_won: bool,
@@ -778,6 +832,8 @@ pub struct Match {
     pub players: Vec<Player>,
     pub neutrals: Vec<NeutralStack>,
     pub piles: Vec<Pile>,
+    /// M18-T1: the artefacts lying on the map.
+    pub artifacts: Vec<MapArtifact>,
     pub towns: Vec<Town>,
     /// Tile classes (issue #39, seeded since #64/M9-T1): a fresh match is
     /// clear everywhere until `seed_standard` roughs/blocks its arrangement.
@@ -826,6 +882,9 @@ pub struct MatchView {
     pub seen: Option<String>,
     pub players: Vec<PlayerView>,
     pub piles: Vec<PileView>,
+    /// M18-T1: the artefacts this seat has SEEN (static things are remembered).
+    #[serde(default)]
+    pub artifacts: Vec<MapArtifactView>,
     pub neutrals: Vec<NeutralView>,
     pub towns: Vec<TownView>,
 }
@@ -888,6 +947,9 @@ pub struct HeroView {
     /// M17-T3: learned skills and their ranks. Owner-only, like the offer.
     #[serde(default)]
     pub skills: Vec<Skill>,
+    /// M18-T1: what the hero carries. Owner-only, like the skills.
+    #[serde(default)]
+    pub artifacts: Vec<ArtifactKind>,
     /// M17-T2: levels waiting for a pick. Only the OWNING seat ever sees these.
     #[serde(default)]
     pub pending: Vec<LevelUpOfferView>,
@@ -905,6 +967,13 @@ pub struct PileView {
     pub pos: Pos,
     pub resource: Resource,
     pub amount: u16,
+}
+
+/// M18-T1: an artefact on the map, as this seat has seen it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MapArtifactView {
+    pub pos: Pos,
+    pub kind: ArtifactKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -950,6 +1019,7 @@ impl MatchView {
             ],
             neutrals: vec![],
             piles: vec![],
+            artifacts: vec![],
             towns: vec![],
         }
     }
@@ -981,6 +1051,7 @@ impl Match {
             ],
             neutrals: vec![],
             piles: vec![],
+            artifacts: vec![],
             towns: vec![
                 Town {
                     owner: 1,
@@ -1140,6 +1211,10 @@ impl Match {
         });
     }
 
+    pub fn place_artifact(&mut self, artifact: ArtifactKind, pos: Pos) {
+        self.artifacts.push(MapArtifact { pos, artifact });
+    }
+
     pub fn place_neutral(&mut self, unit: Unit, count: u16, pos: Pos) {
         self.neutrals.push(NeutralStack { pos, unit, count });
     }
@@ -1163,6 +1238,12 @@ impl Match {
             }
         }
         self.place_neutral(WOLF, 4, Pos { x: 10, y: 13 });
+        // M18-T1: two artefacts, one inside the home sight (the wire can read it
+        // from the first snapshot) and one out in the wilds. Both OFF the frozen
+        // bot route (15,15)->(10,13)->(10,10)->(5,2) and the human corridor
+        // (0,0)->(5,2), so no pinned walk picks one up by accident.
+        self.place_artifact(ArtifactKind::SwiftBoots, Pos { x: 0, y: 3 });
+        self.place_artifact(ArtifactKind::OiledBlade, Pos { x: 12, y: 1 });
         // M10-T2: the new kinds join the seeding, OFF the frozen bot route
         // and greedy targeting order (nearest target stays (10,13) at 7).
         self.place_neutral(SCAVENGER, 3, Pos { x: 2, y: 9 });
@@ -1330,6 +1411,12 @@ impl Match {
                             } else {
                                 vec![]
                             },
+                            // M18-T1: and so is what the hero carries.
+                            artifacts: if p.id == you {
+                                h.artifacts.clone()
+                            } else {
+                                vec![]
+                            },
                             // M17-T2: an offer is the owner's business alone.
                             pending: if p.id == you {
                                 h.pending
@@ -1363,6 +1450,15 @@ impl Match {
                     pos: p.pos,
                     resource: p.resource,
                     amount: p.amount,
+                })
+                .collect(),
+            artifacts: self
+                .artifacts
+                .iter()
+                .filter(|a| remembered[at(a.pos)])
+                .map(|a| MapArtifactView {
+                    pos: a.pos,
+                    kind: a.artifact,
                 })
                 .collect(),
             neutrals: self
@@ -1549,6 +1645,20 @@ impl Match {
                     amount: pile.amount,
                     at: pile.pos,
                 });
+            }
+            // M18-T1: an artefact is taken like a pile — same "keep walking"
+            // contract — and stays on the map when the bag is full.
+            if let Some(i) = self.artifacts.iter().position(|a| a.pos == to) {
+                let found = self.artifacts[i].artifact;
+                let took = self.hero_mut(name).take(found);
+                if took {
+                    self.artifacts.remove(i);
+                    events.push(Event::ArtifactFound {
+                        owner,
+                        artifact: found,
+                        at: to,
+                    });
+                }
             }
             spent += to_cost;
             cur = to;
