@@ -2200,9 +2200,12 @@ function render(): void {
   else drawMap();
   camFrame();
   if (!state.battle && state.inTown && state.townScene) twRender(state.townScene);
-  for (const id of ["shootBtn", "waitBtn", "defendBtn", "autoBtn", "burstBtn", "buffBtn"]) {
+  for (const id of ["shootBtn", "waitBtn", "defendBtn", "autoBtn"]) {
     (document.getElementById(id) as HTMLElement).style.display = state.battle ? "" : "none";
   }
+  // M19-T1: the spell bar is a container now, and it owns its own buttons.
+  const bar = document.getElementById("spellBar") as HTMLElement | null;
+  if (bar) bar.style.display = state.battle ? "contents" : "none";
   // The minimap belongs to the adventure screen only: a battle owns the frame.
   const mini = document.getElementById("minimap") as HTMLElement | null;
   if (mini) mini.style.display = state.battle ? "none" : "";
