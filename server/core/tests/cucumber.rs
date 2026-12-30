@@ -744,7 +744,7 @@ async fn army_reads(w: &mut GameWorld, name: String, expected: String) {
     assert_eq!(got, expected);
 }
 
-#[when(regex = r#"player (\d+) (?:builds|tries to build) the ([a-z_]+)$"#)]
+#[when(regex = r#"player (\d+) (?:builds|tries to build) the ([a-z0-9_]+)$"#)]
 async fn build_building(w: &mut GameWorld, player: u8, building: String) {
     let res = w.game.as_mut().unwrap().build(player, &building);
     w.last_build = Some(res);
@@ -914,7 +914,7 @@ async fn bot_plays(w: &mut GameWorld, player: u8) {
     w.last = Some(Ok(events));
 }
 
-#[given(regex = r#"player (\d+) has built the ([a-z_]+)"#)]
+#[given(regex = r#"player (\d+) has built the ([a-z0-9_]+)"#)]
 async fn has_built(w: &mut GameWorld, player: u8, building: String) {
     w.game
         .as_mut()
@@ -1684,6 +1684,48 @@ async fn stack_starts_wounded(w: &mut GameWorld, kind: String, hp: u64) {
         .unwrap_or_else(|| panic!("no live {kind} stack"));
     s.pool = hp;
     s.count = s.pool.div_ceil(s.unit.hp as u64) as u16;
+}
+
+// --- M19-T3 the mage guild ---
+
+#[when(regex = r"player (\d+)'s hero visits its own town")]
+async fn hero_visits_town(w: &mut GameWorld, player: u8) {
+    let game = w.game.as_mut().unwrap();
+    let town = game
+        .towns
+        .iter()
+        .find(|t| t.owner == player)
+        .expect("the seat owns a town")
+        .pos;
+    let name = game
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .expect("the seat fields a hero")
+        .name
+        .clone();
+    if game.hero(&name).pos != town {
+        // Walk out and back so the WALK hook fires like a real visit.
+        let away = Pos {
+            x: town.x + 1,
+            y: town.y,
+        };
+        game.apply(Intent::Move {
+            hero: name.clone(),
+            dest: away,
+        })
+        .expect("a step out of town must be legal");
+        game.apply(Intent::Move {
+            hero: name,
+            dest: town,
+        })
+        .expect("walking home must be legal");
+        return;
+    }
+    // Already home: the day cycle is the other teacher.
+    game.apply(Intent::EndTurn).expect("end turn");
+    game.apply(Intent::EndTurn).expect("end turn");
 }
 
 #[then(regex = r"the attacker has (\d+) mana left")]

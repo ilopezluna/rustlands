@@ -531,6 +531,20 @@ pub fn spell_spec(kind: SpellKind) -> SpellSpec {
     }
 }
 
+/// M19-T3: the highest mage guild a town holds — 0 when it has none. The guild's
+/// LEVEL is the ceiling on what a visiting hero can learn.
+pub fn guild_level(t: &Town) -> u8 {
+    if t.buildings.contains(&"mage_guild_3") {
+        3
+    } else if t.buildings.contains(&"mage_guild_2") {
+        2
+    } else if t.buildings.contains(&"mage_guild") {
+        1
+    } else {
+        0
+    }
+}
+
 /// M19-T1: the wire carries spell NAMES, so the board resolves them here.
 pub fn spell_by_name(name: &str) -> Option<SpellKind> {
     ALL_SPELLS
@@ -1031,6 +1045,11 @@ pub enum Event {
     BuildingBuilt {
         player: u8,
         building: String,
+    },
+    /// M19-T3: the town's mage guild taught the hero a spell.
+    SpellLearned {
+        player: u8,
+        spell: SpellKind,
     },
 }
 
@@ -1978,23 +1997,18 @@ impl Match {
             spent += to_cost;
             cur = to;
             self.hero_mut(name).pos = to;
-            // M3: stepping onto the OWN town collects the garrison into the army.
-            if !self
+            // M3: stepping onto the OWN town collects the garrison into the army;
+            // M19-T3: and the mage guild teaches whatever its level covers.
+            if let Some(i) = self
                 .towns
                 .iter()
-                .any(|t| t.owner == owner && t.pos == to && !t.garrison.is_empty())
+                .position(|t| t.owner == owner && t.pos == to)
             {
-                steps.push(to);
-                continue;
-            }
-            let town = self
-                .towns
-                .iter_mut()
-                .find(|t| t.owner == owner && t.pos == to)
-                .unwrap();
-            let collected = std::mem::take(&mut town.garrison);
-            for stack in collected {
-                self.add_units(owner, stack.unit, stack.count);
+                let collected = std::mem::take(&mut self.towns[i].garrison);
+                for stack in collected {
+                    self.add_units(owner, stack.unit, stack.count);
+                }
+                events.extend(self.learn_from_guild(owner));
             }
             steps.push(to);
         }
@@ -2007,6 +2021,43 @@ impl Match {
             mp_left,
         });
         Ok(events)
+    }
+
+    /// M19-T3: what the owner's mage guild can teach this hero RIGHT NOW — every
+    /// spell at or below the guild's level it does not already know. Deterministic
+    /// on purpose: one faction, one book, and a scenario can say exactly what a
+    /// guild of each level hands over.
+    pub fn learn_from_guild(&mut self, player_id: u8) -> Vec<Event> {
+        let Some(level) = self
+            .towns
+            .iter()
+            .find(|t| t.owner == player_id)
+            .map(guild_level)
+        else {
+            return vec![];
+        };
+        if level == 0 {
+            return vec![];
+        }
+        let Some(hero) = self
+            .players
+            .iter_mut()
+            .find(|p| p.id == player_id)
+            .and_then(|p| p.hero.as_mut())
+        else {
+            return vec![];
+        };
+        let mut events = vec![];
+        for kind in ALL_SPELLS {
+            if spell_spec(kind).level <= level && !hero.knows(kind) {
+                hero.learn_spell(kind);
+                events.push(Event::SpellLearned {
+                    player: player_id,
+                    spell: kind,
+                });
+            }
+        }
+        events
     }
 
     /// Turn order skips eliminated players; when the turn wraps around to the
@@ -2088,6 +2139,22 @@ impl Match {
                 }
             }
             events.push(Event::MovementReset);
+            // M19-T3: a hero that ends the day inside its own town studies its
+            // mage guild — the same teacher the walk-in gives, on the day cycle.
+            let in_town: Vec<u8> = self
+                .players
+                .iter()
+                .filter_map(|p| {
+                    let h = p.hero.as_ref()?;
+                    self.towns
+                        .iter()
+                        .any(|t| t.owner == p.id && t.pos == h.pos)
+                        .then_some(p.id)
+                })
+                .collect();
+            for id in in_town {
+                events.extend(self.learn_from_guild(id));
+            }
         }
         self.current = idx;
         // M13-T3: a new day re-reveals around every hero and town.
@@ -2213,6 +2280,25 @@ impl Match {
                 ],
                 Some("barracks"),
             )),
+            // M19-T3: the mage guild chain — its level caps what a visiting hero
+            // can learn, so the three tiers are three ceilings.
+            "mage_guild" => Some((vec![(Resource::Scrap, 400), (Resource::Cells, 250)], None)),
+            "mage_guild_2" => Some((
+                vec![
+                    (Resource::Scrap, 800),
+                    (Resource::Cells, 500),
+                    (Resource::Components, 200),
+                ],
+                Some("mage_guild"),
+            )),
+            "mage_guild_3" => Some((
+                vec![
+                    (Resource::Scrap, 1400),
+                    (Resource::Cells, 900),
+                    (Resource::Components, 400),
+                ],
+                Some("mage_guild_2"),
+            )),
             _ => None,
         }
     }
@@ -2283,6 +2369,9 @@ impl Match {
             "kennel" => "kennel",
             "den" => "den",
             "crypt" => "crypt",
+            "mage_guild" => "mage_guild",
+            "mage_guild_2" => "mage_guild_2",
+            "mage_guild_3" => "mage_guild_3",
             _ => unreachable!(),
         }
     }
