@@ -18,6 +18,7 @@
       #heroChip span { color: #aad8ff; }
       #mpChip { color: #f5b942 !important; }
       #armyRow { display: flex; gap: 4px; flex-wrap: wrap; }
+      #artifactRow { display: none; gap: 4px; flex-wrap: wrap; }
       .chip { display: flex; gap: 3px; align-items: center; border: 1px solid #465; border-radius: 6px; padding: 2px 6px; background: #151515; }
       .chip img { width: 18px; height: 18px; image-rendering: pixelated; }
       .chip span { color: #ddd; font-size: 12px; }
@@ -55,6 +56,7 @@
       <div id="turnBanner">waiting…</div>
       <div id="heroChip"><img src="sprites/hero_avatar.png" alt="hero" /><span id="heroName">—</span><span id="statChip" title="attack · defense · power · knowledge">—</span><span id="skillChip" title="secondary skills and rank pips" style="display:none"></span><span id="mpChip" title="movement points left today">—</span></div>
       <div id="armyRow"></div>
+      <div id="artifactRow"></div>
     </div>
     <div id="hud">
       <label title="Player 2 is the server's bot — nobody joins the seat"><input type="checkbox" id="botToggle" style="vertical-align:middle" /> vs bot</label>
