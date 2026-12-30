@@ -59,10 +59,15 @@ type View = {
       pending?: { level: number; options: Offer[] }[];
       // M17-T3: learned secondary skills (owner-only, like the offer).
       skills?: { kind: string; rank: number }[];
+      // M18-T1: what the hero carries (owner-only on the wire).
+      artifacts?: string[];
       army: { kind: string; count: number }[];
     } | null;
   }[];
   piles: { pos: Pos; resource: string; amount: number }[];
+  // M18-T1: artefacts this seat has seen. They are not obstacles: the advisory
+  // router walks over them, so `occupied()` must never learn this list.
+  artifacts: { pos: Pos; kind: string }[];
   neutrals: { pos: Pos; count: number; kind: string }[];
   towns: {
     owner: number;
@@ -303,6 +308,10 @@ function describe(events: Record<string, unknown>[]): string {
         out.push(`+${e.amount as number} ${String(e.resource)}`);
         sfx("coin");
         break;
+      case "artifactFound":
+        out.push(`+ ${artifactLook(String(e.artifact)).name}`);
+        sfx("coin", 0.7);
+        break;
       case "playerEliminated":
         out.push(`p${Number(e.player)} eliminated`);
         break;
@@ -411,6 +420,8 @@ function hudTopRender(): void {
     set("mpChip", "—");
     set("statChip", "—");
     set("skillChip", "");
+    const artRow = document.getElementById("artifactRow");
+    if (artRow) artRow.style.display = "none";
     renderLevelUp();
     row.replaceChildren();
     return;
@@ -444,6 +455,29 @@ function hudTopRender(): void {
     num.textContent = `${s.count}`;
     chip.append(img, num);
     row.append(chip);
+  }
+  // M18-T3: what the hero carries — one chip per artefact. The icon is a
+  // placeholder crate tinted per kind; the tooltip carries name and effect.
+  const artRow = document.getElementById("artifactRow");
+  if (artRow) {
+    artRow.replaceChildren();
+    const carried = hero.artifacts ?? [];
+    for (const kind of carried) {
+      const look = artifactLook(kind);
+      const chip = document.createElement("span");
+      chip.className = "chip";
+      chip.title = look.name;
+      const img = document.createElement("img");
+      img.src = "sprites/pile_cells.png"; // placeholder until the art pass
+      img.alt = look.name;
+      // A tinted glow, because the texture is shared with the resource piles.
+      img.style.filter = `drop-shadow(0 0 3px #${look.tint.toString(16).padStart(6, "0")})`;
+      const label = document.createElement("span");
+      label.textContent = look.short;
+      chip.append(img, label);
+      artRow.append(chip);
+    }
+    artRow.style.display = carried.length ? "flex" : "none";
   }
 }
 
@@ -1057,6 +1091,19 @@ function pileSprite(resource: string): SpriteKey {
   return resource === "scrap" ? "pile_scrap" : resource === "cells" ? "pile_cells" : "pile_components";
 }
 
+// M18-T3: an artefact is drawn with a PLACEHOLDER texture (a resource crate)
+// until an art pass, told apart by its tint and its name. One table for the
+// map, the panel and the tooltip, so the three surfaces cannot disagree.
+const ARTIFACT_LOOK: Record<string, { name: string; short: string; tint: number }> = {
+  swift_boots: { name: "swift boots · +300 movement a day", short: "boots", tint: 0x9dd3ff },
+  oiled_blade: { name: "oiled blade · +1 attack, +1 defense", short: "blade", tint: 0xffd27a },
+  charged_cell: { name: "charged cell · +4 spell points", short: "cell", tint: 0xc9a0ff },
+};
+
+function artifactLook(kind: string): { name: string; short: string; tint: number } {
+  return ARTIFACT_LOOK[kind] ?? { name: kind, short: kind.slice(0, 5), tint: 0xc9a0ff };
+}
+
 // Neutrals render the sprite of their wire-declared kind; colors are per kind
 // so the no-texture fallback still separates stack types (T2 #49).
 function neutralSprite(kind: string): SpriteKey {
@@ -1501,6 +1548,8 @@ function hoverPath(v: View, goal: { x: number; y: number }): { path: Pos[]; cost
   if (!hero) return null;
   const pathfinding = hero.skills?.find((s) => s.kind === "pathfinding")?.rank ?? 0;
   const terrain = v.terrain ?? "";
+  // M18-T3: artefacts are NOT obstacles — the walk picks one up in stride, so
+  // this list must never learn about them.
   const occupied = (x: number, y: number): boolean =>
     v.neutrals.some((n) => n.pos.x === x && n.pos.y === y) ||
     (v.players.some((p) => p.hero && p.id !== v.you && p.hero.pos.x === x && p.hero.pos.y === y) ?? false);
@@ -1640,10 +1689,21 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
   const centre = (x: number, y: number) => ({ x: x * TILE + TILE / 2, y: y * TILE + TILE / 2 });
   const want = {
     pile: new Set<string>(),
+    artifact: new Set<string>(),
     neu: new Set<string>(),
     town: new Set<string>(),
     hero: new Set<string>(),
   };
+
+  for (const found of v.artifacts ?? []) {
+    // M18-T3: its own prefix so a taken artefact pops (the pile arm is separate).
+    const k = `artifact:${found.pos.x},${found.pos.y}`;
+    want.artifact.add(`${k}:img`);
+    const c = centre(found.pos.x, found.pos.y);
+    ensureSprite(scene, `${k}:img`, c.x, c.y, "pile_cells", 0xc9a0ff, 20, artifactLook(found.kind).tint);
+    ensureText(scene, `${k}:txt`, c.x - 14, c.y - 6, artifactLook(found.kind).short, "#d7c4ff", 8);
+    want.artifact.add(`${k}:txt`);
+  }
 
   for (const pile of v.piles) {
     const k = `pile:${pile.pos.x},${pile.pos.y}`;
@@ -1748,6 +1808,12 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
     if (!n || n === "map:bg" || n === "map:line" || n.startsWith("terr:")) continue;
     if (n.startsWith("pile:")) {
       if (!want.pile.has(n)) popAndDestroy(scene, o);
+    } else if (n.startsWith("artifact:")) {
+      // A taken artefact pops; its label dies with it (no tween on text).
+      if (!want.artifact.has(n)) {
+        if (n.endsWith(":img")) popAndDestroy(scene, o);
+        else o.destroy();
+      }
     } else if (n.startsWith("neu:")) {
       if (!want.neu.has(n)) o.destroy();
     } else if (n.startsWith("town:")) {
