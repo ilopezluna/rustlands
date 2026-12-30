@@ -759,7 +759,7 @@ fn build_battle(
             .iter()
             .find(|p| p.id == pid)
             .and_then(|p| p.hero.as_ref())
-            .map(|h| (h.mana, rustlands_core::game::mana_max(h.knowledge)))
+            .map(|h| (h.mana, h.mana_max()))
             .unwrap_or((0, 0))
     };
     let (mana0, max0) = mana_of(attacker_player);
