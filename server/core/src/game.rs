@@ -984,6 +984,15 @@ fn stock_dwelling(t: &mut Town, building: &str, events: &mut Vec<Event>) {
 /// Daily cell income a town produces from its hall tier (issue #18). Each
 /// tier DOUBLES the one below (M14-T1): HoMM3 pays 500/1000/2000/4000 gold,
 /// so its capital is worth eight villages, not five.
+/// M20-T1: what a seat's mines bring in each day of one resource.
+pub fn mine_income(mines: &[Mine], owner: u8, resource: Resource) -> u16 {
+    mines
+        .iter()
+        .filter(|m| m.owner == Some(owner) && m.resource == resource)
+        .map(|m| m.amount)
+        .fold(0u16, |acc, a| acc.saturating_add(a))
+}
+
 pub fn town_income(t: &Town) -> u16 {
     if t.buildings.contains(&"capital") {
         800
@@ -1086,10 +1095,15 @@ pub enum Event {
         kind: String,
         count: u16,
     },
-    /// M3: town income credited at the day rollover.
+    /// M3: town income credited at the day rollover; M20-T1 adds the mines'
+    /// share of the other two resources.
     Income {
         player: u8,
         cells: u16,
+        #[serde(default)]
+        scrap: u16,
+        #[serde(default)]
+        components: u16,
     },
     /// M11-T1: a queued town building completed at the day rollover.
     BuildingBuilt {
@@ -1100,6 +1114,13 @@ pub enum Event {
     SpellLearned {
         player: u8,
         spell: SpellKind,
+    },
+    /// M20-T1: a mine changed hands.
+    MineCaptured {
+        pos: Pos,
+        player: u8,
+        resource: Resource,
+        amount: u16,
     },
     /// M19-T4: an adventure spell went off on the map.
     AdventureCast {
@@ -1216,6 +1237,8 @@ pub struct Match {
     pub piles: Vec<Pile>,
     /// M18-T1: the artefacts lying on the map.
     pub artifacts: Vec<MapArtifact>,
+    /// M20-T1: the mines, each paying its owner once a day.
+    pub mines: Vec<Mine>,
     pub towns: Vec<Town>,
     /// Tile classes (issue #39, seeded since #64/M9-T1): a fresh match is
     /// clear everywhere until `seed_standard` roughs/blocks its arrangement.
@@ -1269,10 +1292,22 @@ pub struct MatchView {
     pub artifacts: Vec<MapArtifactView>,
     pub neutrals: Vec<NeutralView>,
     pub towns: Vec<TownView>,
+    /// M20-T1: the mines this seat has seen (static, so remembered like towns).
+    #[serde(default)]
+    pub mines: Vec<MineView>,
     /// M19-T4: the adventure spells THIS seat's hero knows, with their prices —
     /// the client's map HUD is built from this list, never from fixed names.
     #[serde(default)]
     pub adventure_spells: Vec<AdventureSpellView>,
+}
+
+/// M20-T1: one mine as this seat sees it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MineView {
+    pub pos: Pos,
+    pub resource: Resource,
+    pub amount: u16,
+    pub owner: Option<u8>,
 }
 
 /// M19-T4: one map spell as the snapshot serves it. `tile` says whether the cast
@@ -1361,6 +1396,15 @@ pub struct LevelUpOfferView {
     pub options: [Offer; 2],
 }
 
+/// M20-T1: a mine on the map — a static thing its owner is paid from every day.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mine {
+    pub pos: Pos,
+    pub resource: Resource,
+    pub amount: u16,
+    pub owner: Option<u8>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PileView {
     pub pos: Pos,
@@ -1420,6 +1464,7 @@ impl MatchView {
             piles: vec![],
             artifacts: vec![],
             towns: vec![],
+            mines: vec![],
             adventure_spells: vec![],
         }
     }
@@ -1452,6 +1497,7 @@ impl Match {
             neutrals: vec![],
             piles: vec![],
             artifacts: vec![],
+            mines: vec![],
             towns: vec![
                 Town {
                     owner: 1,
@@ -1611,6 +1657,16 @@ impl Match {
         });
     }
 
+    /// M20-T1: a mine — unowned until a hero steps on it.
+    pub fn place_mine(&mut self, resource: Resource, amount: u16, pos: Pos) {
+        self.mines.push(Mine {
+            pos,
+            resource,
+            amount,
+            owner: None,
+        });
+    }
+
     pub fn place_artifact(&mut self, artifact: ArtifactKind, pos: Pos) {
         self.artifacts.push(MapArtifact { pos, artifact });
     }
@@ -1651,6 +1707,11 @@ impl Match {
         // and greedy targeting order (nearest target stays (10,13) at 7).
         self.place_neutral(SCAVENGER, 3, Pos { x: 2, y: 9 });
         self.place_neutral(GHOUL, 2, Pos { x: 13, y: 6 });
+        // M20-T1: two mines, both OFF the frozen bot route
+        // (15,15)->(10,13)->(10,10)->(5,2), the human corridor (0,0)->(5,2) and
+        // every seeded neutral above.
+        self.place_mine(Resource::Scrap, 2, Pos { x: 1, y: 7 });
+        self.place_mine(Resource::Cells, 100, Pos { x: 13, y: 9 });
         // M9-T1 (#64): standard matches finally use the terrain classes.
         // Deterministic placement, chosen OFF the frozen wire choreography
         // (endings-over-wire bot route (15,15)->(10,13)->(10,10)->(5,2) and
@@ -1987,6 +2048,17 @@ impl Match {
                         .collect(),
                 })
                 .collect(),
+            mines: self
+                .mines
+                .iter()
+                .filter(|m| remembered[at(m.pos)])
+                .map(|m| MineView {
+                    pos: m.pos,
+                    resource: m.resource,
+                    amount: m.amount,
+                    owner: m.owner,
+                })
+                .collect(),
             // M19-T4: the owner's map spells, priced — the wire is the client's
             // only source, and another seat's hero has no book to serve.
             adventure_spells: self
@@ -2177,6 +2249,22 @@ impl Match {
             spent += to_cost;
             cur = to;
             self.hero_mut(name).pos = to;
+            // M20-T1: a mine changes hands with the step that lands on it. A guard
+            // standing there stopped the walk above, so the capture only happens on
+            // a later, unguarded visit.
+            if let Some(m) = self
+                .mines
+                .iter()
+                .position(|m| m.pos == to && m.owner != Some(owner))
+            {
+                self.mines[m].owner = Some(owner);
+                events.push(Event::MineCaptured {
+                    pos: to,
+                    player: owner,
+                    resource: self.mines[m].resource,
+                    amount: self.mines[m].amount,
+                });
+            }
             // M3: stepping onto the OWN town collects the garrison into the army;
             // M19-T3: and the mage guild teaches whatever its level covers.
             if let Some(i) = self
@@ -2283,7 +2371,8 @@ impl Match {
                     h.mana = h.daily_mana(); // M17-T1 cap + M17-T3 mysticism
                 }
             }
-            // M3: town income lands with the day cycle (issue #18).
+            // M3: town income lands with the day cycle (issue #18); M20-T1 adds
+            // one credit per seat for the mines it owns.
             for t in &self.towns {
                 let income = town_income(t);
                 if income > 0 {
@@ -2292,8 +2381,30 @@ impl Match {
                     events.push(Event::Income {
                         player: t.owner,
                         cells: income,
+                        scrap: 0,
+                        components: 0,
                     });
                 }
+            }
+            let ids: Vec<u8> = self.players.iter().map(|p| p.id).collect();
+            for id in ids {
+                let cells = mine_income(&self.mines, id, Resource::Cells);
+                let scrap = mine_income(&self.mines, id, Resource::Scrap);
+                let components = mine_income(&self.mines, id, Resource::Components);
+                if cells == 0 && scrap == 0 && components == 0 {
+                    continue;
+                }
+                if let Some(p) = self.players.iter_mut().find(|p| p.id == id) {
+                    p.cells = p.cells.saturating_add(cells);
+                    p.scrap = p.scrap.saturating_add(scrap);
+                    p.components = p.components.saturating_add(components);
+                }
+                events.push(Event::Income {
+                    player: id,
+                    cells,
+                    scrap,
+                    components,
+                });
             }
             // M14-T3: the first day of every week beyond the first refills every
             // built dwelling — HoMM3 towns accumulate what you do not buy.

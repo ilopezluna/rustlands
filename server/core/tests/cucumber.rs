@@ -1858,6 +1858,72 @@ async fn map_spells_read(w: &mut GameWorld, player: u8, expected: String) {
     assert_eq!(got.join(", "), expected, "player {player}'s map spells");
 }
 
+// --- M20-T1 the mines ---
+
+fn resource_of(word: &str) -> rustlands_core::game::Resource {
+    use rustlands_core::game::Resource;
+    match word {
+        "a scrap" | "scrap" => Resource::Scrap,
+        "a cells" | "cells" => Resource::Cells,
+        "a components" | "components" => Resource::Components,
+        other => panic!("no such resource {other}"),
+    }
+}
+
+#[given(regex = r"a (scrap|cells|components) mine of (\d+) stands at \((\d+),(\d+)\)$")]
+async fn mine_stands(w: &mut GameWorld, resource: String, amount: u16, x: u8, y: u8) {
+    let res = resource_of(&resource);
+    w.game
+        .as_mut()
+        .unwrap()
+        .place_mine(res, amount, Pos { x, y });
+}
+
+#[given(regex = r"a (scrap|cells|components) mine of (\d+) belongs to player (\d+)$")]
+async fn mine_owned(w: &mut GameWorld, resource: String, amount: u16, player: u8) {
+    let res = resource_of(&resource);
+    let game = w.game.as_mut().unwrap();
+    // A mine needs a tile: park it far from every walk this test makes.
+    game.place_mine(res, amount, Pos { x: 3, y: 3 });
+    let mine = game.mines.last_mut().unwrap();
+    mine.owner = Some(player);
+}
+
+#[then(regex = r"the mine at \((\d+),(\d+)\) belongs to (player \d+|nobody)$")]
+async fn mine_owner(w: &mut GameWorld, x: u8, y: u8, who: String) {
+    let game = w.game.as_ref().unwrap();
+    let mine = game
+        .mines
+        .iter()
+        .find(|m| m.pos == Pos { x, y })
+        .expect("a mine stands there");
+    let want = if who == "nobody" {
+        None
+    } else {
+        Some(who.replace("player ", "").parse::<u8>().unwrap())
+    };
+    assert_eq!(mine.owner, want, "the mine at ({x},{y})");
+}
+
+#[then(regex = r"player (\d+)'s mine income of (scrap|cells|components) reads (\d+)$")]
+async fn mine_income_reads(w: &mut GameWorld, player: u8, resource: String, want: u16) {
+    let game = w.game.as_ref().unwrap();
+    let res = resource_of(&resource);
+    assert_eq!(
+        rustlands_core::game::mine_income(&game.mines, player, res),
+        want,
+        "player {player}'s {resource} income"
+    );
+}
+
+#[then(regex = r"the view lists the mine at \((\d+),(\d+)\) and not the one at \((\d+),(\d+)\)$")]
+async fn view_lists_mine_fog(w: &mut GameWorld, x: u8, y: u8, hx: u8, hy: u8) {
+    let v = w.last_view.as_ref().expect("a built view");
+    let has = |px: u8, py: u8| v.mines.iter().any(|m| m.pos == Pos { x: px, y: py });
+    assert!(has(x, y), "the mine at ({x},{y}) must ride the view");
+    assert!(!has(hx, hy), "the mine at ({hx},{hy}) is out of sight");
+}
+
 #[then(regex = r"player (\d+)'s hero does not know ([a-z_]+)$")]
 async fn hero_does_not_know(w: &mut GameWorld, player: u8, spell: String) {
     let kind = rustlands_core::game::spell_by_name(&spell).expect("a spell of the table");
