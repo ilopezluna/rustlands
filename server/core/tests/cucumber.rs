@@ -1980,6 +1980,90 @@ async fn chest_rejected(w: &mut GameWorld, want: String) {
     assert_eq!(got, want, "wrong reject for the chest pick");
 }
 
+// --- M20-T3 the guard posts ---
+
+#[given(regex = r#"^a guard post of "([^"]+?)" stands at \((\d+),(\d+)\)$"#)]
+async fn guard_post_stands(w: &mut GameWorld, army: String, x: u8, y: u8) {
+    let stacks: Vec<rustlands_core::game::HeroStack> = army
+        .split("; ")
+        .map(|s| {
+            let (count, kind) = s.split_once(' ').expect("a stack reads \"N kind\"");
+            rustlands_core::game::HeroStack {
+                unit: rustlands_core::battle::unit_kind(kind),
+                count: count.parse().expect("a stack count"),
+            }
+        })
+        .collect();
+    w.game
+        .as_mut()
+        .unwrap()
+        .place_guard_post(stacks, Pos { x, y });
+}
+
+/// M20-T3: two walls of blocked tiles above and below a pass, so a route
+/// further east MUST cross the tile at `(x,y)`.
+#[given(regex = r"^a walled corridor around \((\d+),(\d+)\)$")]
+async fn walled_corridor(w: &mut GameWorld, x: u8, y: u8) {
+    let game = w.game.as_mut().unwrap();
+    // Both neighbouring rows, from the map's west edge to four tiles east of
+    // the post: the hero's own row is the only way through.
+    for wx in 0..=x + 3 {
+        for dy in [y - 1, y + 1] {
+            game.place_terrain(wx, dy, rustlands_core::game::Terrain::Blocked)
+                .expect("in-bounds terrain");
+        }
+    }
+}
+
+#[given(regex = r"^the guard post at \((\d+),(\d+)\) is breached$")]
+async fn guard_post_breached(w: &mut GameWorld, x: u8, y: u8) {
+    assert!(
+        w.game.as_mut().unwrap().breach_guard_post(Pos { x, y }),
+        "the post at ({x},{y}) was already open"
+    );
+}
+
+#[then(regex = r"^the guard post at \((\d+),(\d+)\) is breached$")]
+async fn guard_post_is_breached(w: &mut GameWorld, x: u8, y: u8) {
+    let game = w.game.as_ref().unwrap();
+    let p = game
+        .guard_posts
+        .iter()
+        .find(|p| p.pos == Pos { x, y })
+        .expect("a post stands there");
+    assert!(p.breached, "the post at ({x},{y}) still holds");
+}
+
+#[then(regex = r"^the encounter kind is a guard post$")]
+async fn encounter_is_post(w: &mut GameWorld) {
+    let evs = w
+        .last
+        .as_ref()
+        .expect("a walk happened")
+        .as_ref()
+        .expect("the walk was accepted");
+    assert!(
+        evs.iter().any(|e| matches!(
+            e,
+            rustlands_core::game::Event::EncounterPending {
+                kind: rustlands_core::game::EncounterKind::GuardPost,
+                ..
+            }
+        )),
+        "no guard-post encounter in {evs:?}"
+    );
+}
+
+#[then(
+    regex = r"^the view lists the guard post at \((\d+),(\d+)\) and not the one at \((\d+),(\d+)\)$"
+)]
+async fn view_lists_post_fog(w: &mut GameWorld, x: u8, y: u8, hx: u8, hy: u8) {
+    let v = w.last_view.as_ref().expect("a built view");
+    let has = |px: u8, py: u8| v.guard_posts.iter().any(|p| p.pos == Pos { x: px, y: py });
+    assert!(has(x, y), "the post at ({x},{y}) must ride the view");
+    assert!(!has(hx, hy), "the post at ({hx},{hy}) is out of sight");
+}
+
 #[then(regex = r"player (\d+)'s hero does not know ([a-z_]+)$")]
 async fn hero_does_not_know(w: &mut GameWorld, player: u8, spell: String) {
     let kind = rustlands_core::game::spell_by_name(&spell).expect("a spell of the table");

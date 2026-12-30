@@ -39,6 +39,10 @@ enum Encounter {
     Town {
         pos: Pos,
     },
+    /// M20-T3: an unbreached guard post — its army fights, a win opens the pass.
+    GuardPost {
+        pos: Pos,
+    },
 }
 
 struct BattleState {
@@ -469,6 +473,20 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
                 events.extend(lm.game.kill_hero(bs.attacker_player));
             }
         }
+        Encounter::GuardPost { pos } => {
+            if winner == 0 {
+                lm.game.set_army(bs.attacker_player, survivors.clone());
+                lm.game.breach_guard_post(pos);
+                events.push(Event::GuardPostBreached {
+                    pos,
+                    player: bs.attacker_player,
+                });
+                lm.game.finish_move(&bs.attacker_hero, pos);
+                charge_entry(lm, &bs.attacker_hero, pos);
+            } else {
+                events.extend(lm.game.kill_hero(bs.attacker_player));
+            }
+        }
         Encounter::EnemyHero { player, pos } => {
             if winner == 0 {
                 lm.game.set_army(bs.attacker_player, survivors.clone());
@@ -703,6 +721,26 @@ fn build_battle(
                 paused_at: Instant::now(),
             }
         }
+        EncounterKind::GuardPost => {
+            // M20-T3: the post's own army is the defender, stat-less like a
+            // town's garrison — no hero stands on that wall.
+            let army: Vec<(u16, rustlands_core::game::Unit)> = lm
+                .game
+                .guard_posts
+                .iter()
+                .find(|p| p.pos == pos)
+                .map(|p| p.army.iter().map(|s| (s.count, s.unit)).collect())
+                .unwrap_or_default();
+            BattleState {
+                battle: battle::Battle::new(attacker, army),
+                attacker_hero: attacker_hero.to_string(),
+                attacker_player,
+                // Nobody owns the wall: the server plays its side.
+                defender_player: None,
+                encounter: Encounter::GuardPost { pos },
+                paused_at: Instant::now(),
+            }
+        }
         EncounterKind::EnemyTown => {
             // M15-T1: the town's garrison is the defending army; the owner is
             // the seat the battle is fought against.
@@ -849,6 +887,58 @@ mod unit {
             .map(|s| format!("{} {}", s.count, s.unit.kind))
             .collect();
         assert_eq!(defenders, vec!["4 raiders".to_string()]);
+    }
+
+    /// M20-T3: a post's army is the defender, and a win opens the pass.
+    #[test]
+    fn a_won_post_battle_breaches_the_pass() {
+        let mut lm = live_match();
+        let pos = Pos { x: 6, y: 6 };
+        lm.game.place_guard_post(
+            vec![rustlands_core::game::HeroStack {
+                unit: rustlands_core::game::RAIDER,
+                count: 2,
+            }],
+            pos,
+        );
+        let bs = build_battle(&lm, "Ash", 1, pos, EncounterKind::GuardPost);
+        assert_eq!(bs.defender_player, None, "nobody owns the wall");
+        let defenders: Vec<String> = bs
+            .battle
+            .stacks
+            .iter()
+            .filter(|s| s.side == 1)
+            .map(|s| format!("{} {}", s.count, s.unit.kind))
+            .collect();
+        assert_eq!(defenders, vec!["2 raiders".to_string()]);
+        let events = battle_aftermath(&mut lm, bs, 0);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::GuardPostBreached { .. })),
+            "no breach in {events:?}"
+        );
+        assert!(lm.game.guard_posts.iter().all(|p| p.breached));
+    }
+
+    /// M20-T3: a lost battle leaves the wall standing.
+    #[test]
+    fn a_lost_post_battle_leaves_the_wall() {
+        let mut lm = live_match();
+        let pos = Pos { x: 6, y: 6 };
+        lm.game.place_guard_post(
+            vec![rustlands_core::game::HeroStack {
+                unit: rustlands_core::game::RAIDER,
+                count: 9,
+            }],
+            pos,
+        );
+        let bs = build_battle(&lm, "Ash", 1, pos, EncounterKind::GuardPost);
+        battle_aftermath(&mut lm, bs, 1);
+        assert!(
+            lm.game.guard_posts.iter().all(|p| !p.breached),
+            "the pass opened on a loss"
+        );
     }
 
     #[test]

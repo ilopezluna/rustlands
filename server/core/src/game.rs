@@ -1119,6 +1119,11 @@ pub enum Event {
         player: u8,
         spell: SpellKind,
     },
+    /// M20-T3: the pass opened.
+    GuardPostBreached {
+        pos: Pos,
+        player: u8,
+    },
     /// M20-T2: a chest was found (and is waiting on the pick).
     ChestFound {
         player: u8,
@@ -1153,6 +1158,8 @@ pub enum EncounterKind {
     EnemyHero,
     /// M15-T1: a foreign town holding a garrison — a siege.
     EnemyTown,
+    /// M20-T3: an unbreached guard post holding the pass.
+    GuardPost,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1257,6 +1264,8 @@ pub struct Match {
     pub artifacts: Vec<MapArtifact>,
     /// M20-T1: the mines, each paying its owner once a day.
     pub mines: Vec<Mine>,
+    /// M20-T3: the guard posts, each a wall until breached.
+    pub guard_posts: Vec<GuardPost>,
     /// M20-T2: the chests still on the map, and the one waiting for a pick.
     pub chests: Vec<Chest>,
     pub pending_chest: Option<PendingChest>,
@@ -1316,6 +1325,9 @@ pub struct MatchView {
     /// M20-T1: the mines this seat has seen (static, so remembered like towns).
     #[serde(default)]
     pub mines: Vec<MineView>,
+    /// M20-T3: the guard posts this seat has seen (static, so remembered).
+    #[serde(default)]
+    pub guard_posts: Vec<GuardPostView>,
     /// M20-T2: the chest this seat is being asked about. Owner-only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chest_offer: Option<ChestOfferView>,
@@ -1323,6 +1335,14 @@ pub struct MatchView {
     /// the client's map HUD is built from this list, never from fixed names.
     #[serde(default)]
     pub adventure_spells: Vec<AdventureSpellView>,
+}
+
+/// M20-T3: one guard post as this seat sees it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GuardPostView {
+    pub pos: Pos,
+    pub breached: bool,
+    pub army: Vec<HeroStackView>,
 }
 
 /// M20-T2: the chest question as the owning seat sees it.
@@ -1437,6 +1457,15 @@ pub struct Mine {
     pub owner: Option<u8>,
 }
 
+/// M20-T3: a guard post — a wall until an army breaks it. Its garrison is the
+/// thing you fight, and once breached the tile is plain ground for both seats.
+#[derive(Debug, Clone)]
+pub struct GuardPost {
+    pub pos: Pos,
+    pub army: Vec<HeroStack>,
+    pub breached: bool,
+}
+
 /// M20-T2: a chest on the map. Stepping on it STOPS the hero and asks the seat
 /// to pick: the scrap or the experience.
 #[derive(Debug, Clone, PartialEq)]
@@ -1515,6 +1544,7 @@ impl MatchView {
             artifacts: vec![],
             towns: vec![],
             mines: vec![],
+            guard_posts: vec![],
             chest_offer: None,
             adventure_spells: vec![],
         }
@@ -1551,6 +1581,7 @@ impl Match {
             mines: vec![],
             chests: vec![],
             pending_chest: None,
+            guard_posts: vec![],
             towns: vec![
                 Town {
                     owner: 1,
@@ -1673,7 +1704,8 @@ impl Match {
 
     /// Whether standing on `pos` opens a battle (a neutral or an enemy hero).
     fn hosts_encounter(&self, pos: Pos) -> bool {
-        self.neutrals.iter().any(|n| n.pos == pos)
+        self.guard_posts.iter().any(|p| p.pos == pos && !p.breached)
+            || self.neutrals.iter().any(|n| n.pos == pos)
             || self
                 .players
                 .iter()
@@ -1708,6 +1740,26 @@ impl Match {
             resource,
             amount,
         });
+    }
+
+    /// M20-T3: a guard post holding a pass.
+    pub fn place_guard_post(&mut self, army: Vec<HeroStack>, pos: Pos) {
+        self.guard_posts.push(GuardPost {
+            pos,
+            army,
+            breached: false,
+        });
+    }
+
+    /// M20-T3: the battle over a post was won — the pass opens for everyone.
+    pub fn breach_guard_post(&mut self, pos: Pos) -> bool {
+        match self.guard_posts.iter_mut().find(|p| p.pos == pos) {
+            Some(p) if !p.breached => {
+                p.breached = true;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// M20-T2: a chest — it stops the walk and asks scrap-or-experience.
@@ -1768,6 +1820,15 @@ impl Match {
         // M20-T1: two mines, both OFF the frozen bot route
         // (15,15)->(10,13)->(10,10)->(5,2), the human corridor (0,0)->(5,2) and
         // every seeded neutral above.
+        // M20-T3: one post walling the home region's far corner, off the frozen
+        // bot route (15,15)->(10,13)->(10,10)->(5,2) and the human corridor.
+        self.place_guard_post(
+            vec![HeroStack {
+                unit: RAIDER,
+                count: 8,
+            }],
+            Pos { x: 6, y: 6 },
+        );
         // M20-T2: one chest on the home corridor, one day's walk away.
         self.place_chest(500, 300, Pos { x: 3, y: 1 });
         self.place_mine(Resource::Scrap, 2, Pos { x: 1, y: 7 });
@@ -2133,6 +2194,23 @@ impl Match {
                         .collect(),
                 })
                 .collect(),
+            guard_posts: self
+                .guard_posts
+                .iter()
+                .filter(|p| remembered[at(p.pos)])
+                .map(|p| GuardPostView {
+                    pos: p.pos,
+                    breached: p.breached,
+                    army: p
+                        .army
+                        .iter()
+                        .map(|s| HeroStackView {
+                            kind: s.unit.kind.to_string(),
+                            count: s.count,
+                        })
+                        .collect(),
+                })
+                .collect(),
             chest_offer: self
                 .pending_chest
                 .filter(|c| c.player == you)
@@ -2225,6 +2303,13 @@ impl Match {
                 blocked.push(t.pos);
             }
         }
+        // M20-T3: an unbreached post is a wall — before `shortest_path`, so a
+        // route THROUGH it fails as NoPath instead of walking through.
+        for p in &self.guard_posts {
+            if !p.breached && p.pos != dest {
+                blocked.push(p.pos);
+            }
+        }
         let (path_cost, path) =
             shortest_path(from, dest, &blocked, &|p| self.step_cost(p, pathfinding))
                 .ok_or(Reject::NoPath)?;
@@ -2281,6 +2366,15 @@ impl Match {
                 events.push(Event::EncounterPending {
                     pos: to,
                     kind: EncounterKind::EnemyTown,
+                });
+                return Ok(events);
+            }
+            // M20-T3: an unbreached post is the encounter the walk stops on.
+            if self.guard_posts.iter().any(|p| p.pos == to && !p.breached) {
+                self.hero_mut(name).movement_points = mp - spent as u16;
+                events.push(Event::EncounterPending {
+                    pos: to,
+                    kind: EncounterKind::GuardPost,
                 });
                 return Ok(events);
             }
