@@ -345,6 +345,8 @@ pub enum TargetClass {
     AllFriends,
     /// Either side — `dispel` cleans whoever it is aimed at.
     Any,
+    /// M19-T4: no stack at all — the spell is cast on the ADVENTURE map.
+    Map,
 }
 
 /// M19-T1: what a spell does on the board. `per_power` is per point of power
@@ -352,14 +354,34 @@ pub enum TargetClass {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SpellEffect {
-    Damage { base: u16, per_power: u16 },
-    DamageAll { base: u16, per_power: u16 },
-    Heal { base: u16, per_power: u16 },
-    HealAll { base: u16, per_power: u16 },
-    Raise { base: u16, per_power: u16 },
+    Damage {
+        base: u16,
+        per_power: u16,
+    },
+    DamageAll {
+        base: u16,
+        per_power: u16,
+    },
+    Heal {
+        base: u16,
+        per_power: u16,
+    },
+    HealAll {
+        base: u16,
+        per_power: u16,
+    },
+    Raise {
+        base: u16,
+        per_power: u16,
+    },
     Attack(i32),
     Defense(i32),
     Dispel,
+    /// M19-T4: an ADVENTURE spell — it never touches the board, so its battle
+    /// arm is a reject. `tile` says whether the cast aims at a map tile.
+    Adventure {
+        tile: bool,
+    },
 }
 
 /// M19-T1: the fourteen battle spells of the book, three levels per school.
@@ -380,9 +402,12 @@ pub enum SpellKind {
     Mend,
     Undertow,
     Deluge,
+    // M19-T4: the two adventure spells ride the same table.
+    TownPortal,
+    FarSight,
 }
 
-pub const ALL_SPELLS: [SpellKind; 14] = [
+pub const ALL_SPELLS: [SpellKind; 16] = [
     SpellKind::StaticBurst,
     SpellKind::Overcharge,
     SpellKind::Tempest,
@@ -397,6 +422,8 @@ pub const ALL_SPELLS: [SpellKind; 14] = [
     SpellKind::Mend,
     SpellKind::Undertow,
     SpellKind::Deluge,
+    SpellKind::TownPortal,
+    SpellKind::FarSight,
 ];
 
 /// M19-T1: one row of the book. `name` is the wire/Gherkin name (it equals the
@@ -519,6 +546,24 @@ pub fn spell_spec(kind: SpellKind) -> SpellSpec {
                 base: 10,
                 per_power: 4,
             },
+        ),
+        // M19-T4: the adventure pair. HoMM3's town portal is earth, far sight air;
+        // here dust and storm. Neither is ever cast on the battle board.
+        SpellKind::TownPortal => (
+            "town_portal",
+            School::Dust,
+            3,
+            10,
+            T::Map,
+            E::Adventure { tile: false },
+        ),
+        SpellKind::FarSight => (
+            "far_sight",
+            School::Storm,
+            1,
+            3,
+            T::Map,
+            E::Adventure { tile: true },
         ),
     };
     SpellSpec {
@@ -961,6 +1006,11 @@ pub enum Intent {
     ChooseLevelUp {
         pick: u8,
     },
+    /// M19-T4: cast a spell on the ADVENTURE map.
+    CastAdventure {
+        spell: String,
+        target: Option<Pos>,
+    },
     EndTurn,
 }
 
@@ -1051,6 +1101,12 @@ pub enum Event {
         player: u8,
         spell: SpellKind,
     },
+    /// M19-T4: an adventure spell went off on the map.
+    AdventureCast {
+        player: u8,
+        spell: SpellKind,
+        at: Option<Pos>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1092,6 +1148,10 @@ pub enum Reject {
     NoPendingLevelUp,
     /// M17-T2: the pick is not one of the two offered options.
     BadPick,
+    /// M19-T4: the spell exists in no table, or is not the kind the cast needs.
+    UnknownSpell,
+    /// M19-T4: the hero cannot pay the spell's price.
+    NotEnoughMana,
     GameOver,
 }
 
@@ -1209,6 +1269,20 @@ pub struct MatchView {
     pub artifacts: Vec<MapArtifactView>,
     pub neutrals: Vec<NeutralView>,
     pub towns: Vec<TownView>,
+    /// M19-T4: the adventure spells THIS seat's hero knows, with their prices —
+    /// the client's map HUD is built from this list, never from fixed names.
+    #[serde(default)]
+    pub adventure_spells: Vec<AdventureSpellView>,
+}
+
+/// M19-T4: one map spell as the snapshot serves it. `tile` says whether the cast
+/// aims at a map tile (far sight) or not (town portal).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AdventureSpellView {
+    pub name: String,
+    pub school: School,
+    pub cost: u16,
+    pub tile: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1346,6 +1420,7 @@ impl MatchView {
             piles: vec![],
             artifacts: vec![],
             towns: vec![],
+            adventure_spells: vec![],
         }
     }
 }
@@ -1643,8 +1718,88 @@ impl Match {
         match intent {
             Intent::Move { hero, dest } => self.apply_move(&hero, dest),
             Intent::ChooseLevelUp { pick } => self.apply_levelup(pick),
+            Intent::CastAdventure { spell, target } => self.apply_cast_adventure(&spell, target),
             Intent::EndTurn => self.apply_end_turn(),
         }
+    }
+
+    /// M19-T4: one adventure cast. The core charges the mana — the transport
+    /// never does — and every price, school and rule comes from `spell_spec`.
+    fn apply_cast_adventure(
+        &mut self,
+        spell: &str,
+        target: Option<Pos>,
+    ) -> Result<Vec<Event>, Reject> {
+        let kind = spell_by_name(spell).ok_or(Reject::UnknownSpell)?;
+        let spec = spell_spec(kind);
+        let SpellEffect::Adventure { tile } = spec.effect else {
+            return Err(Reject::UnknownSpell);
+        };
+        if tile && target.is_none() {
+            return Err(Reject::OutOfBounds);
+        }
+        if let Some(t) = target {
+            if t.x >= MAP_W || t.y >= MAP_H {
+                return Err(Reject::OutOfBounds);
+            }
+        }
+        let id = self.current_player();
+        let idx = self
+            .players
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or(Reject::UnknownHero)?;
+        let hero = self.players[idx].hero.as_ref().ok_or(Reject::UnknownHero)?;
+        if !hero.knows(kind) {
+            return Err(Reject::UnknownSpell);
+        }
+        if hero.mana < spec.cost {
+            return Err(Reject::NotEnoughMana);
+        }
+        let town = self.towns.iter().find(|t| t.owner == id).map(|t| t.pos);
+        let mut events = vec![];
+        match kind {
+            // Town portal: the hero goes home, the only teleport we have.
+            SpellKind::TownPortal => {
+                let home = town.ok_or(Reject::NoTown)?;
+                let hero = self.players[idx].hero.as_mut().unwrap();
+                hero.mana -= spec.cost;
+                hero.pos = home;
+                let name = hero.name.clone();
+                events.push(Event::HeroMoved {
+                    hero: name,
+                    walked: vec![home],
+                    mp_left: hero.movement_points,
+                });
+            }
+            // Far sight: a disc of the map stays remembered, for good.
+            SpellKind::FarSight => {
+                let at = target.expect("tile spells demand a target above");
+                let hero = self.players[idx].hero.as_mut().unwrap();
+                hero.mana -= spec.cost;
+                self.seen[idx][tile_index(at.x, at.y)] = true;
+                const FAR_SIGHT_RADIUS: i16 = 4;
+                for dy in -FAR_SIGHT_RADIUS..=FAR_SIGHT_RADIUS {
+                    for dx in -FAR_SIGHT_RADIUS..=FAR_SIGHT_RADIUS {
+                        if dx * dx + dy * dy > FAR_SIGHT_RADIUS * FAR_SIGHT_RADIUS {
+                            continue;
+                        }
+                        let (x, y) = (at.x as i16 + dx, at.y as i16 + dy);
+                        if x < 0 || y < 0 || x >= MAP_W as i16 || y >= MAP_H as i16 {
+                            continue;
+                        }
+                        self.seen[idx][tile_index(x as u8, y as u8)] = true;
+                    }
+                }
+            }
+            _ => return Err(Reject::UnknownSpell),
+        }
+        events.push(Event::AdventureCast {
+            player: id,
+            spell: kind,
+            at: target,
+        });
+        Ok(events)
     }
 
     /// M17-T2: grants the picked stat of the current player's oldest offer.
@@ -1832,6 +1987,31 @@ impl Match {
                         .collect(),
                 })
                 .collect(),
+            // M19-T4: the owner's map spells, priced — the wire is the client's
+            // only source, and another seat's hero has no book to serve.
+            adventure_spells: self
+                .players
+                .iter()
+                .find(|p| p.id == you)
+                .and_then(|p| p.hero.as_ref())
+                .map(|h| {
+                    h.spells
+                        .iter()
+                        .filter_map(|k| {
+                            let spec = spell_spec(*k);
+                            match spec.effect {
+                                SpellEffect::Adventure { tile } => Some(AdventureSpellView {
+                                    name: spec.name.to_string(),
+                                    school: spec.school,
+                                    cost: spec.cost,
+                                    tile,
+                                }),
+                                _ => None,
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 

@@ -10,7 +10,7 @@ Feature: The mage guild teaches the book (M19-T3)
   Scenario: A first-level guild teaches every level-1 spell the hero lacks
     Given a 36x36 square-tile map
     And player 1 has built the mage_guild
-    Then player 1's hero knows the spells "static_burst, overcharge, spark, stone_skin, mend"
+    Then player 1's hero knows the spells "static_burst, overcharge, spark, stone_skin, mend, far_sight"
     And player 1's hero does not know tempest
 
   Scenario: The guild's level caps what can be learned
@@ -18,7 +18,7 @@ Feature: The mage guild teaches the book (M19-T3)
     And player 1 has 5000 scrap and 5000 cells and 5000 components
     And player 1 has built the mage_guild
     And player 1 has built the mage_guild_2
-    Then player 1's hero knows 10 spells
+    Then player 1's hero knows 11 spells
     And player 1's hero does not know stormfront
 
   Scenario: A third-level guild teaches all fourteen
@@ -27,7 +27,7 @@ Feature: The mage guild teaches the book (M19-T3)
     And player 1 has built the mage_guild
     And player 1 has built the mage_guild_2
     And player 1 has built the mage_guild_3
-    Then player 1's hero knows 14 spells
+    Then player 1's hero knows 16 spells
 
   Scenario: The guild teaches only a hero that comes home
     Given a 36x36 square-tile map
@@ -35,7 +35,7 @@ Feature: The mage guild teaches the book (M19-T3)
     And player 1 has built the mage_guild
     Then player 1's hero knows 2 spells
     When player 1's hero visits its own town
-    Then player 1's hero knows 5 spells
+    Then player 1's hero knows 6 spells
 
   Scenario: The guild chain needs its prerequisite
     Given a 36x36 square-tile map

@@ -77,6 +77,13 @@ pub enum Payload {
     Build {
         building: String,
     },
+    /// M19-T4: cast a spell on the ADVENTURE map (name from the book; `target`
+    /// is the aimed tile, absent for spells that need none).
+    Adventure {
+        spell: String,
+        #[serde(default)]
+        target: Option<Pos>,
+    },
     /// M3: recruit units into the town garrison.
     Recruit {
         unit: String,

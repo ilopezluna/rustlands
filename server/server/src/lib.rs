@@ -594,6 +594,8 @@ fn handle_adventure(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Opti
         }
         // M17-T2: the level-up pick is an adventure-phase intent like a move.
         Payload::LevelUp { pick } => Intent::ChooseLevelUp { pick },
+        // M19-T4: a map spell is an adventure-phase intent too.
+        Payload::Adventure { spell, target } => Intent::CastAdventure { spell, target },
         _ => Intent::EndTurn,
     };
     let is_end_turn = matches!(intent, Intent::EndTurn);

@@ -3,7 +3,7 @@ use std::time::Duration;
 use cucumber::{given, then, when, World};
 use futures_util::{SinkExt, StreamExt};
 use rustlands_core::battle::BattleView;
-use rustlands_core::game::MatchView;
+use rustlands_core::game::{MatchView, Pos};
 use rustlands_core::{Envelope, Payload};
 use rustlands_server::build_router_opts;
 use tokio::sync::mpsc;
@@ -1305,6 +1305,37 @@ async fn seen_covers_map(w: &mut WSWorld) {
         seen.chars().all(|c| c == '0' || c == '1'),
         "seen marks are '0' or '1'"
     );
+}
+
+/// M19-T4: a map spell over the socket — the payload carries the aim.
+#[when(regex = r"player (\d+) casts ([a-z_]+) on the map at \((\d+),(\d+)\)$")]
+async fn adventure_cast_wire(w: &mut WSWorld, player: u8, spell: String, x: u8, y: u8) {
+    let party = party_of(player, &w.creator, &w.joiner);
+    party
+        .send(&Payload::Adventure {
+            spell,
+            target: Some(Pos { x, y }),
+        })
+        .await;
+    let mut views = vec![];
+    for _ in 0..5 {
+        match party.recv(Duration::from_secs(2)).await {
+            Some(Payload::Snapshot { view, .. }) => views.push(view),
+            Some(_) => {}
+            None => break,
+        }
+    }
+    w.last_view = views.last().cloned();
+}
+
+#[then(regex = r"the snapshot marks \((\d+),(\d+)\) seen$")]
+async fn snapshot_marks_seen(w: &mut WSWorld, x: u8, y: u8) {
+    let v = w.last_view.as_ref().expect("no snapshot to check fog on");
+    let mark = v
+        .seen
+        .as_ref()
+        .and_then(|s| s.chars().nth(x as usize * v.map_w as usize + y as usize));
+    assert_eq!(mark, Some('1'), "tile ({x},{y}) must be seen");
 }
 
 #[then("the seen bitmap marks player 1's hero tile")]
