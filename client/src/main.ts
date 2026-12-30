@@ -61,6 +61,8 @@ type View = {
       skills?: { kind: string; rank: number }[];
       // M18-T1: what the hero carries (owner-only on the wire).
       artifacts?: string[];
+      // M19-T3: the book the hero's mage guild taught (owner-only, like skills).
+      spells?: string[];
       army: { kind: string; count: number }[];
     } | null;
   }[];
@@ -357,6 +359,11 @@ function describe(events: Record<string, unknown>[]): string {
         out.push(`+ ${artifactLook(String(e.artifact)).name}`);
         sfx("coin", 0.7);
         break;
+      case "spellLearned":
+        // M19-T3: the guild's lesson — the only way a hero's book grows today.
+        out.push(`+ spell ${String(e.spell).replace(/_/g, " ")}`);
+        sfx("coin", 0.8);
+        break;
       case "playerEliminated":
         out.push(`p${Number(e.player)} eliminated`);
         break;
@@ -467,6 +474,8 @@ function hudTopRender(): void {
     set("skillChip", "");
     const artRow = document.getElementById("artifactRow");
     if (artRow) artRow.style.display = "none";
+    const spRowGone = document.getElementById("spellRow");
+    if (spRowGone) spRowGone.style.display = "none";
     renderLevelUp();
     row.replaceChildren();
     return;
@@ -524,6 +533,23 @@ function hudTopRender(): void {
     }
     artRow.style.display = carried.length ? "flex" : "none";
   }
+  // M19-T3: the book. `HeroView.spells` is the client's only spell source, so a
+  // guild-taught spell shows up here without the client naming any spell.
+  const spRow = document.getElementById("spellRow");
+  if (spRow) {
+    spRow.replaceChildren();
+    const book = hero.spells ?? [];
+    for (const name of book) {
+      const chip = document.createElement("span");
+      chip.className = "chip";
+      const label = document.createElement("span");
+      label.textContent = name.replace(/_/g, " ");
+      chip.title = name;
+      chip.append(label);
+      spRow.append(chip);
+    }
+    spRow.style.display = book.length ? "flex" : "none";
+  }
 }
 
 // ---- town screen (M8-T1): a second scene layered over the map ----
@@ -579,6 +605,21 @@ const TOWN_BUILDINGS = {
     short: "2000s 1200c 600m",
     need: ["citadel"],
   },
+  // M19-T3: the guild chain — each tier raises the level of spell a visiting
+  // hero can learn, so the three cards are three ceilings (M19-T3 issue).
+  mage_guild: { name: "Mage Guild", cost: "400 scrap + 250 cells", short: "400s 250c", need: [] },
+  mage_guild_2: {
+    name: "Guild 2nd",
+    cost: "800 scrap + 500 cells + 200 comp",
+    short: "800s 500c 200m",
+    need: ["mage_guild"],
+  },
+  mage_guild_3: {
+    name: "Guild 3rd",
+    cost: "1400 scrap + 900 cells + 400 comp",
+    short: "1400s 900c 400m",
+    need: ["mage_guild_2"],
+  },
 } as const;
 type TownBuilding = keyof typeof TOWN_BUILDINGS;
 // M15-T2: eight buildings do not fit one 576 px row, so the grid gets tabs.
@@ -586,6 +627,7 @@ const TOWN_TABS: { label: string; cards: TownBuilding[] }[] = [
   { label: "Halls", cards: ["town_hall", "city_hall", "capital"] },
   { label: "Dwellings", cards: ["barracks", "archery_range", "kennel", "den", "crypt"] },
   { label: "Forts", cards: ["fort", "citadel", "castle"] },
+  { label: "Guilds", cards: ["mage_guild", "mage_guild_2", "mage_guild_3"] },
 ];
 
 // M16-T2: the recruit panel reads the core's ladder — [level, growth, price] —
@@ -624,6 +666,7 @@ class TownScene extends Phaser.Scene {
 
 function townSprite(name: string): SpriteKey {
   // M16-T1: kennel/den/crypt reuse existing dwelling textures until art exists.
+  // M19-T3: the guild has no art yet either — it borrows the village hall.
   return name === "capital" || name === "city_hall"
     ? "town_capital"
     : name === "town_hall"
@@ -682,9 +725,9 @@ function twRender(town: Phaser.Scene): void {
   state.townTabs = [];
   const bar = town.add.graphics().setDepth(1).setName("tw:tabbar");
   bar.fillStyle(0x111111, 0.92);
-  bar.fillRect(16, 170, 320, 22);
+  bar.fillRect(16, 170, 424, 22);
   bar.lineStyle(1, 0x465, 1);
-  bar.strokeRect(16, 170, 320, 22);
+  bar.strokeRect(16, 170, 424, 22);
   TOWN_TABS.forEach((tab, idx) => {
     const active = (state.townTab ?? 0) === idx;
     town.add

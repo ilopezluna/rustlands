@@ -12,3 +12,12 @@ Feature: The book over the wire (M19-T1)
     Then a battle has started
     And the battle view lists the spell "static_burst" priced 5 aimed at enemy
     And the battle view lists the spell "overcharge" priced 3 aimed at friend
+
+  # M19-T3: the guild is the only teacher, and its lesson reaches the socket.
+  Scenario: A mage guild grows the book over the wire
+    Given a live match with a 60-second per-turn timer
+    When player 1 builds the mage_guild
+    And player 1 ends their turn
+    And player 2 ends their turn
+    And player 1 ends their turn
+    Then player 1's hero carries the spells "static_burst, overcharge, spark, stone_skin, mend" on the wire
