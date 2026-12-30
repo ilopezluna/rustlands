@@ -352,10 +352,18 @@ async fn spent_all(w: &mut GameWorld, name: String) {
 
 #[given(regex = r#"a battle with attacker stacks "([^"]+?)" and defender stacks "([^"]+?)""#)]
 async fn new_battle(w: &mut GameWorld, attacker: String, defender: String) {
-    w.battle = Some(rustlands_core::battle::Battle::new(
+    // M19-T1: the fixture's attacker is a hero, so it carries the starter book;
+    // a defender hero brings its own when a scenario gives it a pool.
+    let mut b = rustlands_core::battle::Battle::new(
         rustlands_core::battle::parse_army(&attacker),
         rustlands_core::battle::parse_army(&defender),
-    ));
+    );
+    let book = [
+        rustlands_core::game::SpellKind::StaticBurst,
+        rustlands_core::game::SpellKind::Overcharge,
+    ];
+    b.set_spells(0, &book).unwrap();
+    w.battle = Some(b);
 }
 
 #[then(regex = r#""(\w+?)" stand in column (\d+)"#)]
@@ -1627,10 +1635,15 @@ async fn attacker_mana(w: &mut GameWorld, mana: u16) {
 
 #[given(regex = r#"the defender has (\d+) mana"#)]
 async fn defender_mana(w: &mut GameWorld, mana: u16) {
-    w.battle
-        .as_mut()
-        .unwrap()
-        .set_mana(1, mana, rustlands_core::game::mana_max(1))
+    // M19-T1: a defender hero with a pool brings the starter book with it.
+    let book = [
+        rustlands_core::game::SpellKind::StaticBurst,
+        rustlands_core::game::SpellKind::Overcharge,
+    ];
+    let b = w.battle.as_mut().unwrap();
+    b.set_mana(1, mana, rustlands_core::game::mana_max(1))
+        .expect("side 1 is a valid battle side");
+    b.set_spells(1, &book)
         .expect("side 1 is a valid battle side");
 }
 
@@ -1648,9 +1661,121 @@ async fn cast_spell(w: &mut GameWorld, spell: String, col: u8, row: u8) {
     ));
 }
 
-#[then(regex = r#"the attacker has (\d+) mana left"#)]
+#[then(regex = r"the attacker has (\d+) mana left")]
 async fn attacker_mana_left(w: &mut GameWorld, mana: u16) {
     assert_eq!(w.battle.as_ref().unwrap().mana[0], mana, "attacker mana");
+}
+
+// --- M19-T1 the book ---
+
+fn book_of(w: &GameWorld, player: u8) -> Vec<String> {
+    let game = w.game.as_ref().expect("a match");
+    let hero = game
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap()
+        .hero
+        .as_ref()
+        .expect("the seat fields a hero");
+    hero.spells
+        .iter()
+        .map(|k| rustlands_core::game::spell_spec(*k).name.to_string())
+        .collect()
+}
+
+#[then(regex = r#"player (\d+)'s hero knows the spells "([^"]+?)""#)]
+async fn hero_knows_exactly(w: &mut GameWorld, player: u8, list: String) {
+    let expected: Vec<&str> = list.split(", ").collect();
+    assert_eq!(book_of(w, player), expected, "player {player}'s book");
+}
+
+#[then(regex = r"player (\d+)'s hero knows (\d+) spells")]
+async fn hero_knows_count(w: &mut GameWorld, player: u8, count: usize) {
+    assert_eq!(book_of(w, player).len(), count, "player {player}'s book");
+}
+
+#[then(regex = r"player (\d+)'s hero does not know (\w+)")]
+async fn hero_does_not_know(w: &mut GameWorld, player: u8, spell: String) {
+    let kind = rustlands_core::game::spell_by_name(&spell).expect("a spell of the table");
+    let game = w.game.as_ref().unwrap();
+    let hero = game
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap()
+        .hero
+        .as_ref()
+        .unwrap();
+    assert!(!hero.knows(kind), "player {player} knows {spell}");
+}
+
+#[when(regex = r"player (\d+)'s hero learns (\w+) twice")]
+async fn hero_learns_twice(w: &mut GameWorld, player: u8, spell: String) {
+    let kind = rustlands_core::game::spell_by_name(&spell).expect("a spell of the table");
+    let game = w.game.as_mut().unwrap();
+    let hero = game
+        .players
+        .iter_mut()
+        .find(|p| p.id == player)
+        .unwrap()
+        .hero
+        .as_mut()
+        .unwrap();
+    hero.learn_spell(kind);
+    hero.learn_spell(kind);
+}
+
+#[then(regex = r#"the (attacker|defender)'s spell list reads "([^"]*?)""#)]
+async fn battle_book(w: &mut GameWorld, side: String, list: String) {
+    let side = if side == "attacker" { 0u8 } else { 1u8 };
+    let view = w.battle.as_ref().unwrap().view(side);
+    let names: Vec<String> = view.your_spells.iter().map(|s| s.name.clone()).collect();
+    let expected: Vec<&str> = if list.is_empty() {
+        vec![]
+    } else {
+        list.split(", ").collect()
+    };
+    assert_eq!(names, expected, "side {side}'s book on the board");
+}
+
+#[then(regex = r#"player (\d+)'s hero view lists spells "([^"]+?)""#)]
+async fn view_book(w: &mut GameWorld, player: u8, list: String) {
+    let view = w.game.as_ref().unwrap().view_for("t", 60, player);
+    let hero = view
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap()
+        .hero
+        .as_ref()
+        .expect("your own hero is always in the view");
+    let names: Vec<String> = hero
+        .spells
+        .iter()
+        .map(|k| rustlands_core::game::spell_spec(*k).name.to_string())
+        .collect();
+    let expected: Vec<&str> = list.split(", ").collect();
+    assert_eq!(names, expected, "player {player}'s own view");
+}
+
+#[then(regex = r"player (\d+)'s view of player (\d+)'s hero lists no spells")]
+async fn view_book_hidden(w: &mut GameWorld, you: u8, player: u8) {
+    let view = w.game.as_ref().unwrap().view_for("t", 60, you);
+    let hero = view
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap()
+        .hero
+        .as_ref();
+    if let Some(h) = hero {
+        assert!(
+            h.spells.is_empty(),
+            "another seat's book leaked: {:?}",
+            h.spells
+        );
+    }
 }
 
 #[then(regex = r#"the acting stack is still the (\w+)"#)]

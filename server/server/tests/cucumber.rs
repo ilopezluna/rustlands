@@ -1147,6 +1147,41 @@ async fn hero_no_artifacts_wire(w: &mut WSWorld, player: u8) {
     );
 }
 
+/// M19-T1: the hero's book rides the owner's snapshot.
+#[then(regex = r#"player (\d+)'s hero carries the spells "([^"]+?)" on the wire"#)]
+async fn hero_book_wire(w: &mut WSWorld, player: u8, list: String) {
+    let v = w.last_view.as_ref().expect("no snapshot captured");
+    let hero = v
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .expect("the player has no hero");
+    let names: Vec<String> = hero
+        .spells
+        .iter()
+        .map(|k| rustlands_core::game::spell_spec(*k).name.to_string())
+        .collect();
+    let expected: Vec<&str> = list.split(", ").collect();
+    assert_eq!(names, expected, "player {player}'s book on the wire");
+}
+
+/// M19-T1: the battle payload serves the book with each spell's price and aim.
+#[then(regex = r#"the battle view lists the spell "([a-z_]+)" priced (\d+) aimed at ([a-zA-Z]+)"#)]
+async fn battle_book_wire(w: &mut WSWorld, name: String, cost: u16, target: String) {
+    let bv = w.battle_view.as_ref().expect("no battle view captured");
+    let s = bv
+        .your_spells
+        .iter()
+        .find(|s| s.name == name)
+        .unwrap_or_else(|| panic!("{name} is not on the served book: {:?}", bv.your_spells));
+    assert_eq!(s.cost, cost, "{name}'s price on the view");
+    assert_eq!(
+        format!("{:?}", s.target).to_lowercase(),
+        target.to_lowercase()
+    );
+}
+
 async fn drain_battle_snapshots(w: &mut WSWorld, player: u8) {
     let party = party_of(player, &w.creator, &w.joiner);
     let mut views = vec![];

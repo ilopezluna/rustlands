@@ -321,6 +321,224 @@ pub fn artifact_spec(kind: ArtifactKind) -> (&'static str, ArtifactBonus) {
     }
 }
 
+/// M19-T1: the four schools of magic — HoMM3's air/water/earth/fire under our
+/// own names. Every spell belongs to exactly one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum School {
+    Storm,
+    Ember,
+    Dust,
+    Tide,
+}
+
+pub const ALL_SCHOOLS: [School; 4] = [School::Storm, School::Ember, School::Dust, School::Tide];
+
+/// M19-T1: who a spell may aim at; the board validates against this instead of
+/// naming spells one by one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TargetClass {
+    Enemy,
+    Friend,
+    AllEnemies,
+    AllFriends,
+    /// Either side — `dispel` cleans whoever it is aimed at.
+    Any,
+}
+
+/// M19-T1: what a spell does on the board. `per_power` is per point of power
+/// ABOVE 1, the shape the M12 burst pinned (10 hp at power 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpellEffect {
+    Damage { base: u16, per_power: u16 },
+    DamageAll { base: u16, per_power: u16 },
+    Heal { base: u16, per_power: u16 },
+    HealAll { base: u16, per_power: u16 },
+    Raise { base: u16, per_power: u16 },
+    Attack(i32),
+    Defense(i32),
+    Dispel,
+}
+
+/// M19-T1: the fourteen battle spells of the book, three levels per school.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpellKind {
+    StaticBurst,
+    Overcharge,
+    Tempest,
+    Stormfront,
+    Spark,
+    Meltdown,
+    Inferno,
+    StoneSkin,
+    Sinkhole,
+    Dispel,
+    Bedrock,
+    Mend,
+    Undertow,
+    Deluge,
+}
+
+pub const ALL_SPELLS: [SpellKind; 14] = [
+    SpellKind::StaticBurst,
+    SpellKind::Overcharge,
+    SpellKind::Tempest,
+    SpellKind::Stormfront,
+    SpellKind::Spark,
+    SpellKind::Meltdown,
+    SpellKind::Inferno,
+    SpellKind::StoneSkin,
+    SpellKind::Sinkhole,
+    SpellKind::Dispel,
+    SpellKind::Bedrock,
+    SpellKind::Mend,
+    SpellKind::Undertow,
+    SpellKind::Deluge,
+];
+
+/// M19-T1: one row of the book. `name` is the wire/Gherkin name (it equals the
+/// serde name of the kind), and it is the ONE place a spell's price, school,
+/// level and effect live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpellSpec {
+    pub name: &'static str,
+    pub school: School,
+    pub level: u8,
+    pub cost: u16,
+    pub target: TargetClass,
+    pub effect: SpellEffect,
+}
+
+pub fn spell_spec(kind: SpellKind) -> SpellSpec {
+    use SpellEffect as E;
+    use TargetClass as T;
+    let (name, school, level, cost, target, effect) = match kind {
+        SpellKind::StaticBurst => (
+            "static_burst",
+            School::Storm,
+            1,
+            5,
+            T::Enemy,
+            E::Damage {
+                base: 10,
+                per_power: 5,
+            },
+        ),
+        SpellKind::Overcharge => ("overcharge", School::Storm, 1, 3, T::Friend, E::Attack(3)),
+        SpellKind::Tempest => (
+            "tempest",
+            School::Storm,
+            2,
+            8,
+            T::Enemy,
+            E::Damage {
+                base: 20,
+                per_power: 8,
+            },
+        ),
+        SpellKind::Stormfront => (
+            "stormfront",
+            School::Storm,
+            3,
+            12,
+            T::AllEnemies,
+            E::DamageAll {
+                base: 12,
+                per_power: 4,
+            },
+        ),
+        SpellKind::Spark => (
+            "spark",
+            School::Ember,
+            1,
+            4,
+            T::Enemy,
+            E::Damage {
+                base: 8,
+                per_power: 3,
+            },
+        ),
+        SpellKind::Meltdown => ("meltdown", School::Ember, 2, 6, T::Enemy, E::Defense(-3)),
+        SpellKind::Inferno => (
+            "inferno",
+            School::Ember,
+            3,
+            12,
+            T::Enemy,
+            E::Damage {
+                base: 30,
+                per_power: 12,
+            },
+        ),
+        SpellKind::StoneSkin => ("stone_skin", School::Dust, 1, 3, T::Friend, E::Defense(3)),
+        SpellKind::Sinkhole => (
+            "sinkhole",
+            School::Dust,
+            2,
+            8,
+            T::Enemy,
+            E::Damage {
+                base: 18,
+                per_power: 6,
+            },
+        ),
+        SpellKind::Dispel => ("dispel", School::Dust, 2, 5, T::Any, E::Dispel),
+        SpellKind::Bedrock => (
+            "bedrock",
+            School::Dust,
+            3,
+            12,
+            T::Friend,
+            E::Raise {
+                base: 40,
+                per_power: 10,
+            },
+        ),
+        SpellKind::Mend => (
+            "mend",
+            School::Tide,
+            1,
+            3,
+            T::Friend,
+            E::Heal {
+                base: 15,
+                per_power: 5,
+            },
+        ),
+        SpellKind::Undertow => ("undertow", School::Tide, 2, 6, T::Enemy, E::Attack(-3)),
+        SpellKind::Deluge => (
+            "deluge",
+            School::Tide,
+            3,
+            12,
+            T::AllFriends,
+            E::HealAll {
+                base: 10,
+                per_power: 4,
+            },
+        ),
+    };
+    SpellSpec {
+        name,
+        school,
+        level,
+        cost,
+        target,
+        effect,
+    }
+}
+
+/// M19-T1: the wire carries spell NAMES, so the board resolves them here.
+pub fn spell_by_name(name: &str) -> Option<SpellKind> {
+    ALL_SPELLS
+        .iter()
+        .copied()
+        .find(|k| spell_spec(*k).name == name)
+}
+
 /// One kind+count entry of a hero's army (one stack per kind, duplicates merge).
 #[derive(Debug, Clone)]
 pub struct HeroStack {
@@ -354,6 +572,9 @@ pub struct Hero {
     pub skills: Vec<Skill>,
     /// M18-T1: what the hero picked up on the road, capped at `MAX_ARTIFACTS`.
     pub artifacts: Vec<ArtifactKind>,
+    /// M19-T1: the hero's book — the spells it may cast. Seeded with the M12
+    /// starter kit; the mage guild teaches the rest (M19-T3).
+    pub spells: Vec<SpellKind>,
     /// M17-T2: levels already crossed and still waiting for the player's pick.
     /// A double level-up queues two offers; the day rollover that ends the
     /// player's turn resolves what is left with each offer's first option.
@@ -434,6 +655,19 @@ impl Hero {
         true
     }
 
+    /// M19-T1: whether the hero's book holds this spell.
+    pub fn knows(&self, kind: SpellKind) -> bool {
+        self.spells.contains(&kind)
+    }
+
+    /// M19-T1: adds a spell to the book. Learning the same one twice is a no-op
+    /// (the guild re-teaches every visit).
+    pub fn learn_spell(&mut self, kind: SpellKind) {
+        if !self.knows(kind) {
+            self.spells.push(kind);
+        }
+    }
+
     /// M17-T3: raises a skill one rank, capped at three.
     pub fn learn(&mut self, kind: SkillKind) {
         if let Some(s) = self.skills.iter_mut().find(|s| s.kind == kind) {
@@ -484,6 +718,8 @@ impl Hero {
             knowledge: 1,
             skills: vec![],
             artifacts: vec![],
+            // M19-T1: the M12 starter kit, so a fresh hero can still cast both.
+            spells: vec![SpellKind::StaticBurst, SpellKind::Overcharge],
             pending: vec![],
         };
         hero.movement_points = hero.daily_allowance();
@@ -1017,6 +1253,9 @@ pub struct HeroView {
     /// M18-T1: what the hero carries. Owner-only, like the skills.
     #[serde(default)]
     pub artifacts: Vec<ArtifactKind>,
+    /// M19-T1: the hero's book. Owner-only, like the skills and the bag.
+    #[serde(default)]
+    pub spells: Vec<SpellKind>,
     /// M17-T2: levels waiting for a pick. Only the OWNING seat ever sees these.
     #[serde(default)]
     pub pending: Vec<LevelUpOfferView>,
@@ -1484,6 +1723,12 @@ impl Match {
                             // M18-T1: and so is what the hero carries.
                             artifacts: if p.id == you {
                                 h.artifacts.clone()
+                            } else {
+                                vec![]
+                            },
+                            // M19-T1: the book is the owner's business too.
+                            spells: if p.id == you {
+                                h.spells.clone()
                             } else {
                                 vec![]
                             },

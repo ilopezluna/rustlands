@@ -104,6 +104,8 @@ type BattleView = {
   spell_cost?: number;
   buff_cost?: number;
   can_cast?: boolean;
+  // M19-T1: the casting side's book — name, school, level, price and aim.
+  your_spells?: { kind: string; name: string; school: string; level: number; cost: number; target: string }[];
 };
 
 const state = {
@@ -281,18 +283,60 @@ function battleHud(): string {
   return `⚔ round ${b.round} · acting ${acting}${mine}${mana}${armed}${mode}`;
 }
 
-/// M12: the two spell buttons mirror the pool and the round's cast.
+/// M19-T1: one button per spell in the hero's book, tinted by school.
+const SCHOOL_TINT: Record<string, string> = {
+  storm: "#7cc4ff",
+  ember: "#ff9a5a",
+  dust: "#d8c08a",
+  tide: "#77d6c2",
+};
+
+function spellAimHint(target: string): string {
+  switch (target) {
+    case "enemy":
+      return "click an enemy stack";
+    case "friend":
+      return "click a friendly stack";
+    case "allEnemies":
+    case "allFriends":
+      return "click any hex — it hits the whole side";
+    default:
+      return "click any stack";
+  }
+}
+
+function armSpell(spell: string, target: string): void {
+  state.spellMode = state.spellMode === spell ? null : spell;
+  log(state.spellMode ? `${spell}: ${spellAimHint(target)} (ESC cancels)` : `${spell} disarmed`);
+  document.getElementById("turninfo")!.textContent = hud();
+  render();
+}
+
+/// M19-T1: the bar is the SERVED book, rebuilt only when the book changes.
 function spellButtonsRender(): void {
+  const bar = document.getElementById("spellBar");
   const b = state.battle;
-  for (const [id, cost] of [
-    ["burstBtn", b?.spell_cost ?? 5],
-    ["buffBtn", b?.buff_cost ?? 3],
-  ] as [string, number][]) {
-    const el = document.getElementById(id) as HTMLButtonElement | null;
-    if (!el) continue;
-    const armed = state.spellMode === (id === "burstBtn" ? "static_burst" : "overcharge");
-    el.textContent = `${id === "burstBtn" ? "Burst" : "Overcharge"} · ${cost}${armed ? " ✓" : ""}`;
-    el.disabled = !b || b.can_cast === false || (b.your_mana ?? 0) < cost || b.winner !== null;
+  if (!bar) return;
+  const book = b?.your_spells ?? [];
+  const want = book.map((s) => s.name).join(",");
+  if (bar.dataset.book !== want) {
+    bar.replaceChildren();
+    for (const s of book) {
+      const el = document.createElement("button");
+      el.dataset.spell = s.name;
+      el.title = `${s.name} · ${s.school} ${s.level} · ${s.cost} mana — ${spellAimHint(s.target)}`;
+      el.style.color = SCHOOL_TINT[s.school] ?? "";
+      el.onclick = () => armSpell(s.name, s.target);
+      bar.append(el);
+    }
+    bar.dataset.book = want;
+  }
+  for (const el of Array.from(bar.querySelectorAll("button")) as HTMLButtonElement[]) {
+    const s = book.find((x) => x.name === el.dataset.spell);
+    if (!s) continue;
+    const armed = state.spellMode === s.name;
+    el.textContent = `${s.name} · ${s.cost}${armed ? " ✓" : ""}`;
+    el.disabled = !b || b.can_cast === false || (b.your_mana ?? 0) < s.cost || b.winner !== null;
   }
 }
 
@@ -1306,19 +1350,22 @@ function battleClick(b: BattleView, wx: number, wy: number): void {
   const hex = hexAt(wx, wy);
   if (!hex) return;
   if (state.spellMode) {
-    // M12: the armed spell turns the next board click into the cast.
+    // M19-T1: the armed spell's TARGET CLASS decides who a click may hit.
+    const spec = b.your_spells?.find((s) => s.name === state.spellMode);
+    const aim = spec?.target ?? "enemy";
+    const needsStack = aim === "enemy" || aim === "friend" || aim === "any";
     const target = b.stacks.find((s) => s.pos.col === hex.col && s.pos.row === hex.row && s.count > 0);
-    if (!target) {
+    if (!target && needsStack) {
       log("aim the spell at a stack");
       return;
     }
-    const friendly = target.side === b.your_side;
-    if (state.spellMode === "static_burst" && friendly) {
-      log("the burst needs an enemy stack");
+    const friendly = target ? target.side === b.your_side : false;
+    if ((aim === "enemy" || aim === "allEnemies") && friendly) {
+      log(`${state.spellMode} needs an enemy stack`);
       return;
     }
-    if (state.spellMode === "overcharge" && !friendly) {
-      log("overcharge needs a friendly stack");
+    if ((aim === "friend" || aim === "allFriends") && target && !friendly) {
+      log(`${state.spellMode} needs a friendly stack`);
       return;
     }
     sfx("blip");
@@ -2153,9 +2200,12 @@ function render(): void {
   else drawMap();
   camFrame();
   if (!state.battle && state.inTown && state.townScene) twRender(state.townScene);
-  for (const id of ["shootBtn", "waitBtn", "defendBtn", "autoBtn", "burstBtn", "buffBtn"]) {
+  for (const id of ["shootBtn", "waitBtn", "defendBtn", "autoBtn"]) {
     (document.getElementById(id) as HTMLElement).style.display = state.battle ? "" : "none";
   }
+  // M19-T1: the spell bar is a container now, and it owns its own buttons.
+  const bar = document.getElementById("spellBar") as HTMLElement | null;
+  if (bar) bar.style.display = state.battle ? "contents" : "none";
   // The minimap belongs to the adventure screen only: a battle owns the frame.
   const mini = document.getElementById("minimap") as HTMLElement | null;
   if (mini) mini.style.display = state.battle ? "none" : "";
@@ -2288,22 +2338,7 @@ document.getElementById("shootBtn")!.onclick = () => {
 };
 document.getElementById("waitBtn")!.onclick = () => send({ type: "battlewait" });
 document.getElementById("defendBtn")!.onclick = () => send({ type: "battledefend" });
-// M12: arm a spell; the next board click becomes the cast (ESC disarms).
-for (const [id, spell] of [
-  ["burstBtn", "static_burst"],
-  ["buffBtn", "overcharge"],
-] as [string, string][]) {
-  document.getElementById(id)!.onclick = () => {
-    state.spellMode = state.spellMode === spell ? null : spell;
-    log(
-      state.spellMode
-        ? `${spell}: click a ${spell === "static_burst" ? "enemy" : "friendly"} stack (ESC cancels)`
-        : `${spell} disarmed`,
-    );
-    document.getElementById("turninfo")!.textContent = hud();
-    render();
-  };
-}
+// M19-T1: the spell bar's buttons arm themselves in `spellButtonsRender`.
 document.getElementById("autoBtn")!.onclick = () => send({ type: "battleauto" });
 setInterval(() => {
   if (state.view || state.battle) document.getElementById("turninfo")!.textContent = hud();
