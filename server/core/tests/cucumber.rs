@@ -1762,7 +1762,103 @@ async fn hero_knows_count(w: &mut GameWorld, player: u8, count: usize) {
     assert_eq!(book_of(w, player).len(), count, "player {player}'s book");
 }
 
-#[then(regex = r"player (\d+)'s hero does not know (\w+)")]
+// --- M19-T4 adventure magic ---
+
+/// Seeds one map spell in the hero's book (`player N's hero knows far_sight`).
+#[given(regex = r"player (\d+)'s hero knows ([a-z_]+)$")]
+async fn hero_knows_one(w: &mut GameWorld, player: u8, spell: String) {
+    let kind = rustlands_core::game::spell_by_name(&spell).expect("a spell of the table");
+    let game = w.game.as_mut().unwrap();
+    game.players
+        .iter_mut()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_mut())
+        .expect("the seat fields a hero")
+        .learn_spell(kind);
+}
+
+#[given(regex = r"player (\d+)'s hero has walked away from its town")]
+async fn hero_walks_away(w: &mut GameWorld, player: u8) {
+    let game = w.game.as_mut().unwrap();
+    let town = game
+        .towns
+        .iter()
+        .find(|t| t.owner == player)
+        .expect("the seat owns a town")
+        .pos;
+    let name = game
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .expect("the seat fields a hero")
+        .name
+        .clone();
+    game.apply(Intent::Move {
+        hero: name,
+        dest: Pos {
+            x: town.x + 3,
+            y: town.y,
+        },
+    })
+    .expect("a three-tile walk off the town must be legal");
+}
+
+#[when(regex = r"player (\d+) casts ([a-z_]+)$")]
+async fn adventure_cast(w: &mut GameWorld, _player: u8, spell: String) {
+    let res = w.game.as_mut().unwrap().apply(Intent::CastAdventure {
+        spell,
+        target: None,
+    });
+    w.last = Some(res);
+}
+
+#[when(regex = r"player (\d+) casts ([a-z_]+) at \((\d+),(\d+)\)$")]
+async fn adventure_cast_at(w: &mut GameWorld, _player: u8, spell: String, x: u8, y: u8) {
+    let res = w.game.as_mut().unwrap().apply(Intent::CastAdventure {
+        spell,
+        target: Some(Pos { x, y }),
+    });
+    w.last = Some(res);
+}
+
+#[then(regex = r"player (\d+)'s hero stands on its own town tile$")]
+async fn hero_stands_home(w: &mut GameWorld, player: u8) {
+    let game = w.game.as_ref().unwrap();
+    let town = game
+        .towns
+        .iter()
+        .find(|t| t.owner == player)
+        .expect("the seat owns a town")
+        .pos;
+    let hero = game
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .expect("the seat fields a hero");
+    assert_eq!(hero.pos, town, "the hero is not standing in its town");
+}
+
+#[then(regex = r"the adventure cast is rejected with ([A-Za-z]+)$")]
+async fn adventure_rejected(w: &mut GameWorld, want: String) {
+    let got = format!("{:?}", w.last.as_ref().unwrap().as_ref().unwrap_err());
+    assert_eq!(got, want, "wrong reject for the adventure cast");
+}
+
+/// `far_sight 3 tile, town_portal 10` — the snapshot's priced map spells.
+#[then(regex = r#"player (\d+)'s map spells read "([^"]*?)""#)]
+async fn map_spells_read(w: &mut GameWorld, player: u8, expected: String) {
+    let v = w.last_view.as_ref().expect("a built view");
+    let got: Vec<String> = v
+        .adventure_spells
+        .iter()
+        .map(|s| format!("{} {}{}", s.name, s.cost, if s.tile { " tile" } else { "" }))
+        .collect();
+    assert_eq!(got.join(", "), expected, "player {player}'s map spells");
+}
+
+#[then(regex = r"player (\d+)'s hero does not know ([a-z_]+)$")]
 async fn hero_does_not_know(w: &mut GameWorld, player: u8, spell: String) {
     let kind = rustlands_core::game::spell_by_name(&spell).expect("a spell of the table");
     let game = w.game.as_ref().unwrap();

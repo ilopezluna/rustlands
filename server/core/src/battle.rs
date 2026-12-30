@@ -32,11 +32,6 @@ pub struct BattleView {
     pub your_mana: u16,
     #[serde(default)]
     pub your_mana_max: u16,
-    #[serde(default)]
-    pub spell_cost: u16,
-    /// M12: the support spell's price.
-    #[serde(default)]
-    pub buff_cost: u16,
     /// M12: whether your hero still has this round's cast.
     #[serde(default)]
     pub can_cast: bool,
@@ -314,11 +309,7 @@ impl Battle {
         Ok(())
     }
 
-    /// M12: the damage spell's price (kept for old payloads; the book serves the
-    /// per-spell price in `your_spells` since M19-T1).
-    pub const SPELL_COST: u16 = 5;
-    /// M12: the support spell's price and its attack bonus.
-    pub const BUFF_COST: u16 = 3;
+    /// M12: the support spell's attack bonus (its price rides the book now).
     pub const BUFF_ATTACK: i32 = 3;
 
     /// M19-T1: the book this side may cast from (the transport mirrors the
@@ -423,6 +414,9 @@ impl Battle {
                 let hp = Self::amount(base, per_power, power);
                 self.mend(idx, hp);
             }
+            // M19-T4: a map spell is not a battle spell, even if the book
+            // carries it — there is no board to cast it on.
+            SpellEffect::Adventure { .. } => return Err(BattleReject::UnknownSpell),
         }
         self.mana[s] -= spec.cost;
         self.casts[s] = true;
@@ -502,8 +496,6 @@ impl Battle {
                 .collect(),
             your_mana: self.mana[your_side.min(1) as usize],
             your_mana_max: self.mana_max[your_side.min(1) as usize],
-            spell_cost: Self::SPELL_COST,
-            buff_cost: Self::BUFF_COST,
             can_cast: !self.casts[your_side.min(1) as usize],
             your_spells: self.spells[your_side.min(1) as usize]
                 .iter()
@@ -880,7 +872,10 @@ impl Battle {
     /// biggest enemy stack (ties: the lowest index — deterministic), before its
     /// stacks act. A side with no mana (a neutral) simply does nothing.
     fn bot_cast(&mut self, side: u8) {
-        if side > 1 || self.casts[side as usize] || self.mana[side as usize] < Self::SPELL_COST {
+        if side > 1
+            || self.casts[side as usize]
+            || self.mana[side as usize] < spell_spec(SpellKind::StaticBurst).cost
+        {
             return;
         }
         let target = (0..self.stacks.len())
@@ -1069,5 +1064,29 @@ mod spell_tests {
 
         assert_eq!(b.stacks[idx].pool, 40, "bedrock's base hit points");
         assert_eq!(b.stacks[idx].count, 4, "40 hp of 10-hp riflemen");
+    }
+
+    /// M19-T4: the book is the ONLY price source now — the battle payload the
+    /// client receives no longer carries the M12 flat prices.
+    #[test]
+    fn the_battle_view_drops_the_flat_prices() {
+        let b = Battle::new(parse_army("10 riflemen"), parse_army("10 raiders"));
+        let json = serde_json::to_string(&b.view(0)).unwrap();
+        assert!(!json.contains("spell_cost"), "spell_cost is gone: {json}");
+        assert!(!json.contains("buff_cost"), "buff_cost is gone: {json}");
+        assert!(json.contains("your_spells"), "the book still rides: {json}");
+    }
+
+    /// M19-T4: a map spell may sit in the book but never resolves on the board.
+    #[test]
+    fn a_map_spell_is_refused_on_the_board() {
+        let mut b = Battle::new(parse_army("10 riflemen"), parse_army("10 raiders"));
+        b.set_spells(0, &[SpellKind::FarSight]).unwrap();
+        b.set_mana(0, 10, 10).unwrap();
+        let pos = b.stacks[1].pos;
+        assert_eq!(
+            b.cast_spell(0, "far_sight", pos),
+            Err(BattleReject::UnknownSpell)
+        );
     }
 }

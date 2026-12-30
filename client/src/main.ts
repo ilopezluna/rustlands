@@ -79,6 +79,9 @@ type View = {
     queued?: string | null;
     available?: { kind: string; count: number }[];
   }[];
+  // M19-T4: the map spells this seat's hero knows, priced — the only source the
+  // client has for the adventure HUD, so no spell name is hard-coded there.
+  adventure_spells?: { name: string; school: string; cost: number; tile: boolean }[];
 };
 
 type BattleView = {
@@ -101,11 +104,9 @@ type BattleView = {
     def_bonus?: number;
   }[];
   queue?: { kind: string; side: number }[];
-  // M12: your spell points, their cap, the burst's price and the round's cast.
+  // M12: your spell points and their cap (the price rides `your_spells` since M19-T1).
   your_mana?: number;
   your_mana_max?: number;
-  spell_cost?: number;
-  buff_cost?: number;
   can_cast?: boolean;
   // M19-T1: the casting side's book — name, school, level, price and aim.
   your_spells?: { kind: string; name: string; school: string; level: number; cost: number; target: string }[];
@@ -120,6 +121,8 @@ const state = {
   shootMode: false,
   // M12: the armed spell ("static_burst" | "overcharge"), null when disarmed.
   spellMode: null as string | null,
+  // M19-T4: the armed ADVENTURE spell waiting for a map tile, null when none.
+  mapSpell: null as string | null,
   receivedAt: 0,
   botMatch: false,
   dirtyMap: false,
@@ -341,6 +344,46 @@ function spellButtonsRender(): void {
     el.textContent = `${s.name} · ${s.cost}${armed ? " ✓" : ""}`;
     el.disabled = !b || b.can_cast === false || (b.your_mana ?? 0) < s.cost || b.winner !== null;
   }
+}
+
+/// M19-T4: the map-spell row. Its buttons come from the snapshot's
+/// `adventure_spells`, so a spell the core adds shows up with no client edit.
+function adventureHudRender(): void {
+  const host = document.getElementById("spellHud");
+  const v = state.view;
+  if (!host) return;
+  const book = v?.adventure_spells ?? [];
+  const want = book.map((s) => `${s.name}:${s.cost}`).join(",");
+  if (host.dataset.book !== want) {
+    host.replaceChildren();
+    for (const s of book) {
+      const el = document.createElement("button");
+      el.dataset.spell = s.name;
+      el.style.color = SCHOOL_TINT[s.school] ?? "";
+      el.title = `${s.name} · ${s.cost} mana — ${s.tile ? "click a map tile" : "casts now"}`;
+      el.onclick = () => armMapSpell(s.name, s.tile);
+      host.append(el);
+    }
+    host.dataset.book = want;
+  }
+  const idle = !v || v.winner !== null || v.current_player !== v.you || state.battle !== null;
+  for (const el of Array.from(host.querySelectorAll("button")) as HTMLButtonElement[]) {
+    const armed = state.mapSpell === el.dataset.spell;
+    el.textContent = `${el.dataset.spell?.replace(/_/g, " ")}${armed ? " ✓" : ""}`;
+    el.disabled = idle;
+  }
+}
+
+/// M19-T4: an aimed map spell waits for the next tile click; an unaimed one
+/// (town portal) goes out right away.
+function armMapSpell(spell: string, tile: boolean): void {
+  if (!tile) {
+    send({ type: "adventure", spell });
+    return;
+  }
+  state.mapSpell = state.mapSpell === spell ? null : spell;
+  log(state.mapSpell ? `${spell}: click a map tile (ESC cancels)` : `${spell} disarmed`);
+  adventureHudRender();
 }
 
 function describe(events: Record<string, unknown>[]): string {
@@ -1325,6 +1368,15 @@ class GameScene extends Phaser.Scene {
         if (!v || v.winner !== null || v.current_player !== v.you) return;
         const x = Math.floor(pointer.worldX / TILE);
         const y = Math.floor(pointer.worldY / TILE);
+        if (state.mapSpell) {
+          // M19-T4: an armed map spell owns this click; ESC disarms it.
+          if (x >= 0 && y >= 0 && x < MAP && y < MAPH) {
+            send({ type: "adventure", spell: state.mapSpell, target: { x, y } });
+          }
+          state.mapSpell = null;
+          adventureHudRender();
+          return;
+        }
         if (x >= 0 && y >= 0 && x < MAP && y < MAPH) {
           const town = v.towns.find((t) => t.pos.x === x && t.pos.y === y);
           const me = v.players.find((p) => p.id === v.you);
@@ -1363,9 +1415,10 @@ class GameScene extends Phaser.Scene {
     });
     // M12: ESC disarms an aimed spell (and shoot mode) without touching state.
     this.input.keyboard?.on("keydown-ESC", () => {
-      if (!state.spellMode && !state.shootMode) return;
+      if (!state.spellMode && !state.shootMode && !state.mapSpell) return;
       state.spellMode = null;
       state.shootMode = false;
+      state.mapSpell = null;
       document.getElementById("turninfo")!.textContent = hud();
       render();
     });
@@ -2270,6 +2323,7 @@ function render(): void {
   hudTopRender();
   battlePanelsRender();
   spellButtonsRender();
+  adventureHudRender();
   (window as unknown as { RL: unknown }).RL = {
     view: state.view,
     battle: state.battle,
