@@ -77,6 +77,10 @@ pub enum Payload {
     Build {
         building: String,
     },
+    /// M20-T2: answer a found chest — 0 takes the scrap, 1 the experience.
+    Chest {
+        pick: u8,
+    },
     /// M19-T4: cast a spell on the ADVENTURE map (name from the book; `target`
     /// is the aimed tile, absent for spells that need none).
     Adventure {

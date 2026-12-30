@@ -1015,6 +1015,10 @@ pub enum Intent {
     ChooseLevelUp {
         pick: u8,
     },
+    /// M20-T2: answer a found chest — 0 takes the scrap, 1 the experience.
+    ChooseChest {
+        pick: u8,
+    },
     /// M19-T4: cast a spell on the ADVENTURE map.
     CastAdventure {
         spell: String,
@@ -1115,6 +1119,18 @@ pub enum Event {
         player: u8,
         spell: SpellKind,
     },
+    /// M20-T2: a chest was found (and is waiting on the pick).
+    ChestFound {
+        player: u8,
+        pos: Pos,
+        scrap: u16,
+        xp: u64,
+    },
+    /// M20-T2: the pick was taken — 0 scrap, 1 experience.
+    ChestChosen {
+        player: u8,
+        pick: u8,
+    },
     /// M20-T1: a mine changed hands.
     MineCaptured {
         pos: Pos,
@@ -1173,6 +1189,8 @@ pub enum Reject {
     UnknownSpell,
     /// M19-T4: the hero cannot pay the spell's price.
     NotEnoughMana,
+    /// M20-T2: no chest is waiting for a pick.
+    NoPendingChest,
     GameOver,
 }
 
@@ -1239,6 +1257,9 @@ pub struct Match {
     pub artifacts: Vec<MapArtifact>,
     /// M20-T1: the mines, each paying its owner once a day.
     pub mines: Vec<Mine>,
+    /// M20-T2: the chests still on the map, and the one waiting for a pick.
+    pub chests: Vec<Chest>,
+    pub pending_chest: Option<PendingChest>,
     pub towns: Vec<Town>,
     /// Tile classes (issue #39, seeded since #64/M9-T1): a fresh match is
     /// clear everywhere until `seed_standard` roughs/blocks its arrangement.
@@ -1295,10 +1316,21 @@ pub struct MatchView {
     /// M20-T1: the mines this seat has seen (static, so remembered like towns).
     #[serde(default)]
     pub mines: Vec<MineView>,
+    /// M20-T2: the chest this seat is being asked about. Owner-only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chest_offer: Option<ChestOfferView>,
     /// M19-T4: the adventure spells THIS seat's hero knows, with their prices —
     /// the client's map HUD is built from this list, never from fixed names.
     #[serde(default)]
     pub adventure_spells: Vec<AdventureSpellView>,
+}
+
+/// M20-T2: the chest question as the owning seat sees it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChestOfferView {
+    pub pos: Pos,
+    pub scrap: u16,
+    pub xp: u64,
 }
 
 /// M20-T1: one mine as this seat sees it.
@@ -1405,6 +1437,24 @@ pub struct Mine {
     pub owner: Option<u8>,
 }
 
+/// M20-T2: a chest on the map. Stepping on it STOPS the hero and asks the seat
+/// to pick: the scrap or the experience.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chest {
+    pub pos: Pos,
+    pub scrap: u16,
+    pub xp: u64,
+}
+
+/// M20-T2: the question a found chest is waiting on, one at a time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PendingChest {
+    pub player: u8,
+    pub at: Pos,
+    pub scrap: u16,
+    pub xp: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PileView {
     pub pos: Pos,
@@ -1465,6 +1515,7 @@ impl MatchView {
             artifacts: vec![],
             towns: vec![],
             mines: vec![],
+            chest_offer: None,
             adventure_spells: vec![],
         }
     }
@@ -1498,6 +1549,8 @@ impl Match {
             piles: vec![],
             artifacts: vec![],
             mines: vec![],
+            chests: vec![],
+            pending_chest: None,
             towns: vec![
                 Town {
                     owner: 1,
@@ -1657,6 +1710,11 @@ impl Match {
         });
     }
 
+    /// M20-T2: a chest — it stops the walk and asks scrap-or-experience.
+    pub fn place_chest(&mut self, scrap: u16, xp: u64, pos: Pos) {
+        self.chests.push(Chest { pos, scrap, xp });
+    }
+
     /// M20-T1: a mine — unowned until a hero steps on it.
     pub fn place_mine(&mut self, resource: Resource, amount: u16, pos: Pos) {
         self.mines.push(Mine {
@@ -1710,6 +1768,8 @@ impl Match {
         // M20-T1: two mines, both OFF the frozen bot route
         // (15,15)->(10,13)->(10,10)->(5,2), the human corridor (0,0)->(5,2) and
         // every seeded neutral above.
+        // M20-T2: one chest on the home corridor, one day's walk away.
+        self.place_chest(500, 300, Pos { x: 3, y: 1 });
         self.place_mine(Resource::Scrap, 2, Pos { x: 1, y: 7 });
         self.place_mine(Resource::Cells, 100, Pos { x: 13, y: 9 });
         // M9-T1 (#64): standard matches finally use the terrain classes.
@@ -1779,13 +1839,38 @@ impl Match {
         match intent {
             Intent::Move { hero, dest } => self.apply_move(&hero, dest),
             Intent::ChooseLevelUp { pick } => self.apply_levelup(pick),
+            Intent::ChooseChest { pick } => self.apply_choose_chest(pick),
             Intent::CastAdventure { spell, target } => self.apply_cast_adventure(&spell, target),
             Intent::EndTurn => self.apply_end_turn(),
         }
     }
 
+    /// M20-T2: answers the waiting chest. The reward lands only here, so a turn
+    /// that ends with the question unanswered keeps the choice for later.
+    fn apply_choose_chest(&mut self, pick: u8) -> Result<Vec<Event>, Reject> {
+        let pending = self.pending_chest.ok_or(Reject::NoPendingChest)?;
+        if pending.player != self.current_player() {
+            return Err(Reject::NotYourTurn);
+        }
+        let mut events = vec![Event::ChestChosen {
+            player: pending.player,
+            pick,
+        }];
+        match pick {
+            0 => {
+                if let Some(p) = self.players.iter_mut().find(|p| p.id == pending.player) {
+                    p.scrap = p.scrap.saturating_add(pending.scrap);
+                }
+            }
+            1 => events.extend(self.grant_xp(pending.player, pending.xp)),
+            _ => return Err(Reject::BadPick),
+        }
+        self.pending_chest = None;
+        Ok(events)
+    }
+
     /// M19-T4: one adventure cast. The core charges the mana — the transport
-    /// never does — and every price, school and rule comes from `spell_spec`.
+    /// never does — and every price, school and rule come from `spell_spec`.
     fn apply_cast_adventure(
         &mut self,
         spell: &str,
@@ -2048,6 +2133,14 @@ impl Match {
                         .collect(),
                 })
                 .collect(),
+            chest_offer: self
+                .pending_chest
+                .filter(|c| c.player == you)
+                .map(|c| ChestOfferView {
+                    pos: c.at,
+                    scrap: c.scrap,
+                    xp: c.xp,
+                }),
             mines: self
                 .mines
                 .iter()
@@ -2213,6 +2306,34 @@ impl Match {
                 events.push(Event::EncounterPending {
                     pos: to,
                     kind: EncounterKind::EnemyHero,
+                });
+                return Ok(events);
+            }
+            // M20-T2: a chest STOPS the walk where it lies and asks the seat a
+            // question; the reward is granted on the pick, never here.
+            if let Some(i) = self.chests.iter().position(|c| c.pos == to) {
+                let chest = self.chests.remove(i);
+                spent += to_cost;
+                self.hero_mut(name).pos = to;
+                steps.push(to);
+                let mp_left = mp - spent as u16;
+                self.hero_mut(name).movement_points = mp_left;
+                self.pending_chest = Some(PendingChest {
+                    player: owner,
+                    at: to,
+                    scrap: chest.scrap,
+                    xp: chest.xp,
+                });
+                events.push(Event::HeroMoved {
+                    hero: name.to_string(),
+                    walked: steps,
+                    mp_left,
+                });
+                events.push(Event::ChestFound {
+                    player: owner,
+                    pos: to,
+                    scrap: chest.scrap,
+                    xp: chest.xp,
                 });
                 return Ok(events);
             }
@@ -2826,6 +2947,14 @@ impl Match {
     /// deployed. Level thresholds are 50 x triangular (50, 150, 300); every
     /// level grants +1/+1 to the hero's stacks (issue #38).
     pub fn award_xp(&mut self, player_id: u8, dead_pool: u64) -> Vec<Event> {
+        // A won battle pays a tenth of the slain pool; M20-T2's chest pays its
+        // own number straight — both land through `grant_xp`.
+        self.grant_xp(player_id, dead_pool / 10)
+    }
+
+    /// M20-T2: adds experience and queues the level-up offers it crosses. ONE
+    /// place, so the battle path and the chest path can never drift.
+    pub fn grant_xp(&mut self, player_id: u8, xp: u64) -> Vec<Event> {
         let mut events = vec![];
         let Some(hero) = self
             .players
@@ -2835,7 +2964,7 @@ impl Match {
         else {
             return events;
         };
-        hero.xp += dead_pool / 10;
+        hero.xp += xp;
         let next = level_for_xp(hero.xp);
         if next > hero.level {
             // M17-T2: each threshold crossed becomes an offer the player answers;
