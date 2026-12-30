@@ -79,6 +79,8 @@ type View = {
     queued?: string | null;
     available?: { kind: string; count: number }[];
   }[];
+  // M20-T3: the guard posts this seat has seen; a breached one is open ground.
+  guard_posts?: { pos: Pos; breached: boolean; army: { kind: string; count: number }[] }[];
   // M20-T2: the chest this seat is being asked about (owner-only on the wire).
   chest_offer?: { pos: Pos; scrap: number; xp: number };
   // M20-T1: the mines this seat has seen; `owner` is null until somebody takes
@@ -431,6 +433,10 @@ function describe(events: Record<string, unknown>[]): string {
       case "artifactFound":
         out.push(`+ ${artifactLook(String(e.artifact)).name}`);
         sfx("coin", 0.7);
+        break;
+      case "guardPostBreached":
+        out.push("⛓ the pass opens");
+        sfx("win", 0.5);
         break;
       case "mineCaptured":
         out.push(`⛏ ${String(e.resource)} mine +${Number(e.amount)}/day`);
@@ -1869,6 +1875,7 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
     pile: new Set<string>(),
     artifact: new Set<string>(),
     mine: new Set<string>(),
+    guard: new Set<string>(),
     neu: new Set<string>(),
     town: new Set<string>(),
     hero: new Set<string>(),
@@ -1903,6 +1910,17 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
     const tint = mine.owner === null ? 0x8a8a8a : mine.owner === 1 ? 0xf5b942 : 0x6ec7f5;
     ensureSprite(scene, `${k}:img`, c.x, c.y, pileSprite(mine.resource), tint, 22);
     ensureText(scene, `${k}:txt`, c.x + 11, c.y - 6, `${mine.amount}`, "#c9c9c9", 8);
+  }
+  for (const post of v.guard_posts ?? []) {
+    // M20-T3: its own prefix, like the mines — a breach dims it, it never pops.
+    const k = `guard:${post.pos.x},${post.pos.y}`;
+    want.guard.add(`${k}:img`);
+    want.guard.add(`${k}:txt`);
+    const c = centre(post.pos.x, post.pos.y);
+    // A town building stands in as the wall until post art exists.
+    ensureSprite(scene, `${k}:img`, c.x, c.y, "town_village_hall", post.breached ? 0x555555 : 0xc9a05a, 24);
+    const men = post.army.reduce((n, s) => n + s.count, 0);
+    ensureText(scene, `${k}:txt`, c.x + 11, c.y - 6, post.breached ? "open" : `${men}`, post.breached ? "#888" : "#e0c080", 8);
   }
   for (const stack of v.neutrals) {
     const k = `neu:${stack.pos.x},${stack.pos.y}`;
@@ -2005,6 +2023,8 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
         if (n.endsWith(":img")) popAndDestroy(scene, o);
         else o.destroy();
       }
+    } else if (n.startsWith("guard:")) {
+      if (!want.guard.has(n)) o.destroy();
     } else if (n.startsWith("mine:")) {
       if (!want.mine.has(n)) o.destroy();
     } else if (n.startsWith("neu:")) {
