@@ -1071,11 +1071,7 @@ async fn hero_mana_cap(w: &mut GameWorld, name: String, cap: u16) {
         .filter_map(|p| p.hero.as_ref())
         .find(|h| h.name == name)
         .expect("hero in the match");
-    assert_eq!(
-        rustlands_core::game::mana_max(hero.knowledge),
-        cap,
-        "{name}'s spell-point cap"
-    );
+    assert_eq!(hero.mana_max(), cap, "{name}'s spell-point cap");
 }
 
 #[then(regex = r#""([^"]+?)" stands on (\d+) mana"#)]
@@ -1470,6 +1466,18 @@ async fn hero_artifacts_withheld(w: &mut GameWorld, player: u8) {
     );
 }
 
+// --- M18-T2: what the artefacts add up to ---
+
+#[then(regex = r#""([^"]+?)"'s battle stats read (\d+) attack, (\d+) defense and (\d+) power"#)]
+async fn hero_battle_stats(w: &mut GameWorld, name: String, atk: i32, def: i32, power: i32) {
+    let hero = hero_named(w.game.as_ref().unwrap(), &name);
+    assert_eq!(
+        hero.battle_stats(),
+        (atk, def, power),
+        "{name}'s seeded battle stats"
+    );
+}
+
 // --- M5 terrain ---
 
 #[given(regex = r#"a rough tile at \((\d+),(\d+)\)"#)]
@@ -1691,11 +1699,7 @@ async fn hero_mana_max(w: &mut GameWorld, player: u8, max: u16) {
         .hero
         .as_ref()
         .unwrap();
-    assert_eq!(
-        rustlands_core::game::mana_max(hero.knowledge),
-        max,
-        "hero mana max"
-    );
+    assert_eq!(hero.mana_max(), max, "hero mana max");
 }
 
 #[when(regex = r#"player (\d+)'s hero is spent down to (\d+) mana"#)]

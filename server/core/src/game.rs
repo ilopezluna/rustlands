@@ -281,6 +281,46 @@ pub const ALL_ARTIFACTS: [ArtifactKind; 3] = [
 /// sixteen-slot window is a milestone of its own.
 pub const MAX_ARTIFACTS: usize = 6;
 
+/// M18-T2: what one artefact does, in the numbers the hero's levers already
+/// speak (movement points, the battle's attack/defense, spell points).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ArtifactBonus {
+    pub movement: u16,
+    pub attack: i32,
+    pub defense: i32,
+    pub mana: u16,
+}
+
+/// M18-T2: ONE table — the display name the Gherkin and the client share, and the
+/// numbers each kind adds. An artefact lands in a lever by being HERE, never by a
+/// branch somewhere else.
+pub fn artifact_spec(kind: ArtifactKind) -> (&'static str, ArtifactBonus) {
+    match kind {
+        ArtifactKind::SwiftBoots => (
+            "swift boots",
+            ArtifactBonus {
+                movement: 300,
+                ..ArtifactBonus::default()
+            },
+        ),
+        ArtifactKind::OiledBlade => (
+            "oiled blade",
+            ArtifactBonus {
+                attack: 1,
+                defense: 1,
+                ..ArtifactBonus::default()
+            },
+        ),
+        ArtifactKind::ChargedCell => (
+            "charged cell",
+            ArtifactBonus {
+                mana: 4,
+                ..ArtifactBonus::default()
+            },
+        ),
+    }
+}
+
 /// One kind+count entry of a hero's army (one stack per kind, duplicates merge).
 #[derive(Debug, Clone)]
 pub struct HeroStack {
@@ -331,14 +371,18 @@ impl Hero {
             .map(|s| s.unit.speed)
             .min()
             .map_or(2000, movement_allowance);
-        base + base / 10 * u16::from(self.skill_rank(SkillKind::Logistics))
+        // M18-T2: the boots add their flat points AFTER the percentage (HoMM3
+        // applies artefact movement on top of the skill).
+        base + base / 10 * u16::from(self.skill_rank(SkillKind::Logistics)) + self.bonus().movement
     }
 
     /// M17-T1: the (attack, defense, power) a battle seeds for this hero's side.
+    /// M18-T2: the blade's points ride here, the ONE place a battle reads them.
     pub fn battle_stats(&self) -> (i32, i32, i32) {
+        let bonus = self.bonus();
         (
-            i32::from(self.attack),
-            i32::from(self.defense),
+            i32::from(self.attack) + bonus.attack,
+            i32::from(self.defense) + bonus.defense,
             i32::from(self.power),
         )
     }
@@ -354,6 +398,29 @@ impl Hero {
     /// M18-T1: whether the hero found this artefact.
     pub fn carries(&self, kind: ArtifactKind) -> bool {
         self.artifacts.contains(&kind)
+    }
+
+    /// M18-T2: what the bag adds up to. A duplicate takes a slot but counts
+    /// ONCE — the rule is one copy per kind, pinned by a scenario.
+    pub fn bonus(&self) -> ArtifactBonus {
+        ALL_ARTIFACTS.iter().filter(|k| self.carries(**k)).fold(
+            ArtifactBonus::default(),
+            |acc, k| {
+                let (_, bonus) = artifact_spec(*k);
+                ArtifactBonus {
+                    movement: acc.movement + bonus.movement,
+                    attack: acc.attack + bonus.attack,
+                    defense: acc.defense + bonus.defense,
+                    mana: acc.mana + bonus.mana,
+                }
+            },
+        )
+    }
+
+    /// M18-T2: the spell points this hero can hold — the knowledge cap plus the
+    /// cell's headroom. EVERY cap read goes through here.
+    pub fn mana_max(&self) -> u16 {
+        mana_max(self.knowledge) + self.bonus().mana
     }
 
     /// M18-T1: puts an artefact in the bag. A duplicate still takes a slot but
@@ -376,10 +443,10 @@ impl Hero {
         }
     }
 
-    /// M17-T3: what the day's rollover hands back — the knowledge cap plus
+    /// M17-T3: what the day's rollover hands back — the hero's cap plus
     /// mysticism's +2 / +4 / +6, the one surplus the cap itself does not model.
     pub fn daily_mana(&self) -> u16 {
-        mana_max(self.knowledge) + 2 * u16::from(self.skill_rank(SkillKind::Mysticism))
+        self.mana_max() + 2 * u16::from(self.skill_rank(SkillKind::Mysticism))
     }
 
     /// M17-T2: applies a picked level-up option.
@@ -1400,7 +1467,7 @@ impl Match {
                             level: h.level,
                             xp: h.xp,
                             mana: h.mana,
-                            mana_max: mana_max(h.knowledge),
+                            mana_max: h.mana_max(),
                             attack: h.attack,
                             defense: h.defense,
                             power: h.power,
@@ -1805,7 +1872,7 @@ impl Match {
     pub fn set_mana(&mut self, player_id: u8, mana: u16) {
         if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
             if let Some(h) = p.hero.as_mut() {
-                h.mana = mana.min(mana_max(h.knowledge));
+                h.mana = mana.min(h.mana_max());
             }
         }
     }
