@@ -982,6 +982,13 @@ pub fn unit_kind(name: &str) -> Unit {
         "wolves" => crate::game::WOLF,
         "scavengers" => crate::game::SCAVENGER,
         "ghouls" => crate::game::GHOUL,
+        // M21-T1: the upgraded half — an unnamed kind silently seeds riflemen.
+        "veterans" => crate::game::VETERAN,
+        "marksmen" => crate::game::MARKSMAN,
+        "marauders" => crate::game::MARAUDER,
+        "stalkers" => crate::game::STALKER,
+        "dire wolves" => crate::game::DIRE_WOLF,
+        "revenants" => crate::game::REVENANT,
         _ => crate::game::RIFLEMAN,
     }
 }

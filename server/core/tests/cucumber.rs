@@ -2064,6 +2064,43 @@ async fn view_lists_post_fog(w: &mut GameWorld, x: u8, y: u8, hx: u8, hy: u8) {
     assert!(!has(hx, hy), "the post at ({hx},{hy}) is out of sight");
 }
 
+// --- M21-T1 the upgrades ---
+
+#[then(regex = r"^the upgrade of ([a-z ]+) is ([a-z ]+) and it is stronger$")]
+async fn upgrade_is_stronger(_w: &mut GameWorld, kind: String, to: String) {
+    let up = rustlands_core::game::unit_upgrade(&kind)
+        .unwrap_or_else(|| panic!("{kind} has no upgrade"));
+    assert_eq!(up.kind, to, "the upgrade table's name");
+    let base = rustlands_core::battle::unit_kind(&kind);
+    let power = |u: rustlands_core::game::Unit| {
+        u32::from(u.hp) * u32::from(u.damage) + u32::from(u.attack) + u32::from(u.defense)
+    };
+    assert!(
+        power(up) > power(base),
+        "{kind} -> {to} is not stronger ({:?} vs {:?})",
+        (base.hp, base.attack, base.defense, base.damage),
+        (up.hp, up.attack, up.defense, up.damage)
+    );
+}
+
+#[when(regex = r"^player (\d+) upgrades (\d+) ([a-z ]+)$")]
+async fn upgrade_stack(w: &mut GameWorld, player: u8, count: u16, kind: String) {
+    let res = w.game.as_mut().unwrap().upgrade(player, &kind, count);
+    w.last = Some(res);
+}
+
+#[when(regex = r"^player (\d+) tries to upgrade (\d+) ([a-z ]+)$")]
+async fn upgrade_stack_try(w: &mut GameWorld, player: u8, count: u16, kind: String) {
+    let res = w.game.as_mut().unwrap().upgrade(player, &kind, count);
+    w.last = Some(res);
+}
+
+#[then(regex = r"^the upgrade is rejected with ([A-Za-z]+)$")]
+async fn upgrade_rejected(w: &mut GameWorld, want: String) {
+    let got = format!("{:?}", w.last.as_ref().unwrap().as_ref().unwrap_err());
+    assert_eq!(got, want, "wrong reject for the upgrade");
+}
+
 #[then(regex = r"player (\d+)'s hero does not know ([a-z_]+)$")]
 async fn hero_does_not_know(w: &mut GameWorld, player: u8, spell: String) {
     let kind = rustlands_core::game::spell_by_name(&spell).expect("a spell of the table");

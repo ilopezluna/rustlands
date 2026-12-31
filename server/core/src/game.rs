@@ -142,6 +142,88 @@ pub const GHOUL: Unit = Unit {
     kind: "ghouls",
 };
 
+// M21-T1: the upgraded half of the ladder. Same six stacks, ~35 % stronger —
+// the numbers are the balance and the upgrade test pins them.
+pub const VETERAN: Unit = Unit {
+    hp: 14,
+    attack: 4,
+    defense: 4,
+    damage: 3,
+    speed: 4,
+    ranged: false,
+    kind: "veterans",
+};
+pub const MARKSMAN: Unit = Unit {
+    hp: 10,
+    attack: 4,
+    defense: 3,
+    damage: 3,
+    speed: 3,
+    ranged: true,
+    kind: "marksmen",
+};
+pub const MARAUDER: Unit = Unit {
+    hp: 14,
+    attack: 3,
+    defense: 3,
+    damage: 2,
+    speed: 5,
+    ranged: false,
+    kind: "marauders",
+};
+pub const STALKER: Unit = Unit {
+    hp: 10,
+    attack: 4,
+    defense: 2,
+    damage: 3,
+    speed: 6,
+    ranged: false,
+    kind: "stalkers",
+};
+pub const DIRE_WOLF: Unit = Unit {
+    hp: 14,
+    attack: 3,
+    defense: 2,
+    damage: 2,
+    speed: 6,
+    ranged: false,
+    kind: "dire wolves",
+};
+pub const REVENANT: Unit = Unit {
+    hp: 20,
+    attack: 3,
+    defense: 4,
+    damage: 2,
+    speed: 2,
+    ranged: false,
+    kind: "revenants",
+};
+
+/// M21-T1: the ONE upgrade table — a kind the forge can turn, and what it turns
+/// into. `None` for a kind that is already upgraded (there is no second tier).
+pub fn unit_upgrade(kind: &str) -> Option<Unit> {
+    Some(match kind {
+        "riflemen" => VETERAN,
+        "archers" => MARKSMAN,
+        "raiders" => MARAUDER,
+        "scavengers" => STALKER,
+        "wolves" => DIRE_WOLF,
+        "ghouls" => REVENANT,
+        _ => return None,
+    })
+}
+
+/// M21-T1: what ONE creature costs to upgrade — a premium over its shop price,
+/// so turning a day-1 stack is a real investment (one table, like the rest).
+pub fn upgrade_price(kind: &str) -> Option<u16> {
+    Some(match kind {
+        "riflemen" | "raiders" => 40,
+        "archers" | "scavengers" => 70,
+        "wolves" | "ghouls" => 120,
+        _ => return None,
+    })
+}
+
 /// M17-T2: the four primary stats a level-up can offer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1119,6 +1201,13 @@ pub enum Event {
         player: u8,
         spell: SpellKind,
     },
+    /// M21-T1: the forge turned a stack into its upgraded kind.
+    Upgraded {
+        player: u8,
+        from: String,
+        to: String,
+        count: u16,
+    },
     /// M20-T3: the pass opened.
     GuardPostBreached {
         pos: Pos,
@@ -1325,6 +1414,10 @@ pub struct MatchView {
     /// M20-T1: the mines this seat has seen (static, so remembered like towns).
     #[serde(default)]
     pub mines: Vec<MineView>,
+    /// M21-T1: the forge's menu — what this seat's town can upgrade, and the
+    /// price per creature. Empty without a forge, so the client shows no button.
+    #[serde(default)]
+    pub upgrades: Vec<UpgradeView>,
     /// M20-T3: the guard posts this seat has seen (static, so remembered).
     #[serde(default)]
     pub guard_posts: Vec<GuardPostView>,
@@ -1335,6 +1428,14 @@ pub struct MatchView {
     /// the client's map HUD is built from this list, never from fixed names.
     #[serde(default)]
     pub adventure_spells: Vec<AdventureSpellView>,
+}
+
+/// M21-T1: one row of the forge's menu.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpgradeView {
+    pub from: String,
+    pub to: String,
+    pub price: u16,
 }
 
 /// M20-T3: one guard post as this seat sees it.
@@ -1544,6 +1645,7 @@ impl MatchView {
             artifacts: vec![],
             towns: vec![],
             mines: vec![],
+            upgrades: vec![],
             guard_posts: vec![],
             chest_offer: None,
             adventure_spells: vec![],
@@ -2194,6 +2296,33 @@ impl Match {
                         .collect(),
                 })
                 .collect(),
+            upgrades: {
+                let forge = self
+                    .towns
+                    .iter()
+                    .find(|t| t.owner == you && t.buildings.contains(&"forge"));
+                match forge {
+                    None => vec![],
+                    Some(_) => [
+                        "riflemen",
+                        "archers",
+                        "raiders",
+                        "scavengers",
+                        "wolves",
+                        "ghouls",
+                    ]
+                    .iter()
+                    .filter_map(|kind| {
+                        let to = unit_upgrade(kind)?;
+                        Some(UpgradeView {
+                            from: kind.to_string(),
+                            to: to.kind.to_string(),
+                            price: upgrade_price(kind)?,
+                        })
+                    })
+                    .collect(),
+                }
+            },
             guard_posts: self
                 .guard_posts
                 .iter()
@@ -2788,6 +2917,11 @@ impl Match {
             )),
             // M19-T3: the mage guild chain — its level caps what a visiting hero
             // can learn, so the three tiers are three ceilings.
+            // M21-T2 (core half): the forge converts, it does not earn.
+            "forge" => Some((
+                vec![(Resource::Scrap, 600), (Resource::Components, 300)],
+                Some("barracks"),
+            )),
             "mage_guild" => Some((vec![(Resource::Scrap, 400), (Resource::Cells, 250)], None)),
             "mage_guild_2" => Some((
                 vec![
@@ -2875,6 +3009,7 @@ impl Match {
             "kennel" => "kennel",
             "den" => "den",
             "crypt" => "crypt",
+            "forge" => "forge",
             "mage_guild" => "mage_guild",
             "mage_guild_2" => "mage_guild_2",
             "mage_guild_3" => "mage_guild_3",
@@ -2883,6 +3018,79 @@ impl Match {
     }
 
     /// Recruits `count` units into the town garrison (cost from the player's cells).
+    /// M21-T1: the forge turns `count` of a stack into its upgraded kind, paid
+    /// per creature. The hero must stand in its own town — the forge is there.
+    pub fn upgrade(&mut self, player_id: u8, kind: &str, count: u16) -> Result<Vec<Event>, Reject> {
+        if self.winner.is_some() {
+            return Err(Reject::GameOver);
+        }
+        if self.current_player() != player_id {
+            return Err(Reject::NotYourTurn);
+        }
+        let Some(to) = unit_upgrade(kind) else {
+            return Err(Reject::UnknownUnit);
+        };
+        let price = upgrade_price(kind).ok_or(Reject::UnknownUnit)?;
+        if u32::from(price) * u32::from(count) > u32::from(u16::MAX) {
+            return Err(Reject::NotEnoughResources);
+        }
+        let town = self
+            .towns
+            .iter()
+            .find(|t| t.owner == player_id)
+            .ok_or(Reject::NotInTown)?;
+        if !town.buildings.contains(&"forge") {
+            return Err(Reject::NotUnlocked);
+        }
+        let town_pos = town.pos;
+        let hero = self
+            .players
+            .iter()
+            .find(|p| p.id == player_id)
+            .and_then(|p| p.hero.as_ref())
+            .ok_or(Reject::UnknownHero)?;
+        if hero.pos != town_pos {
+            return Err(Reject::NotInTown);
+        }
+        let have = hero
+            .army
+            .iter()
+            .find(|s| s.unit.kind == kind)
+            .map(|s| s.count)
+            .unwrap_or(0);
+        if have == 0 || count > have {
+            return Err(Reject::NotAvailable);
+        }
+        let total = price.saturating_mul(count);
+        if !Self::afford(
+            self.players.iter().find(|p| p.id == player_id).unwrap(),
+            &[(Resource::Scrap, total)],
+        ) {
+            return Err(Reject::NotEnoughResources);
+        }
+        let player = self.players.iter_mut().find(|p| p.id == player_id).unwrap();
+        Self::pay(player, &[(Resource::Scrap, total)]);
+        let hero = player.hero.as_mut().ok_or(Reject::UnknownHero)?;
+        // Take the count off the old stack (dropping it when it empties) and
+        // merge the new kind in, one stack per kind like `add_units`.
+        if let Some(i) = hero.army.iter().position(|s| s.unit.kind == kind) {
+            hero.army[i].count -= count;
+            if hero.army[i].count == 0 {
+                hero.army.remove(i);
+            }
+        }
+        match hero.army.iter_mut().find(|s| s.unit.kind == to.kind) {
+            Some(stack) => stack.count += count,
+            None => hero.army.push(HeroStack { unit: to, count }),
+        }
+        Ok(vec![Event::Upgraded {
+            player: player_id,
+            from: kind.to_string(),
+            to: to.kind.to_string(),
+            count,
+        }])
+    }
+
     pub fn recruit(&mut self, player_id: u8, unit_kind: &str, count: u16) -> Result<(), Reject> {
         if self.winner.is_some() {
             return Err(Reject::GameOver);
@@ -3399,6 +3607,24 @@ mod numeric_bounds_tests {
                 }
             }
         }
+    }
+
+    /// M21-T1: the forge's menu is the owner's view only, and it names the price.
+    #[test]
+    fn the_forge_menu_rides_the_owners_view() {
+        let mut m = Match::new_two_players();
+        let before = m.view_for("m", 60, 1);
+        assert!(before.upgrades.is_empty(), "no forge, no menu");
+        m.towns[0].buildings.push("forge");
+        let after = m.view_for("m", 60, 1);
+        let row = after
+            .upgrades
+            .iter()
+            .find(|u| u.from == "riflemen")
+            .expect("the forge sells the riflemen upgrade");
+        assert_eq!((row.to.as_str(), row.price), ("veterans", 40));
+        let enemy = m.view_for("m", 60, 2);
+        assert!(enemy.upgrades.is_empty(), "another seat sees no menu");
     }
 
     #[test]

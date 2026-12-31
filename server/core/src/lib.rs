@@ -88,6 +88,11 @@ pub enum Payload {
         #[serde(default)]
         target: Option<Pos>,
     },
+    /// M21-T1: the forge turns a hero stack into its upgraded kind.
+    Upgrade {
+        unit: String,
+        count: u16,
+    },
     /// M3: recruit units into the town garrison.
     Recruit {
         unit: String,
