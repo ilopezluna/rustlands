@@ -111,6 +111,9 @@ type BattleView = {
     hp_max?: number;
     atk_bonus?: number;
     def_bonus?: number;
+    // M22-T1: the stack's spirits and fortune (the HUD's two badges).
+    morale?: number;
+    luck?: number;
   }[];
   queue?: { kind: string; side: number }[];
   // M12: your spell points and their cap (the price rides `your_spells` since M19-T1).
@@ -2202,7 +2205,10 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
     ensurePlate(scene, `${k}:plate`, c.x + 6, c.y + 9);
     // M12: a buffed stack carries an upward arrow next to its count; M19-T2 adds
     // the defense mark (a shield when hardened, a down arrow when softened).
-    const marks = `${s.atk_bonus ? "↑" : ""}${s.def_bonus ? (s.def_bonus > 0 ? "⛨" : "↓") : ""}`;
+    // M22-T1: spirits and fortune ride the same plate — ⇈ eager, ⇊ shaken, 🍀 lucky.
+    const marks = `${s.atk_bonus ? "↑" : ""}${s.def_bonus ? (s.def_bonus > 0 ? "⛨" : "↓") : ""}${
+      (s.morale ?? 0) > 0 ? "⇈" : (s.morale ?? 0) < 0 ? "⇊" : ""
+    }${(s.luck ?? 0) > 0 ? "🍀" : (s.luck ?? 0) < 0 ? "✖" : ""}`;
     ensureText(
       scene,
       `${k}:plate:txt`,

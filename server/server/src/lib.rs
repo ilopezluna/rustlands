@@ -692,6 +692,16 @@ fn build_battle(
             .unwrap_or((0, 0, 1))
     };
     let (attacker_atk, attacker_def, attacker_power) = hero_stats_of(attacker_player);
+    // M22-T1: the attacker's gear carries its spirits into the fight.
+    let morale_of = |pid: u8| -> i8 {
+        lm.game
+            .players
+            .iter()
+            .find(|p| p.id == pid)
+            .and_then(|p| p.hero.as_ref())
+            .map(|h| h.bonus().morale)
+            .unwrap_or(0)
+    };
     let attacker = army_of(attacker_player);
     let mut state = match kind {
         EncounterKind::NeutralStack => {
@@ -796,6 +806,17 @@ fn build_battle(
             .battle
             .set_hero_stats(1, atk, def, power)
             .expect("side 1 is a valid battle side");
+    }
+    // M22-T1: the bag's morale rides the battle's own channel.
+    let attacker_morale = morale_of(attacker_player);
+    if attacker_morale != 0 {
+        let _ = state.battle.set_morale_bonus(0, attacker_morale);
+    }
+    if let Some(d) = state.defender_player {
+        let defender_morale = morale_of(d);
+        if defender_morale != 0 {
+            let _ = state.battle.set_morale_bonus(1, defender_morale);
+        }
     }
     // M15-T2: the walls stiffen the garrison, on top of the stats channel.
     if let Encounter::Town { pos } = state.encounter {
