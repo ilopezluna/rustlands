@@ -64,6 +64,7 @@ scripts/dev.sh              # NO_OPEN=1 skips the browser; PORT/VITE_PORT overri
 | **M18** | The map pays out | Artefacts lie on the map and walk into a six-slot bag, three of them pull the levers a hero already has (a longer day, a stiffer battle side, more spell points), and an inventory row plus map sprites make the loot visible |
 | **M19** | The book opens | Sixteen spells pinned in one table across four schools and served to the battle bar, a three-tier mage guild whose level caps what a visiting hero can learn, and two adventure spells (town portal, far sight) cast from a map HUD built off the snapshot |
 | **M20** | The map pays out | Mines a hero takes by stepping on them that pay their owner every day, chests that stop the walk and ask scrap-or-experience, and guard posts that wall a pass until an army breaks them |
+| **M21** | Content widens | Six upgraded creature kinds bought for a price per creature through a forge the town builds, a menu on the owner's snapshot that the army row and the recruit panel turn into buttons, and a bot that spends what recruiting leaves |
 
 ## Why not build on an existing HoMM engine?
 
