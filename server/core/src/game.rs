@@ -3609,7 +3609,6 @@ mod numeric_bounds_tests {
         }
     }
 
-    #[test]
     /// M21-T1: the forge's menu is the owner's view only, and it names the price.
     #[test]
     fn the_forge_menu_rides_the_owners_view() {
@@ -3628,6 +3627,7 @@ mod numeric_bounds_tests {
         assert!(enemy.upgrades.is_empty(), "another seat sees no menu");
     }
 
+    #[test]
     fn seed_standard_variates_neutral_kinds() {
         let mut m = Match::new_two_players();
         m.seed_standard();
