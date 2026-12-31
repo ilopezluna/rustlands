@@ -473,6 +473,18 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
     } else {
         bs.defender_player
     };
+    // M22-T3: pillage — a won battle pays the marauders that lived through it.
+    if winner == 0 {
+        let marauders: u16 = survivors
+            .iter()
+            .filter(|s| s.unit.kind == "marauders")
+            .map(|s| s.count)
+            .sum();
+        if marauders > 0 {
+            lm.game
+                .grant_scrap(bs.attacker_player, marauders.saturating_mul(10));
+        }
+    }
     match bs.encounter {
         Encounter::Neutral { pos } => {
             if winner == 0 {

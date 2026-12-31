@@ -80,7 +80,7 @@ type View = {
     available?: { kind: string; count: number }[];
   }[];
   // M21-T1: the forge's menu (owner-only, empty without one).
-  upgrades?: { from: string; to: string; price: number }[];
+  upgrades?: { from: string; to: string; price: number; ability?: string }[];
   // M20-T3: the guard posts this seat has seen; a breached one is open ground.
   guard_posts?: { pos: Pos; breached: boolean; army: { kind: string; count: number }[] }[];
   // M20-T2: the chest this seat is being asked about (owner-only on the wire).
@@ -114,6 +114,8 @@ type BattleView = {
     // M22-T1: the stack's spirits and fortune (the HUD's two badges).
     morale?: number;
     luck?: number;
+    // M22-T3: what the creature does, in one word.
+    ability?: string | null;
   }[];
   queue?: { kind: string; side: number }[];
   // M22-T2: a siege stands its wall on the board; a field battle has none.
@@ -955,7 +957,9 @@ function twRender(town: Phaser.Scene): void {
     // name and price ride the snapshot's menu, never a table here.
     const up = (state.view?.upgrades ?? []).find((u) => u.from === unit);
     const label = up
-      ? `${unit} · L${lvl} · ${grown(growth)}/wk · ${price} cells  ⇧ ${up.to} ${up.price}s`
+      ? `${unit} · L${lvl} · ${grown(growth)}/wk · ${price} cells  ⇧ ${up.to} ${up.price}s${
+          up.ability ? ` — ${up.ability}` : ""
+        }`
       : `${unit} · L${lvl} · ${grown(growth)}/wk · ${price} cells`;
     town.add
       .text(86, y + 4, label, { color: "#ddd", fontSize: "11px" })
@@ -2210,7 +2214,7 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
     // M22-T1: spirits and fortune ride the same plate — ⇈ eager, ⇊ shaken, 🍀 lucky.
     const marks = `${s.atk_bonus ? "↑" : ""}${s.def_bonus ? (s.def_bonus > 0 ? "⛨" : "↓") : ""}${
       (s.morale ?? 0) > 0 ? "⇈" : (s.morale ?? 0) < 0 ? "⇊" : ""
-    }${(s.luck ?? 0) > 0 ? "🍀" : (s.luck ?? 0) < 0 ? "✖" : ""}`;
+    }${(s.luck ?? 0) > 0 ? "🍀" : (s.luck ?? 0) < 0 ? "✖" : ""}${s.ability ? "•" : ""}`;
     ensureText(
       scene,
       `${k}:plate:txt`,

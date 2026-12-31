@@ -87,6 +87,9 @@ pub struct BattleStackView {
     pub morale: i8,
     #[serde(default)]
     pub luck: i8,
+    /// M22-T3: what the creature does, in one word, for the HUD badge.
+    #[serde(default)]
+    pub ability: Option<String>,
 }
 
 /// The even-row and odd-row neighbor orders of odd-r pointy-top hexes.
@@ -227,6 +230,10 @@ pub struct BattleStack {
     /// M22-T1: fortune (-3..=3). A lucky blow lands 50 % harder, an unlucky one
     /// half as hard.
     pub luck: i8,
+    /// M22-T3: what this creature does (M21's upgraded kinds only).
+    pub ability: Option<crate::game::Ability>,
+    /// M22-T3: a stalker slips the first melee blow of each round, once.
+    pub evaded: bool,
 }
 
 /// M22-T1: the spirits a composition carries — a column of one kind marches
@@ -327,13 +334,21 @@ impl Battle {
                     def_bonus: 0,
                     morale: army_morale(army),
                     luck: 0,
+                    ability: crate::game::unit_ability(unit.kind),
+                    evaded: false,
                 });
             }
         }
         let mut order: Vec<usize> = (0..stacks.len())
             .filter(|&i| stacks[i].count > 0) // dead stacks never occupy a queue slot
             .collect();
-        order.sort_by_key(|&i| std::cmp::Reverse(stacks[i].unit.speed));
+        // M22-T3: first strike wins the tie inside a speed band.
+        order.sort_by_key(|&i| {
+            (
+                std::cmp::Reverse(stacks[i].unit.speed),
+                stacks[i].ability != Some(crate::game::Ability::FirstStrike),
+            )
+        });
         // Stable sort keeps attacker stacks (lower index) ahead on equal speed.
         Self {
             stacks,
@@ -691,6 +706,7 @@ impl Battle {
                     hp_max: s.initial_pool,
                     morale: s.morale,
                     luck: s.luck,
+                    ability: s.ability.map(|a| crate::game::ability_name(a).to_string()),
                 })
                 .collect(),
             queue: self
@@ -852,18 +868,39 @@ impl Battle {
         }
         let defense_eff = self.defense_used(&self.stacks[d_idx]);
         let attack_eff = self.attack_used(&self.stacks[actor_idx]);
-        let d_hit = self.lucky_hit(
+        let mut d_hit = self.lucky_hit(
             actor_idx,
             self.stacks[actor_idx].count as u64
                 * u64::from(a_stats.damage)
                 * Self::coeff(attack_eff - defense_eff)
                 / 100,
         );
-        let defender = &mut self.stacks[d_idx];
-        defender.pool -= defender.pool.min(d_hit);
-        defender.count = defender.pool.div_ceil(defender.unit.hp as u64) as u16;
+        // M22-T3: a stalker slips the first melee blow of the round.
+        if self.stacks[d_idx].ability == Some(crate::game::Ability::Evade)
+            && !self.stacks[d_idx].evaded
+        {
+            self.stacks[d_idx].evaded = true;
+            d_hit = 0;
+        }
+        // M22-T3: dire wolves bite twice.
+        if d_hit > 0 && self.stacks[actor_idx].ability == Some(crate::game::Ability::DoubleStrike) {
+            d_hit *= 2;
+        }
+        {
+            let defender = &mut self.stacks[d_idx];
+            defender.pool -= defender.pool.min(d_hit);
+            defender.count = defender.pool.div_ceil(defender.unit.hp as u64) as u16;
+        }
+        // M22-T3: a revenant drinks half of what it deals, up to its full stack.
+        if d_hit > 0 && self.stacks[actor_idx].ability == Some(crate::game::Ability::Drain) {
+            let a = &mut self.stacks[actor_idx];
+            let cap = a.initial_pool;
+            a.pool = (a.pool + d_hit / 2).min(cap);
+            a.count = a.pool.div_ceil(a.unit.hp as u64) as u16;
+        }
         // One retaliation per round from the defender, while it still stands.
-        if defender.pool > 0 && defender.retaliations == 0 {
+        if self.stacks[d_idx].pool > 0 && self.stacks[d_idx].retaliations == 0 {
+            let defender = &mut self.stacks[d_idx];
             defender.retaliations += 1;
             let alive = defender.pool.div_ceil(defender.unit.hp as u64);
             let a_hit = alive
@@ -934,7 +971,12 @@ impl Battle {
             // Friendly fire is not a thing — the target must be the other side.
             return Err(BattleReject::NotEnemy);
         }
-        let defense_eff = self.defense_used(&self.stacks[d_idx]);
+        // M22-T3: a marksman's shot goes through the shields.
+        let defense_eff = if self.stacks[actor_idx].ability == Some(crate::game::Ability::Pierce) {
+            0
+        } else {
+            self.defense_used(&self.stacks[d_idx])
+        };
         let d_hit = self.lucky_hit(
             actor_idx,
             self.stacks[actor_idx].count as u64
@@ -995,8 +1037,12 @@ impl Battle {
         self.queue = (0..self.stacks.len())
             .filter(|&i| self.stacks[i].count > 0)
             .collect();
-        self.queue
-            .sort_by_key(|&i| std::cmp::Reverse(self.stacks[i].unit.speed));
+        self.queue.sort_by_key(|&i| {
+            (
+                std::cmp::Reverse(self.stacks[i].unit.speed),
+                self.stacks[i].ability != Some(crate::game::Ability::FirstStrike),
+            )
+        });
     }
 
     /// Passes to the next acting stack; rolls a new round when the queue empties.
@@ -1026,6 +1072,7 @@ impl Battle {
                 self.round += 1;
                 for s in &mut self.stacks {
                     s.retaliations = 0;
+                    s.evaded = false; // M22-T3: a stalker slips one blow per round
                 }
                 self.casts = [false, false]; // M12: a new round re-arms the heroes
                 self.towers_fire(); // M22-T2: the walls answer once a round
