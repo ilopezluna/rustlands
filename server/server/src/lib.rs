@@ -824,6 +824,18 @@ fn build_battle(
             let _ = state
                 .battle
                 .set_defense_bonus(1, rustlands_core::game::defense_bonus(t));
+            // M22-T2: and they stand ON the board — one level per fortification.
+            // `contains` rather than a hand-rolled `iter().any` (clippy).
+            let level = if t.buildings.contains(&"castle") {
+                3
+            } else if t.buildings.contains(&"citadel") {
+                2
+            } else if t.buildings.contains(&"fort") {
+                1
+            } else {
+                0
+            };
+            state.battle.set_siege(level);
         }
     }
     // M12: each hero's spell points ride into the battle (a neutral has none).

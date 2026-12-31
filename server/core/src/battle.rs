@@ -23,6 +23,9 @@ pub struct BattleView {
     pub acting_side: Option<u8>,
     pub your_side: u8,
     pub stacks: Vec<BattleStackView>,
+    /// M22-T2: the town's walls and towers, when this is a siege.
+    #[serde(default)]
+    pub siege: Option<SiegeView>,
     /// The round's acting order (living stacks only), for the client's queue
     /// strip; `#[serde(default)]` keeps older payloads deserializable.
     #[serde(default)]
@@ -186,6 +189,23 @@ pub enum BattleReject {
     NotFriendly,
 }
 
+/// M22-T2: a wall segment on the siege map — an obstacle with hit points. It
+/// blocks every path until it falls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wall {
+    pub pos: Hex,
+    pub hp: u16,
+    pub hp_max: u16,
+}
+
+/// M22-T2: what a town's fortifications put on the battle map.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SiegeView {
+    pub level: u8,
+    pub walls: Vec<(Hex, u16, u16)>,
+    pub towers: u8,
+}
+
 #[derive(Debug)]
 pub struct BattleStack {
     pub unit: Unit,
@@ -268,6 +288,11 @@ pub struct Battle {
     /// that froze on its turn.
     pub last_extra: Option<usize>,
     pub last_frozen: Option<usize>,
+    /// M22-T2: the town's walls, when this is a siege. Empty in a field battle.
+    pub walls: Vec<Wall>,
+    /// M22-T2: how many towers fire each round, and how hard.
+    pub towers: u8,
+    pub siege_level: u8,
 }
 
 impl Battle {
@@ -324,6 +349,72 @@ impl Battle {
             rng: seed_of(&attacker, &defender),
             last_extra: None,
             last_frozen: None,
+            walls: vec![],
+            towers: 0,
+            siege_level: 0,
+        }
+    }
+
+    /// M22-T2: a town's fortifications — a three-segment wall across the board
+    /// and one tower per level. Level 0 leaves the field battle untouched.
+    pub fn set_siege(&mut self, level: u8) {
+        self.siege_level = level.min(3);
+        self.walls.clear();
+        self.towers = self.siege_level;
+        if self.siege_level == 0 {
+            return;
+        }
+        let hp = 60 * u16::from(self.siege_level);
+        let col = BATTLE_COLS - 4; // one column in from the defenders
+        for row in [4, 5, 6] {
+            self.walls.push(Wall {
+                pos: Hex { col, row },
+                hp,
+                hp_max: hp,
+            });
+        }
+    }
+
+    /// M22-T2: the wall standing on a hex, if any.
+    fn wall_at(&self, pos: Hex) -> Option<usize> {
+        self.walls.iter().position(|w| w.pos == pos && w.hp > 0)
+    }
+
+    /// M22-T2: every standing segment, for the movement paths.
+    fn wall_hexes(&self) -> Vec<Hex> {
+        self.walls
+            .iter()
+            .filter(|w| w.hp > 0)
+            .map(|w| w.pos)
+            .collect()
+    }
+
+    /// M22-T2: a blow aimed at the wall — the shooter spends its action and the
+    /// segment takes the damage. Returns true when the target was a wall.
+    fn hit_wall(&mut self, idx: usize, target: Hex) -> bool {
+        let Some(w) = self.wall_at(target) else {
+            return false;
+        };
+        let dmg = self.stacks[idx].count as u64 * u64::from(self.stacks[idx].unit.damage);
+        let seg = &mut self.walls[w];
+        seg.hp = seg.hp.saturating_sub(dmg.min(u64::from(u16::MAX)) as u16);
+        true
+    }
+
+    /// M22-T2: the towers fire at the attacker's strongest standing stack, once
+    /// per round, while the wall still stands.
+    pub fn towers_fire(&mut self) {
+        if self.towers == 0 || self.walls.iter().all(|w| w.hp == 0) {
+            return;
+        }
+        let power = 4 * u64::from(self.siege_level);
+        if let Some(i) = (0..self.stacks.len())
+            .filter(|&i| self.stacks[i].side == 0 && self.stacks[i].count > 0)
+            .max_by_key(|&i| (self.stacks[i].pool, std::cmp::Reverse(i)))
+        {
+            let s = &mut self.stacks[i];
+            s.pool -= s.pool.min(power);
+            s.count = s.pool.div_ceil(s.unit.hp as u64) as u16;
         }
     }
 
@@ -573,6 +664,15 @@ impl Battle {
             acting: acting.map(|&i| self.stacks[i].unit.kind.to_string()),
             acting_side: acting.map(|&i| self.stacks[i].side),
             your_side,
+            siege: if self.siege_level == 0 {
+                None
+            } else {
+                Some(SiegeView {
+                    level: self.siege_level,
+                    walls: self.walls.iter().map(|w| (w.pos, w.hp, w.hp_max)).collect(),
+                    towers: self.towers,
+                })
+            },
             stacks: self
                 .stacks
                 .iter()
@@ -733,6 +833,11 @@ impl Battle {
             let a = &self.stacks[actor_idx];
             (a.pos, a.unit)
         };
+        // M22-T2: a blow at the wall breaks it instead of a stack.
+        if self.hit_wall(actor_idx, target) {
+            self.clear_turn_marks(actor_idx);
+            return Ok(());
+        }
         let d_idx = self
             .stacks
             .iter()
@@ -815,6 +920,11 @@ impl Battle {
         if has_adjacent_enemy {
             return Err(BattleReject::MustMelee);
         }
+        // M22-T2: archers break the wall too.
+        if self.hit_wall(actor_idx, target) {
+            self.clear_turn_marks(actor_idx);
+            return Ok(());
+        }
         let d_idx = self
             .stacks
             .iter()
@@ -847,13 +957,18 @@ impl Battle {
             let s = &self.stacks[actor_idx];
             (s.pos, s.unit.speed)
         };
-        let blocked: Vec<Hex> = self
+        let mut blocked: Vec<Hex> = self
             .stacks
             .iter()
             .enumerate()
             .filter(|(i, s)| *i != actor_idx && s.count > 0)
             .map(|(_, s)| s.pos)
             .collect();
+        // M22-T2: a standing wall is an obstacle like a stack (the defender's own
+        // side walks out of the gate — the walls are the ATTACKER's problem).
+        if self.stacks[actor_idx].side == 0 {
+            blocked.extend(self.wall_hexes());
+        }
         let path = hex_path(from, dest, &blocked).ok_or(BattleReject::NoPath)?;
         if path.len() as u16 > speed {
             return Err(BattleReject::TooFar);
@@ -913,6 +1028,7 @@ impl Battle {
                     s.retaliations = 0;
                 }
                 self.casts = [false, false]; // M12: a new round re-arms the heroes
+                self.towers_fire(); // M22-T2: the walls answer once a round
                 self.rebuild_queue();
                 if self.queue.is_empty() {
                     return;
