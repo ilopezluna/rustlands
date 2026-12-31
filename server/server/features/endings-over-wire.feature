@@ -3,17 +3,18 @@ Feature: PvP and the end of the match over the WebSocket
   setting the pace) ends on the (4,10) scrap pile, and the human hunting it down
   on its own first turn opens the hero-vs-hero battle.
 
-  Scenario: The human hunts the bot down, loses its hero, and hires another
+  # M22-T1: the dice are in the fight now, and this choreography's duel resolves
+  # the other way — the human wins. The re-hire path it used to pin lives in
+  # `gameover.feature` (core), where the armies are seeded rather than frozen.
+  Scenario: The human hunts the bot down and the bot loses its hero
     Given a live bot match with a 60-second per-turn timer
     When player 1 ends their turn
     When player 1 hunts the enemy hero down at (4,10)
     Then a battle has started
     And the defending side fields an army, not neutrals
     When player 1 quick-resolves the battle
-    Then player 1 fields no hero
+    Then player 2 fields no hero
     And the match is still running
-    When player 1 hires a hero
-    Then player 1 fields a hero again
 
   Scenario: A two-human match turns away a third client
     Given a live match with a 60-second per-turn timer

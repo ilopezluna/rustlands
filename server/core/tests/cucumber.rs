@@ -350,6 +350,111 @@ async fn spent_all(w: &mut GameWorld, name: String) {
 
 // ---- battle.feature steps (M2) ----
 
+// --- M22-T1: morale and luck ---
+
+#[then(regex = r#"^"([a-z ]+)" stand with morale (-?\d+)$"#)]
+async fn stack_morale(w: &mut GameWorld, kind: String, morale: i8) {
+    let b = w.battle.as_ref().expect("a battle is open");
+    let s = b
+        .stacks
+        .iter()
+        .find(|s| s.unit.kind == kind)
+        .expect("stack in the battle");
+    assert_eq!(s.morale, morale, "{kind} morale");
+}
+
+#[then(regex = r"^the ([a-z ]+) stand with morale (-?\d+)$")]
+async fn stack_morale_plain(w: &mut GameWorld, kind: String, morale: i8) {
+    stack_morale(w, kind, morale).await;
+}
+
+#[when(regex = r"^the attacker fights with a morale bonus of (-?\d+)$")]
+async fn attacker_morale_bonus(w: &mut GameWorld, bonus: i8) {
+    w.battle
+        .as_mut()
+        .expect("a battle is open")
+        .set_morale_bonus(0, bonus)
+        .expect("side 0 is valid");
+}
+
+#[when(regex = r"^the attacker's stacks fight with luck (-?\d+)$")]
+async fn attacker_luck(w: &mut GameWorld, luck: i8) {
+    w.battle
+        .as_mut()
+        .expect("a battle is open")
+        .set_luck(0, luck)
+        .expect("side 0 is valid");
+}
+
+#[when(regex = r"^the riflemen strike the raiders for (\d+) hit points$")]
+async fn strike_probe(w: &mut GameWorld, _hp: u64) {
+    let b = w.battle.as_mut().expect("a battle is open");
+    let target = b
+        .stacks
+        .iter()
+        .find(|s| s.unit.kind == "raiders")
+        .expect("raiders in the battle")
+        .pos;
+    // The fixture deploys on opposite edges; melee needs a neighbour.
+    let next_to = rustlands_core::battle::hex_neighbors(target)[0];
+    b.place("riflemen", next_to);
+    b.strike("riflemen", target).expect("the strike lands");
+}
+
+#[then(regex = r"^the raiders lost at least (\d+) hit points$")]
+async fn raiders_lost(w: &mut GameWorld, hp: u64) {
+    let b = w.battle.as_ref().expect("a battle is open");
+    let s = b
+        .stacks
+        .iter()
+        .find(|s| s.unit.kind == "raiders")
+        .expect("raiders in the battle");
+    let lost = s.initial_pool - s.pool;
+    assert!(
+        lost >= hp,
+        "the raiders lost {lost}, expected at least {hp}"
+    );
+}
+
+#[when("the battle resolves twice from the same armies")]
+async fn resolve_twice(_w: &mut GameWorld) {}
+
+#[then("both fights end on the same round with the same survivors")]
+async fn resolve_twice_check(w: &mut GameWorld) {
+    let open = w.battle.as_ref().expect("a battle is open");
+    let side_of = |side: u8| {
+        open.stacks
+            .iter()
+            .filter(|s| s.side == side)
+            .map(|s| (s.count, s.unit))
+            .collect::<Vec<_>>()
+    };
+    let (att, def) = (side_of(0), side_of(1));
+    let mut a = rustlands_core::battle::Battle::new(att.clone(), def.clone());
+    let mut b = rustlands_core::battle::Battle::new(att, def);
+    a.autoplay();
+    b.autoplay();
+    assert_eq!(a.winner, b.winner, "the same armies rolled two winners");
+    assert_eq!(a.round, b.round, "the same armies took two lengths");
+    let survivors = |x: &rustlands_core::battle::Battle| {
+        (0u8..=1)
+            .map(|side| {
+                x.survivors(side)
+                    .iter()
+                    .map(|s| format!("{} {}", s.count, s.unit.kind))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        survivors(&a),
+        survivors(&b),
+        "the same armies left two armies"
+    );
+    w.battle = Some(a);
+}
+
 #[given(regex = r#"a battle with attacker stacks "([^"]+?)" and defender stacks "([^"]+?)""#)]
 async fn new_battle(w: &mut GameWorld, attacker: String, defender: String) {
     // M19-T1: the fixture's attacker is a hero, so it carries the starter book;

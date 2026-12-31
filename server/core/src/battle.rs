@@ -79,6 +79,11 @@ pub struct BattleStackView {
     /// Hit points at deployment: the stack's health bar scale.
     #[serde(default)]
     pub hp_max: u64,
+    /// M22-T1: the stack's spirits and fortune (-3..=3), for the HUD badges.
+    #[serde(default)]
+    pub morale: i8,
+    #[serde(default)]
+    pub luck: i8,
 }
 
 /// The even-row and odd-row neighbor orders of odd-r pointy-top hexes.
@@ -196,6 +201,46 @@ pub struct BattleStack {
     /// M19-T1: defense mark from `stone_skin` / `meltdown` (signed), until the
     /// stack's next action.
     pub def_bonus: i32,
+    /// M22-T1: spirits (-3..=3). A good stack may act twice, a shaken one may
+    /// freeze — the only randomness HoMM3's battle has.
+    pub morale: i8,
+    /// M22-T1: fortune (-3..=3). A lucky blow lands 50 % harder, an unlucky one
+    /// half as hard.
+    pub luck: i8,
+}
+
+/// M22-T1: the spirits a composition carries — a column of one kind marches
+/// proud, a rag-tag of three kinds shuffles. Artefacts and skills add on top
+/// through `Battle::set_morale_bonus`.
+fn army_morale(army: &[(u16, crate::game::Unit)]) -> i8 {
+    let mut kinds: Vec<&str> = army.iter().map(|(_, u)| u.kind).collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    match kinds.len() {
+        0 | 1 => 1,
+        2 => 0,
+        _ => -1,
+    }
+}
+
+/// M22-T1: the dice's seed — an FNV-1a over the two armies, so the same fight
+/// always rolls the same way and no caller has to remember to pass a seed.
+fn seed_of(attacker: &[(u16, crate::game::Unit)], defender: &[(u16, crate::game::Unit)]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |bytes: &[u8]| {
+        for b in bytes {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(0x100_0000_01b3);
+        }
+    };
+    for (side, army) in [(0u8, attacker), (1u8, defender)] {
+        eat(&[side]);
+        for (count, unit) in army.iter() {
+            eat(unit.kind.as_bytes());
+            eat(&count.to_le_bytes());
+        }
+    }
+    h
 }
 
 #[derive(Debug)]
@@ -216,6 +261,13 @@ pub struct Battle {
     pub spells: [Vec<SpellKind>; 2],
     /// M12: one hero cast per side per round.
     pub casts: [bool; 2],
+    /// M22-T1: the dice. Seeded from the two armies, so `autoplay`, the
+    /// step-by-step path and a replay of the same fight all roll the same way.
+    pub rng: u64,
+    /// M22-T1: the stack that just acted twice (once, for the log), and the one
+    /// that froze on its turn.
+    pub last_extra: Option<usize>,
+    pub last_frozen: Option<usize>,
 }
 
 impl Battle {
@@ -248,6 +300,8 @@ impl Battle {
                     defending: false,
                     atk_bonus: 0,
                     def_bonus: 0,
+                    morale: army_morale(army),
+                    luck: 0,
                 });
             }
         }
@@ -267,7 +321,59 @@ impl Battle {
             mana_max: [0, 0],
             spells: [vec![], vec![]],
             casts: [false, false],
+            rng: seed_of(&attacker, &defender),
+            last_extra: None,
+            last_frozen: None,
         }
+    }
+
+    /// M22-T1: the spirits a side's artefacts and skills add, on top of what the
+    /// army's composition already says. Clamped like HoMM3's own scale.
+    pub fn set_morale_bonus(&mut self, side: u8, bonus: i8) -> Result<(), BattleReject> {
+        if side > 1 {
+            return Err(BattleReject::InvalidSide);
+        }
+        for s in self.stacks.iter_mut().filter(|s| s.side == side) {
+            s.morale = (s.morale + bonus).clamp(-3, 3);
+        }
+        Ok(())
+    }
+
+    /// M22-T1: a side's fortune, likewise from its hero's gear.
+    pub fn set_luck(&mut self, side: u8, luck: i8) -> Result<(), BattleReject> {
+        if side > 1 {
+            return Err(BattleReject::InvalidSide);
+        }
+        for s in self.stacks.iter_mut().filter(|s| s.side == side) {
+            s.luck = luck.clamp(-3, 3);
+        }
+        Ok(())
+    }
+
+    /// M22-T1: one die, a pure function of the state so every path agrees.
+    fn roll(&mut self, salt: u64) -> u64 {
+        self.rng = self
+            .rng
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407)
+            ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        self.rng >> 33
+    }
+
+    /// M22-T1: fortune turns a blow — 1 in 24 per point of luck either way.
+    fn lucky_hit(&mut self, actor_idx: usize, hit: u64) -> u64 {
+        let luck = self.stacks[actor_idx].luck;
+        if luck == 0 {
+            return hit;
+        }
+        let d = self.roll(actor_idx as u64 + 1) % 24;
+        if luck > 0 && d < luck as u64 {
+            return hit * 3 / 2;
+        }
+        if luck < 0 && d < (-luck) as u64 {
+            return (hit / 2).max(1);
+        }
+        hit
     }
 
     /// Applies a side's hero primary stats (M17-T1): attack and defense ride the
@@ -483,6 +589,8 @@ impl Battle {
                     def_bonus: s.def_bonus,
                     hp: s.pool,
                     hp_max: s.initial_pool,
+                    morale: s.morale,
+                    luck: s.luck,
                 })
                 .collect(),
             queue: self
@@ -639,10 +747,13 @@ impl Battle {
         }
         let defense_eff = self.defense_used(&self.stacks[d_idx]);
         let attack_eff = self.attack_used(&self.stacks[actor_idx]);
-        let d_hit = self.stacks[actor_idx].count as u64
-            * u64::from(a_stats.damage)
-            * Self::coeff(attack_eff - defense_eff)
-            / 100;
+        let d_hit = self.lucky_hit(
+            actor_idx,
+            self.stacks[actor_idx].count as u64
+                * u64::from(a_stats.damage)
+                * Self::coeff(attack_eff - defense_eff)
+                / 100,
+        );
         let defender = &mut self.stacks[d_idx];
         defender.pool -= defender.pool.min(d_hit);
         defender.count = defender.pool.div_ceil(defender.unit.hp as u64) as u16;
@@ -714,10 +825,13 @@ impl Battle {
             return Err(BattleReject::NotEnemy);
         }
         let defense_eff = self.defense_used(&self.stacks[d_idx]);
-        let d_hit = self.stacks[actor_idx].count as u64
-            * u64::from(a_stats.damage)
-            * Self::coeff(self.attack_used(&self.stacks[actor_idx]) - defense_eff)
-            / 100;
+        let d_hit = self.lucky_hit(
+            actor_idx,
+            self.stacks[actor_idx].count as u64
+                * u64::from(a_stats.damage)
+                * Self::coeff(self.attack_used(&self.stacks[actor_idx]) - defense_eff)
+                / 100,
+        );
         let defender = &mut self.stacks[d_idx];
         defender.pool -= defender.pool.min(d_hit);
         defender.count = defender.pool.div_ceil(defender.unit.hp as u64) as u16;
@@ -774,17 +888,51 @@ impl Battle {
     /// Defeated stacks never act: they are skipped on the way. `defending` is NOT
     /// cleared here — it expires when that stack next acts, even across rounds.
     pub fn advance(&mut self) {
-        self.queue.remove(0);
-        while !self.queue.is_empty() && self.stacks[self.queue[0]].count == 0 {
-            self.queue.remove(0);
-        }
-        if self.queue.is_empty() {
-            self.round += 1;
-            for s in &mut self.stacks {
-                s.retaliations = 0;
+        let acted = self.queue.remove(0);
+        self.last_extra = None;
+        self.last_frozen = None;
+        // M22-T1: good spirits buy another action, once per turn.
+        if self.stacks[acted].count > 0 {
+            let morale = self.stacks[acted].morale;
+            if morale > 0 && self.roll(acted as u64 + 7) % 24 < morale as u64 {
+                self.queue.insert(0, acted);
+                self.last_extra = Some(acted);
+                return;
             }
-            self.casts = [false, false]; // M12: a new round re-arms the heroes
-            self.rebuild_queue();
+        }
+        self.settle_queue();
+    }
+
+    /// Skips the dead and the frozen until somebody can act; a new round when
+    /// nobody is left. Extracted from `advance` so the freeze path reuses it.
+    fn settle_queue(&mut self) {
+        loop {
+            if self.queue.is_empty() {
+                self.round += 1;
+                for s in &mut self.stacks {
+                    s.retaliations = 0;
+                }
+                self.casts = [false, false]; // M12: a new round re-arms the heroes
+                self.rebuild_queue();
+                if self.queue.is_empty() {
+                    return;
+                }
+            }
+            while !self.queue.is_empty() && self.stacks[self.queue[0]].count == 0 {
+                self.queue.remove(0);
+            }
+            if self.queue.is_empty() {
+                continue;
+            }
+            // M22-T1: bad spirits freeze a stack — it loses this turn.
+            let front = self.queue[0];
+            let morale = self.stacks[front].morale;
+            if morale < 0 && self.roll(front as u64 + self.round as u64) % 12 < (-morale) as u64 {
+                self.queue.remove(0);
+                self.last_frozen = Some(front);
+                continue;
+            }
+            return;
         }
     }
 

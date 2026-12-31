@@ -371,6 +371,8 @@ pub struct ArtifactBonus {
     pub attack: i32,
     pub defense: i32,
     pub mana: u16,
+    /// M22-T1: good boots lift the march — spirits, not steps.
+    pub morale: i8,
 }
 
 /// M18-T2: ONE table — the display name the Gherkin and the client share, and the
@@ -382,6 +384,7 @@ pub fn artifact_spec(kind: ArtifactKind) -> (&'static str, ArtifactBonus) {
             "swift boots",
             ArtifactBonus {
                 movement: 300,
+                morale: 1,
                 ..ArtifactBonus::default()
             },
         ),
@@ -774,6 +777,7 @@ impl Hero {
                     attack: acc.attack + bonus.attack,
                     defense: acc.defense + bonus.defense,
                     mana: acc.mana + bonus.mana,
+                    morale: acc.morale + bonus.morale,
                 }
             },
         )
