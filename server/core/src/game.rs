@@ -2300,7 +2300,7 @@ impl Match {
                 let forge = self
                     .towns
                     .iter()
-                    .find(|t| t.owner == you && t.buildings.iter().any(|b| *b == "forge"));
+                    .find(|t| t.owner == you && t.buildings.contains(&"forge"));
                 match forge {
                     None => vec![],
                     Some(_) => [
@@ -3039,7 +3039,7 @@ impl Match {
             .iter()
             .find(|t| t.owner == player_id)
             .ok_or(Reject::NotInTown)?;
-        if !town.buildings.iter().any(|b| *b == "forge") {
+        if !town.buildings.contains(&"forge") {
             return Err(Reject::NotUnlocked);
         }
         let town_pos = town.pos;
