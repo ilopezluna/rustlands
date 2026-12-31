@@ -914,6 +914,80 @@ async fn bot_plays(w: &mut GameWorld, player: u8) {
     w.last = Some(Ok(events));
 }
 
+// --- M21-T3: the bot's forge and the wilds' upgraded kinds ---
+
+#[then(regex = r#"^the army of "([A-Za-z]+)" holds a ([a-z ]+) stack$"#)]
+async fn army_holds_stack(w: &mut GameWorld, name: String, kind: String) {
+    let m = w.game.as_ref().unwrap();
+    let hero = m
+        .players
+        .iter()
+        .filter_map(|p| p.hero.as_ref())
+        .find(|h| h.name == name)
+        .expect("hero in the match");
+    assert!(
+        hero.army.iter().any(|s| s.unit.kind == kind && s.count > 0),
+        "the army of {name} holds no {kind}: {:?}",
+        hero.army
+            .iter()
+            .map(|s| (s.unit.kind, s.count))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[then(regex = r#"^the army of "([A-Za-z]+)" does not hold a ([a-z ]+) stack$"#)]
+async fn army_holds_no_stack(w: &mut GameWorld, name: String, kind: String) {
+    let m = w.game.as_ref().unwrap();
+    let hero = m
+        .players
+        .iter()
+        .filter_map(|p| p.hero.as_ref())
+        .find(|h| h.name == name)
+        .expect("hero in the match");
+    assert!(
+        !hero.army.iter().any(|s| s.unit.kind == kind && s.count > 0),
+        "the army of {name} holds a {kind} it should not"
+    );
+}
+
+#[then(regex = r"^player (\d+) does not hold (\d+) scrap$")]
+async fn does_not_hold_scrap(w: &mut GameWorld, player: u8, scrap: u16) {
+    let p = w
+        .game
+        .as_ref()
+        .unwrap()
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap();
+    assert!(
+        p.scrap != scrap,
+        "player {player} still holds exactly {scrap} scrap — nothing was spent"
+    );
+}
+
+#[when("the standard seed is placed")]
+async fn standard_seed(w: &mut GameWorld) {
+    w.game.as_mut().unwrap().seed_standard();
+}
+
+#[then(regex = r"^the seeded neutrals include ([a-z ,]+)$")]
+async fn neutrals_include(w: &mut GameWorld, list: String) {
+    let m = w.game.as_ref().unwrap();
+    for kind in list
+        .split(',')
+        .map(str::trim)
+        .flat_map(|s| s.split(" and "))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        assert!(
+            m.neutrals.iter().any(|n| n.unit.kind == kind),
+            "the seed carries no {kind}"
+        );
+    }
+}
+
 #[given(regex = r#"player (\d+) has built the ([a-z0-9_]+)"#)]
 async fn has_built(w: &mut GameWorld, player: u8, building: String) {
     w.game

@@ -670,6 +670,13 @@ const TOWN_BUILDINGS = {
     need: ["city_hall"],
   },
   barracks: { name: "Barracks", cost: "400 scrap + 200 cells", short: "400s 200c", need: [] },
+  // M21-T2: the forge converts, it does not earn — it unlocks the upgrades.
+  forge: {
+    name: "Forge",
+    cost: "600 scrap + 300 comp",
+    short: "600s 300m",
+    need: ["barracks"],
+  },
   archery_range: {
     name: "Archery Range",
     cost: "600 scrap + 300 cells + 100 comp",
@@ -728,7 +735,7 @@ type TownBuilding = keyof typeof TOWN_BUILDINGS;
 const TOWN_TABS: { label: string; cards: TownBuilding[] }[] = [
   { label: "Halls", cards: ["town_hall", "city_hall", "capital"] },
   { label: "Dwellings", cards: ["barracks", "archery_range", "kennel", "den", "crypt"] },
-  { label: "Forts", cards: ["fort", "citadel", "castle"] },
+  { label: "Forts", cards: ["fort", "citadel", "castle", "forge"] },
   { label: "Guilds", cards: ["mage_guild", "mage_guild_2", "mage_guild_3"] },
 ];
 
@@ -773,7 +780,7 @@ function townSprite(name: string): SpriteKey {
     ? "town_capital"
     : name === "town_hall"
     ? "town_town_hall"
-    : name === "barracks" || name === "den"
+    : name === "barracks" || name === "den" || name === "forge"
     ? "town_barracks"
     : name === "archery_range" || name === "kennel"
     ? "town_archery_range"
@@ -939,8 +946,14 @@ function twRender(town: Phaser.Scene): void {
         .setDepth(1)
         .setName(`tw:rimg:${unit}`);
     }
+    // M21-T2: with a forge up, the panel sells the promise too — the upgraded
+    // name and price ride the snapshot's menu, never a table here.
+    const up = (state.view?.upgrades ?? []).find((u) => u.from === unit);
+    const label = up
+      ? `${unit} · L${lvl} · ${grown(growth)}/wk · ${price} cells  ⇧ ${up.to} ${up.price}s`
+      : `${unit} · L${lvl} · ${grown(growth)}/wk · ${price} cells`;
     town.add
-      .text(86, y + 4, `${unit} · L${lvl} · ${grown(growth)}/wk · ${price} cells`, { color: "#ddd", fontSize: "11px" })
+      .text(86, y + 4, label, { color: "#ddd", fontSize: "11px" })
       .setDepth(1)
       .setName(`tw:rlb:${unit}`);
     town.add
