@@ -199,6 +199,49 @@ pub const REVENANT: Unit = Unit {
     kind: "revenants",
 };
 
+/// M22-T3: what an upgraded creature DOES. The base six stay plain — that is
+/// what the forge buys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ability {
+    /// veterans: outruns its speed band, so it acts first among equals.
+    FirstStrike,
+    /// marksmen: a shot ignores the target's defense marks.
+    Pierce,
+    /// marauders: a won battle pays `10 × count` scrap on top of the loot.
+    Pillage,
+    /// stalkers: the first melee blow against it each round misses.
+    Evade,
+    /// dire wolves: two blows per melee attack, one retaliation.
+    DoubleStrike,
+    /// revenants: heals half of what it deals, up to its deployment pool.
+    Drain,
+}
+
+/// M22-T3: the ONE ability table, and the short name the view and the log share.
+pub fn unit_ability(kind: &str) -> Option<Ability> {
+    Some(match kind {
+        "veterans" => Ability::FirstStrike,
+        "marksmen" => Ability::Pierce,
+        "marauders" => Ability::Pillage,
+        "stalkers" => Ability::Evade,
+        "dire wolves" => Ability::DoubleStrike,
+        "revenants" => Ability::Drain,
+        _ => return None,
+    })
+}
+
+/// What the HUD prints — one word, no punctuation.
+pub fn ability_name(ability: Ability) -> &'static str {
+    match ability {
+        Ability::FirstStrike => "first strike",
+        Ability::Pierce => "pierce",
+        Ability::Pillage => "pillage",
+        Ability::Evade => "evade",
+        Ability::DoubleStrike => "double strike",
+        Ability::Drain => "drain",
+    }
+}
+
 /// M21-T1: the ONE upgrade table — a kind the forge can turn, and what it turns
 /// into. `None` for a kind that is already upgraded (there is no second tier).
 pub fn unit_upgrade(kind: &str) -> Option<Unit> {
@@ -1440,6 +1483,9 @@ pub struct UpgradeView {
     pub from: String,
     pub to: String,
     pub price: u16,
+    /// M22-T3: what the upgraded kind does, so the panel can say it.
+    #[serde(default)]
+    pub ability: Option<String>,
 }
 
 /// M20-T3: one guard post as this seat sees it.
@@ -2327,6 +2373,7 @@ impl Match {
                             from: kind.to_string(),
                             to: to.kind.to_string(),
                             price: upgrade_price(kind)?,
+                            ability: unit_ability(to.kind).map(|a| ability_name(a).to_string()),
                         })
                     })
                     .collect(),
@@ -3098,6 +3145,14 @@ impl Match {
             to: to.kind.to_string(),
             count,
         }])
+    }
+
+    /// M22-T3: pillage pays a player scrap out of a won battle, beside the loot
+    /// the battle already granted.
+    pub fn grant_scrap(&mut self, player_id: u8, scrap: u16) {
+        if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
+            p.scrap = p.scrap.saturating_add(scrap);
+        }
     }
 
     pub fn recruit(&mut self, player_id: u8, unit_kind: &str, count: u16) -> Result<(), Reject> {

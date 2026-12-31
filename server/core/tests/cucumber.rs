@@ -11,6 +11,8 @@ pub struct GameWorld {
     pub last_hire: Option<Result<Vec<rustlands_core::game::Event>, rustlands_core::game::Reject>>,
     pub last_transfer: Option<Result<(), rustlands_core::game::Reject>>,
     pub battle: Option<rustlands_core::battle::Battle>,
+    /// M22-T3: the pool a wound left, so the drain scenario can compare.
+    pub battle_wounded: Option<u64>,
     pub battle_last: Option<Result<(), rustlands_core::battle::BattleReject>>,
     pub last_view: Option<rustlands_core::game::MatchView>,
 }
@@ -349,6 +351,165 @@ async fn spent_all(w: &mut GameWorld, name: String) {
 }
 
 // ---- battle.feature steps (M2) ----
+
+// --- M22-T3: the abilities ---
+
+#[then(regex = r"^([a-z ]+) fight with ([a-z ]+)$")]
+async fn creature_ability(_w: &mut GameWorld, kind: String, name: String) {
+    let ability = rustlands_core::game::unit_ability(&kind)
+        .unwrap_or_else(|| panic!("{kind} has no ability"));
+    assert_eq!(rustlands_core::game::ability_name(ability), name);
+}
+
+#[then(regex = r"^([a-z ]+) have no ability$")]
+async fn no_ability(_w: &mut GameWorld, kind: String) {
+    assert!(
+        rustlands_core::game::unit_ability(&kind).is_none(),
+        "{kind} should stay plain"
+    );
+}
+
+/// Puts the actor next to the target so melee can land (the fixture deploys on
+/// opposite edges).
+fn square_up(w: &mut GameWorld, actor: &str, target: &str) {
+    let b = w.battle.as_mut().expect("a battle is open");
+    let pos = b
+        .stacks
+        .iter()
+        .find(|s| s.unit.kind == target)
+        .expect("target stack")
+        .pos;
+    let next_to = rustlands_core::battle::hex_neighbors(pos)[0];
+    b.place(actor, next_to);
+}
+
+#[when(regex = r"^the wolves strike the riflemen$")]
+async fn wolves_strike(w: &mut GameWorld) {
+    square_up(w, "dire wolves", "riflemen");
+    let b = w.battle.as_mut().unwrap();
+    let target = b
+        .stacks
+        .iter()
+        .find(|s| s.unit.kind == "riflemen")
+        .unwrap()
+        .pos;
+    b.strike("dire wolves", target).expect("the wolves land");
+}
+
+#[then(regex = r"^the riflemen lost more than one wolf's blow$")]
+async fn wolves_double(w: &mut GameWorld) {
+    let b = w.battle.as_ref().unwrap();
+    let lost = {
+        let s = b.stacks.iter().find(|s| s.unit.kind == "riflemen").unwrap();
+        s.initial_pool - s.pool
+    };
+    let wolf = b
+        .stacks
+        .iter()
+        .find(|s| s.unit.kind == "dire wolves")
+        .unwrap();
+    // One blow of two wolves, before any coefficient: the double strike must
+    // land twice that.
+    let one = 2 * u64::from(wolf.unit.damage);
+    assert!(
+        lost >= 2 * one,
+        "the wolves dealt {lost}, one blow is about {one}"
+    );
+}
+
+#[when(regex = r"^the riflemen wound the revenants and the revenants strike back$")]
+async fn revenants_drain(w: &mut GameWorld) {
+    square_up(w, "revenants", "riflemen");
+    let b = w.battle.as_mut().unwrap();
+    let rev = b
+        .stacks
+        .iter()
+        .find(|s| s.unit.kind == "revenants")
+        .unwrap()
+        .pos;
+    b.strike("riflemen", rev)
+        .expect("the riflemen wound the revenants");
+    let wounded = b
+        .stacks
+        .iter()
+        .find(|s| s.unit.kind == "revenants")
+        .unwrap()
+        .pool;
+    w.battle_wounded = Some(wounded);
+    b.strike("revenants", {
+        b.stacks
+            .iter()
+            .find(|s| s.unit.kind == "riflemen")
+            .unwrap()
+            .pos
+    })
+    .expect("the revenants strike back");
+}
+
+#[then(regex = r"^the revenants stand above their wounded pool$")]
+async fn drained(w: &mut GameWorld) {
+    let b = w.battle.as_ref().unwrap();
+    let now = b
+        .stacks
+        .iter()
+        .find(|s| s.unit.kind == "revenants")
+        .unwrap()
+        .pool;
+    let wounded = w.battle_wounded.expect("the wound was recorded");
+    assert!(
+        now > wounded,
+        "the revenants drank nothing ({wounded} -> {now})"
+    );
+}
+
+#[when(regex = r"^the raiders strike the stalker once$")]
+async fn raiders_strike_stalker(w: &mut GameWorld) {
+    square_up(w, "raiders", "stalkers");
+    let b = w.battle.as_mut().unwrap();
+    let target = b
+        .stacks
+        .iter()
+        .find(|s| s.unit.kind == "stalkers")
+        .unwrap()
+        .pos;
+    b.strike("raiders", target).expect("the raiders swing");
+}
+
+#[then(regex = r"^the stalker took no damage$")]
+async fn stalker_unharmed(w: &mut GameWorld) {
+    let b = w.battle.as_ref().unwrap();
+    let s = b.stacks.iter().find(|s| s.unit.kind == "stalkers").unwrap();
+    assert_eq!(s.pool, s.initial_pool, "the stalker was hit ({:?})", s.pool);
+}
+
+#[when(regex = r"^the raiders stand on the defensive and the marksmen shoot them$")]
+async fn pierce_probe(w: &mut GameWorld) {
+    let b = w.battle.as_mut().expect("a battle is open");
+    b.defend("raiders").expect("the raiders hunker down");
+    let target = b
+        .stacks
+        .iter()
+        .find(|s| s.unit.kind == "raiders")
+        .unwrap()
+        .pos;
+    b.shoot("marksmen", target).expect("the shot lands");
+}
+
+#[then(regex = r"^the shot landed as if the raiders were bare$")]
+async fn pierced(w: &mut GameWorld) {
+    let b = w.battle.as_ref().unwrap();
+    let raiders = b.stacks.iter().find(|s| s.unit.kind == "raiders").unwrap();
+    let lost = raiders.initial_pool - raiders.pool;
+    let marksmen = b.stacks.iter().find(|s| s.unit.kind == "marksmen").unwrap();
+    // The marksman's attack is its own (no hero here), the raiders' defense is
+    // ignored entirely: 100 + 5 × (attack − 0), clamped like the engine does.
+    let coeff = (100 + 5 * i32::from(marksmen.unit.attack)).max(10) as u64;
+    let full = u64::from(marksmen.count) * u64::from(marksmen.unit.damage) * coeff / 100;
+    assert!(
+        lost >= full,
+        "the shields stopped the shot: {lost} < {full}"
+    );
+}
 
 // --- M22-T2: the walls ---
 
