@@ -116,6 +116,8 @@ type BattleView = {
     luck?: number;
   }[];
   queue?: { kind: string; side: number }[];
+  // M22-T2: a siege stands its wall on the board; a field battle has none.
+  siege?: { level: number; walls: [Hex, number, number][]; towers: number } | null;
   // M12: your spell points and their cap (the price rides `your_spells` since M19-T1).
   your_mana?: number;
   your_mana_max?: number;
@@ -2263,6 +2265,36 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
       line.fillRect(c.x - 8, c.y + 5, 16, 3);
       line.fillStyle(0x6ee7a8, 1);
       line.fillRect(c.x - 8, c.y + 5, w, 3);
+    }
+  }
+  // M22-T2: the wall and the towers. Same overlay line object as the rings, so
+  // a snapshot redraws them together and no stale stone survives.
+  if (b.siege) {
+    for (const [pos, hp, hp_max] of b.siege.walls) {
+      const c = hexCenter(pos.col, pos.row);
+      if (hp > 0) {
+        line.fillStyle(0x6b6459, 1);
+        line.fillRect(c.x - 14, c.y - 10, 28, 20);
+        line.lineStyle(1, 0x3a352e, 1);
+        line.strokeRect(c.x - 14, c.y - 10, 28, 20);
+        // the segment's own crack bar
+        const w = Math.max(1, Math.round((24 * hp) / (hp_max || 1)));
+        line.fillStyle(0x1a1a1a, 1);
+        line.fillRect(c.x - 12, c.y + 7, 24, 2);
+        line.fillStyle(0xd8c48a, 1);
+        line.fillRect(c.x - 12, c.y + 7, w, 2);
+      } else {
+        // a breached segment reads as rubble, not stone
+        line.fillStyle(0x4a463f, 0.55);
+        line.fillRect(c.x - 12, c.y + 4, 24, 4);
+      }
+    }
+    for (let i = 0; i < b.siege.towers; i++) {
+      const c = hexCenter(13, 3 - i * 2);
+      line.fillStyle(0x8a6f3a, 1);
+      line.fillRect(c.x - 6, c.y - 14, 12, 16);
+      line.fillStyle(0xf5b942, 1);
+      line.fillRect(c.x - 2, c.y - 18, 4, 4);
     }
   }
   // Exactly one pulsing ring, attached to the acting stack; a newer snapshot

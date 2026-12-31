@@ -350,6 +350,91 @@ async fn spent_all(w: &mut GameWorld, name: String) {
 
 // ---- battle.feature steps (M2) ----
 
+// --- M22-T2: the walls ---
+
+#[when(regex = r"^the defender holds a (fort|citadel|castle)$")]
+async fn defender_holds(w: &mut GameWorld, level: String) {
+    let n = match level.as_str() {
+        "fort" => 1,
+        "citadel" => 2,
+        _ => 3,
+    };
+    w.battle.as_mut().expect("a battle is open").set_siege(n);
+}
+
+#[then(regex = r"^the battle map has (\d+) wall segments of (\d+) hit points$")]
+async fn wall_segments(w: &mut GameWorld, segments: usize, hp: u16) {
+    let b = w.battle.as_ref().expect("a battle is open");
+    assert_eq!(b.walls.len(), segments, "wall segments");
+    for seg in &b.walls {
+        assert_eq!((seg.hp, seg.hp_max), (hp, hp), "segment hit points");
+    }
+}
+
+#[then(regex = r"^the defender has (\d+) towers?$")]
+async fn tower_count(w: &mut GameWorld, towers: u8) {
+    assert_eq!(w.battle.as_ref().unwrap().towers, towers, "towers");
+}
+
+#[then("the battle map has no wall")]
+async fn no_wall(w: &mut GameWorld) {
+    assert!(
+        w.battle.as_ref().unwrap().walls.is_empty(),
+        "no wall expected"
+    );
+}
+
+#[when(regex = r"^the archers shoot the wall at \((\d+),(\d+)\) down$")]
+async fn shoot_wall_down(w: &mut GameWorld, col: u8, row: u8) {
+    let b = w.battle.as_mut().expect("a battle is open");
+    let target = rustlands_core::battle::Hex { col, row };
+    // Break it the way a real turn would: blows until the segment falls.
+    for _ in 0..40 {
+        if b.walls.iter().any(|seg| seg.pos == target && seg.hp == 0) {
+            break;
+        }
+        b.strike("archers", target)
+            .expect("a blow at the wall lands");
+    }
+}
+
+#[then(regex = r"^the wall segment at \((\d+),(\d+)\) is down$")]
+async fn wall_down(w: &mut GameWorld, col: u8, row: u8) {
+    let b = w.battle.as_ref().expect("a battle is open");
+    let seg = b
+        .walls
+        .iter()
+        .find(|seg| seg.pos == rustlands_core::battle::Hex { col, row })
+        .expect("a segment at that hex");
+    assert_eq!(seg.hp, 0, "the segment still stands");
+}
+
+#[then("the towers fire and the riflemen take damage")]
+async fn towers_fire(w: &mut GameWorld) {
+    let b = w.battle.as_mut().expect("a battle is open");
+    let pool_of = |b: &rustlands_core::battle::Battle| {
+        b.stacks
+            .iter()
+            .find(|s| s.unit.kind == "riflemen")
+            .unwrap()
+            .pool
+    };
+    let before = pool_of(b);
+    b.towers_fire();
+    let after = pool_of(b);
+    assert!(
+        after < before,
+        "the towers did no damage ({before} -> {after})"
+    );
+}
+
+#[when(regex = r"^the riflemen walk to the wall at \((\d+),(\d+)\)$")]
+async fn walk_into_wall(w: &mut GameWorld, col: u8, row: u8) {
+    let b = w.battle.as_mut().expect("a battle is open");
+    let res = b.walk("riflemen", rustlands_core::battle::Hex { col, row });
+    w.battle_last = Some(res);
+}
+
 // --- M22-T1: morale and luck ---
 
 #[then(regex = r#"^"([a-z ]+)" stand with morale (-?\d+)$"#)]
