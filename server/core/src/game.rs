@@ -1908,6 +1908,11 @@ impl Match {
                 h.movement_points = h.daily_allowance();
             }
         }
+        // M21-T3: the far half of the map carries the upgraded kinds, so the
+        // wilds grow with the player. OFF the frozen bot route and its greedy
+        // order (nearest target is still (10,13)).
+        self.place_neutral(DIRE_WOLF, 2, Pos { x: 12, y: 16 });
+        self.place_neutral(REVENANT, 1, Pos { x: 16, y: 8 });
         self.place_neutral(WOLF, 4, Pos { x: 10, y: 13 });
         // M18-T1: two artefacts, one inside the home sight (the wire can read it
         // from the first snapshot) and one out in the wilds. Both OFF the frozen
@@ -3639,7 +3644,10 @@ mod numeric_bounds_tests {
         assert!(kinds.contains(&"archers"), "got {kinds:?}");
         assert!(kinds.contains(&"scavengers"), "got {kinds:?}");
         assert!(kinds.contains(&"ghouls"), "got {kinds:?}");
-        assert_eq!(kinds.len(), 5, "five seeded neutrals, got {kinds:?}");
+        // M21-T3: the far half carries the upgraded kinds.
+        assert!(kinds.contains(&"dire wolves"), "got {kinds:?}");
+        assert!(kinds.contains(&"revenants"), "got {kinds:?}");
+        assert_eq!(kinds.len(), 7, "seven seeded neutrals, got {kinds:?}");
         // The new kinds sit exactly where seeded (M10-T2).
         let at = |x: u8, y: u8| {
             m.neutrals
@@ -3649,6 +3657,8 @@ mod numeric_bounds_tests {
         };
         assert_eq!(at(2, 9), Some("scavengers"));
         assert_eq!(at(13, 6), Some("ghouls"));
+        assert_eq!(at(12, 16), Some("dire wolves"));
+        assert_eq!(at(16, 8), Some("revenants"));
     }
 
     #[test]

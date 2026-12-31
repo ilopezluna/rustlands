@@ -44,6 +44,22 @@ pub fn play_turn(m: &mut Match, player: u8) -> Vec<Event> {
                 break;
             }
         }
+        // M21-T3: with a forge up, spend what is left on the upgrades — highest
+        // tier first, in a fixed order, so the scrap goes where it fights.
+        for kind in [
+            "ghouls",
+            "wolves",
+            "scavengers",
+            "archers",
+            "raiders",
+            "riflemen",
+        ] {
+            // One creature at a time: the action merges into the stack, and a
+            // per-creature call keeps the bot's spend proportional to its stock.
+            while let Ok(mut evs) = m.upgrade(player, kind, 1) {
+                events.append(&mut evs);
+            }
+        }
     }
     events.extend(m.apply(Intent::EndTurn).unwrap_or_default());
     events
