@@ -79,6 +79,8 @@ type View = {
     queued?: string | null;
     available?: { kind: string; count: number }[];
   }[];
+  // M21-T1: the forge's menu (owner-only, empty without one).
+  upgrades?: { from: string; to: string; price: number }[];
   // M20-T3: the guard posts this seat has seen; a breached one is open ground.
   guard_posts?: { pos: Pos; breached: boolean; army: { kind: string; count: number }[] }[];
   // M20-T2: the chest this seat is being asked about (owner-only on the wire).
@@ -434,6 +436,10 @@ function describe(events: Record<string, unknown>[]): string {
         out.push(`+ ${artifactLook(String(e.artifact)).name}`);
         sfx("coin", 0.7);
         break;
+      case "upgraded":
+        out.push(`⇧ ${Number(e.count)} ${String(e.from)} → ${String(e.to)}`);
+        sfx("coin", 0.8);
+        break;
       case "guardPostBreached":
         out.push("⛓ the pass opens");
         sfx("win", 0.5);
@@ -591,6 +597,19 @@ function hudTopRender(): void {
     const num = document.createElement("span");
     num.textContent = `${s.count}`;
     chip.append(img, num);
+    // M21-T1: the forge's affordance — only while the hero is IN its town, and
+    // only for a kind the snapshot's menu carries (never a client-side table).
+    const up = (v.upgrades ?? []).find((u) => u.from === s.kind);
+    const tw = v.towns.find((t) => t.owner === v.you);
+    const inTown = tw && hero.pos.x === tw.pos.x && hero.pos.y === tw.pos.y;
+    if (up && inTown) {
+      const btn = document.createElement("button");
+      btn.textContent = "⇧";
+      btn.title = `upgrade to ${up.to} · ${up.price} scrap each`;
+      btn.style.cssText = "font:inherit;font-size:11px;padding:0 4px;background:#243;color:#f5b942;border:1px solid #465;border-radius:4px;cursor:pointer";
+      btn.onclick = () => send({ type: "upgrade", unit: s.kind, count: s.count });
+      chip.append(btn);
+    }
     row.append(chip);
   }
   // M18-T3: what the hero carries — one chip per artefact. The icon is a

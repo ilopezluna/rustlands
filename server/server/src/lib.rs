@@ -292,6 +292,7 @@ fn handle_intent(
         | Payload::BattleStrike { .. }
         | Payload::BattleWait => handle_battle(lm, my_player, payload),
         Payload::Build { .. }
+        | Payload::Upgrade { .. }
         | Payload::GarrisonTransfer { .. }
         | Payload::Recruit { .. }
         | Payload::HireHero => handle_town(lm, my_player, payload),
@@ -327,6 +328,16 @@ fn handle_town(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<En
             .game
             .garrison_transfer(my_player, to_garrison, &unit, count),
         Payload::Recruit { unit, count } => lm.game.recruit(my_player, &unit, count),
+        // M21-T1: the upgrade hands back events, so it broadcasts and returns.
+        Payload::Upgrade { unit, count } => {
+            return match lm.game.upgrade(my_player, &unit, count) {
+                Ok(events) => {
+                    broadcast(lm, events);
+                    None
+                }
+                Err(reject) => Some(error(&format!("{reject:?}"))),
+            }
+        }
         _ => Ok(()),
     };
     if let Err(reject) = res {
