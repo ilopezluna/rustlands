@@ -815,6 +815,25 @@ const TOWN_BUILDINGS = {
   },
   barracks: { name: "Barracks", cost: "400 scrap + 200 cells", short: "400s 200c", need: [] },
   marketplace: { name: "Market", cost: "500 scrap + 200 cells", short: "500s 200c", need: [] },
+  foundry: {
+    name: "Foundry",
+    cost: "1200 scrap + 600 cells + 200 comp",
+    short: "1200s 600c",
+    need: [],
+  },
+  pit: { name: "Pit", cost: "1200 scrap + 600 cells + 200 comp", short: "1200s 600c", need: [] },
+  arsenal: {
+    name: "Arsenal",
+    cost: "2000 scrap + 1000 cells + 400 comp",
+    short: "2000s 1000c",
+    need: ["foundry"],
+  },
+  spire: {
+    name: "Spire",
+    cost: "2000 scrap + 1000 cells + 400 comp",
+    short: "2000s 1000c",
+    need: ["pit"],
+  },
   // M21-T2: the forge converts, it does not earn — it unlocks the upgrades.
   forge: {
     name: "Forge",
@@ -882,11 +901,18 @@ const TOWN_TABS: { label: string; cards: TownBuilding[] }[] = [
   { label: "Dwellings", cards: ["barracks", "archery_range", "kennel", "den", "crypt"] },
   { label: "Forts", cards: ["fort", "citadel", "castle", "forge"] },
   { label: "Guilds", cards: ["mage_guild", "mage_guild_2", "mage_guild_3"] },
+  // M29-T2: the fourth and fifth rungs have their own row.
+  { label: "Works", cards: ["foundry", "pit", "arsenal", "spire"] },
 ];
 
 // M16-T2: the recruit panel reads the core's ladder — [level, growth, price] —
 // and the dwelling that sells each kind, so it can page what the town can sell.
 const UNIT_TIERS: Record<string, [number, number, number]> = {
+  // M29-T2: rungs four and five.
+  sentinels: [4, 4, 240],
+  brutes: [4, 4, 240],
+  wardens: [5, 2, 480],
+  "hive lords": [5, 2, 480],
   riflemen: [1, 14, 30],
   raiders: [1, 14, 30],
   archers: [2, 9, 60],
@@ -918,6 +944,7 @@ function townSprite(name: string): SpriteKey {
     : name === "town_hall"
     ? "town_town_hall"
     : name === "barracks" || name === "den" || name === "forge" || name === "marketplace"
+    || name === "foundry" || name === "pit"
     ? "town_barracks"
     : name === "archery_range" || name === "kennel"
     ? "town_archery_range"
