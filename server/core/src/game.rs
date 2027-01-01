@@ -954,6 +954,8 @@ pub enum Terrain {
 pub struct Town {
     pub owner: u8,
     pub pos: Pos,
+    /// M24-T1: what this town's dwellings sell.
+    pub faction: Faction,
     pub garrison: Vec<HeroStack>,
     pub buildings: Vec<&'static str>, // starts with the built-in Village Hall
     /// M11-T1: the building under construction (one per day, completed by the
@@ -999,6 +1001,38 @@ type BuildingCost = Vec<(Resource, u16)>;
 /// HoMM3's basic weekly growth (14 / 9 / 7 / 4 / 3 / 2 / 1 by level); the
 /// 30 / 60 / 120 price ladder is ours, since HoMM3's gold prices have no
 /// equivalent in a three-resource economy.
+/// M24-T1: two towns, two lines. A town sells its faction's creatures and
+/// nothing else — the cheapest way to make the two armies look different.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Faction {
+    #[default]
+    Settlers,
+    Swarm,
+}
+
+impl Faction {
+    pub fn name(self) -> &'static str {
+        match self {
+            Faction::Settlers => "settlers",
+            Faction::Swarm => "swarm",
+        }
+    }
+}
+
+/// M24-T1: the ONE faction table for creatures — the base kinds and their
+/// upgrades, nothing else.
+pub fn faction_of_kind(kind: &str) -> Option<Faction> {
+    Some(match kind {
+        "riflemen" | "veterans" | "archers" | "marksmen" | "wolves" | "dire wolves" => {
+            Faction::Settlers
+        }
+        "raiders" | "marauders" | "scavengers" | "stalkers" | "ghouls" | "revenants" => {
+            Faction::Swarm
+        }
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnitTier {
     pub level: u8,
@@ -1096,6 +1130,10 @@ pub fn defense_bonus(t: &Town) -> i32 {
 fn stock_dwelling(t: &mut Town, building: &str, events: &mut Vec<Event>) {
     let pct = growth_pct(t);
     for kind in unit_kinds() {
+        // M24-T1: a dwelling only stocks its town's line.
+        if faction_of_kind(kind) != Some(t.faction) {
+            continue;
+        }
         if let Some(tier) = unit_tier(kind) {
             if tier.unlocks == Some(building) {
                 let amount = tier.growth * pct / 100;
@@ -1316,6 +1354,8 @@ pub enum Reject {
     NotUnlocked,
     /// M14-T3: the dwelling's pool holds fewer creatures than the request.
     NotAvailable,
+    /// M24-T1: this town's faction does not sell that kind at all.
+    ForeignFaction,
     /// M11-T2: the hero is not standing in its own town.
     NotInTown,
     /// M15-T3: the seat owns no town, so there is nowhere to hire a hero.
@@ -1340,6 +1380,8 @@ pub enum Reject {
 #[derive(Debug)]
 pub struct Player {
     pub id: u8,
+    /// M24-T1: the line this seat plays.
+    pub faction: Faction,
     pub scrap: u16,
     pub cells: u16,
     pub components: u16,
@@ -1527,6 +1569,12 @@ pub struct AdventureSpellView {
 pub struct TownView {
     pub owner: u8,
     pub pos: Pos,
+    /// M24-T1: the town's line, and the kinds it can sell right now — the
+    /// client pages these, it does not mirror the ladder.
+    #[serde(default)]
+    pub faction: String,
+    #[serde(default)]
+    pub recruitable: Vec<String>,
     pub buildings: Vec<String>,
     pub garrison: Vec<HeroStackView>,
     /// M11-T1: the building under construction, if any. Absent when the
@@ -1542,6 +1590,9 @@ pub struct TownView {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayerView {
     pub id: u8,
+    /// M24-T1: the seat's line.
+    #[serde(default)]
+    pub faction: String,
     pub alive: bool,
     pub scrap: u16,
     pub cells: u16,
@@ -1675,6 +1726,7 @@ impl MatchView {
             players: vec![
                 PlayerView {
                     id: 1,
+                    faction: Faction::Settlers.name().to_string(),
                     alive: true,
                     scrap: 0,
                     cells: 0,
@@ -1683,6 +1735,7 @@ impl MatchView {
                 },
                 PlayerView {
                     id: 2,
+                    faction: Faction::Settlers.name().to_string(),
                     alive: true,
                     scrap: 0,
                     cells: 0,
@@ -1712,6 +1765,7 @@ impl Match {
             players: vec![
                 Player {
                     id: 1,
+                    faction: Faction::Settlers,
                     scrap: 500,
                     cells: 400,
                     components: 100,
@@ -1720,6 +1774,7 @@ impl Match {
                 },
                 Player {
                     id: 2,
+                    faction: Faction::Swarm,
                     scrap: 500,
                     cells: 400,
                     components: 100,
@@ -1738,6 +1793,7 @@ impl Match {
                 Town {
                     owner: 1,
                     pos: P1_START,
+                    faction: Faction::Settlers,
                     garrison: vec![],
                     buildings: vec!["village_hall"],
                     build_queue: None,
@@ -1746,6 +1802,7 @@ impl Match {
                 Town {
                     owner: 2,
                     pos: P2_START,
+                    faction: Faction::Swarm,
                     garrison: vec![],
                     buildings: vec!["village_hall"],
                     build_queue: None,
@@ -2231,6 +2288,7 @@ impl Match {
                 .iter()
                 .map(|p| PlayerView {
                     id: p.id,
+                    faction: p.faction.name().to_string(),
                     alive: p.alive,
                     scrap: p.scrap,
                     cells: p.cells,
@@ -2331,6 +2389,10 @@ impl Match {
                 .map(|t| TownView {
                     owner: t.owner,
                     pos: t.pos,
+                    faction: t.faction.name().to_string(),
+                    // M24-T1: what this town sells RIGHT NOW — the faction's
+                    // kinds whose dwelling stands. The client pages this.
+                    recruitable: self.sellable_kinds(t.faction, t),
                     buildings: t.buildings.iter().map(|b| b.to_string()).collect(),
                     garrison: t
                         .garrison
@@ -3147,6 +3209,21 @@ impl Match {
         }])
     }
 
+    /// M24-T1: the kinds a town's faction sells, once the dwelling that sells
+    /// them stands. The ONE place both the recruit gate and the view read.
+    pub fn sellable_kinds(&self, faction: Faction, town: &Town) -> Vec<String> {
+        unit_kinds()
+            .iter()
+            .filter(|kind| faction_of_kind(kind) == Some(faction))
+            .filter(|kind| {
+                unit_tier(kind)
+                    .and_then(|t| t.unlocks)
+                    .is_some_and(|b| town.buildings.contains(&b))
+            })
+            .map(|kind| (*kind).to_string())
+            .collect()
+    }
+
     /// M22-T3: pillage pays a player scrap out of a won battle, beside the loot
     /// the battle already granted.
     pub fn grant_scrap(&mut self, player_id: u8, scrap: u16) {
@@ -3180,6 +3257,10 @@ impl Match {
             .ok_or(Reject::UnknownUnit)?;
         if !town.buildings.contains(&unlocking) {
             return Err(Reject::NotUnlocked);
+        }
+        // M24-T1: a town sells ITS line and nothing else.
+        if faction_of_kind(unit_kind) != Some(town.faction) {
+            return Err(Reject::ForeignFaction);
         }
         let have = town
             .available

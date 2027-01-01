@@ -68,43 +68,56 @@ Feature: The full building and unit catalog
     Then player 1 has 100 scrap and 140 cells
     And player 1's town garrison holds "2 riflemen"
 
+  # M24-T1: the kennel/crypt line belongs to the Swarm, so these scenarios
+  # play the Swarm seat (player 2).
   Scenario: A kind needs its own dwelling
     Given a 36x36 square-tile map
-    And player 1's town already has the buildings "village_hall, barracks"
-    And player 1 has 500 scrap and 3000 cells
-    When player 1 tries to recruit 2 scavengers
+    And it is player 2's turn
+    And player 2's town already has the buildings "village_hall, barracks"
+    And player 2 has 500 scrap and 3000 cells
+    When player 2 tries to recruit 2 scavengers
     Then the recruit is rejected with NotUnlocked
 
   Scenario: The kennel sells scavengers
     Given a 36x36 square-tile map
-    And player 1's town already has the buildings "village_hall, barracks, kennel"
-    And the town of player 1 has 5 scavengers available
-    And player 1 has 500 scrap and 3000 cells
-    When player 1 recruits 2 scavengers
-    Then player 1 has 500 scrap and 2880 cells
-    And player 1's town garrison holds "2 scavengers"
+    And it is player 2's turn
+    And player 2's town already has the buildings "village_hall, barracks, kennel"
+    And the town of player 2 has 5 scavengers available
+    And player 2 has 500 scrap and 3000 cells
+    When player 2 recruits 2 scavengers
+    Then player 2 has 500 scrap and 2880 cells
+    And player 2's town garrison holds "2 scavengers"
 
-  Scenario Outline: The upper dwellings stock their kind
+  Scenario Outline: The upper dwellings stock their own line
     Given a 36x36 square-tile map
-    And player 1's town already has the buildings "village_hall, barracks"
-    And player 1 has 3000 scrap and 3000 cells and 3000 components
-    When player 1 builds the <building>
+    And it is player 2's turn
+    And player 2's town already has the buildings "village_hall, barracks"
+    And player 2 has 3000 scrap and 3000 cells and 3000 components
+    When player 2 builds the <building>
     And both players end their turns
-    Then the town of player 1 has <count> <kind> available
+    Then the town of player 2 has <count> <kind> available
 
     Examples:
       | building | kind       | count |
       | kennel   | scavengers | 9     |
-      | den      | wolves     | 7     |
       | crypt    | ghouls     | 7     |
+
+  Scenario: The wolves are the Settlers' third rung
+    Given a 36x36 square-tile map
+    And player 1's town already has the buildings "village_hall, barracks"
+    And player 1 has 3000 scrap and 3000 cells and 3000 components
+    When player 1 builds the den
+    And both players end their turns
+    Then the town of player 1 has 7 wolves available
 
   Scenario: A citadel multiplies the upper dwellings too
     Given a 36x36 square-tile map
-    And player 1's town already has the buildings "village_hall, barracks, fort, citadel"
-    And player 1 has 3000 scrap and 3000 cells and 3000 components
-    When player 1 builds the kennel
+    And it is player 2's turn
+    And player 2's town already has the buildings "village_hall, barracks, fort, citadel"
+    And player 2 has 3000 scrap and 3000 cells and 3000 components
+    When player 2 builds the kennel
     And both players end their turns
-    Then the town of player 1 has 13 scavengers available
+    Then the town of player 2 has 13 scavengers available
 
   Scenario: The fortification chain is enforced
     Given a 36x36 square-tile map
@@ -120,7 +133,7 @@ Feature: The full building and unit catalog
     And player 1 has 2000 scrap and 2000 cells and 2000 components
     When player 1 builds the barracks
     And both players end their turns
-    Then the town of player 1 has 21 raiders available
+    Then the town of player 1 has 21 riflemen available
 
   Scenario: A castle doubles it
     Given a 36x36 square-tile map
@@ -128,7 +141,7 @@ Feature: The full building and unit catalog
     And player 1 has 2000 scrap and 2000 cells and 2000 components
     When player 1 builds the barracks
     And both players end their turns
-    Then the town of player 1 has 28 raiders available
+    Then the town of player 1 has 28 riflemen available
 
   Scenario: Placing terrain off the grid is OutOfBounds
     Given a 36x36 square-tile map

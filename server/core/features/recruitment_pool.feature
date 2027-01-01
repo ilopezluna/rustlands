@@ -5,7 +5,7 @@ Feature: Dwellings stock creatures and the week refills them
 
   Scenario: A new town has nothing in stock
     Given a 36x36 square-tile map
-    Then the town of player 1 has 0 raiders available
+    Then the town of player 1 has 0 riflemen available
 
   Scenario Outline: Completing a dwelling stocks one week of growth
     Given a 36x36 square-tile map
@@ -18,7 +18,6 @@ Feature: Dwellings stock creatures and the week refills them
     Examples:
       | building | kind     | count | built                  |
       | barracks | riflemen | 14    | village_hall, barracks |
-      | barracks | raiders  | 14    | village_hall, barracks |
 
   Scenario: A level-2 dwelling stocks one week too
     Given a 36x36 square-tile map
@@ -31,31 +30,31 @@ Feature: Dwellings stock creatures and the week refills them
   Scenario: Recruiting spends the pool
     Given a 36x36 square-tile map
     And player 1's town already has the buildings "village_hall, barracks"
-    And the town of player 1 has 14 raiders available
+    And the town of player 1 has 14 riflemen available
     And player 1 has 0 scrap and 500 cells
-    When player 1 recruits 2 raiders
-    Then the town of player 1 has 12 raiders available
-    And player 1's town garrison holds "2 raiders"
+    When player 1 recruits 2 riflemen
+    Then the town of player 1 has 12 riflemen available
+    And player 1's town garrison holds "2 riflemen"
 
   Scenario: A recruit beyond the pool is NotAvailable
     Given a 36x36 square-tile map
     And player 1's town already has the buildings "village_hall, barracks"
-    And the town of player 1 has 14 raiders available
+    And the town of player 1 has 14 riflemen available
     And player 1 has 0 scrap and 500 cells
-    When player 1 tries to recruit 15 raiders
+    When player 1 tries to recruit 15 riflemen
     Then the recruit is rejected with NotAvailable
-    And the town of player 1 has 14 raiders available
+    And the town of player 1 has 14 riflemen available
 
   Scenario: The week refills every built dwelling
     Given a 36x36 square-tile map
     And player 1's town already has the buildings "village_hall, barracks"
-    And the town of player 1 has 3 raiders available
+    And the town of player 1 has 3 riflemen available
     When the day rolls over 7 times
-    Then the town of player 1 has 17 raiders available
+    Then the town of player 1 has 17 riflemen available
 
   Scenario: No growth before the week turns
     Given a 36x36 square-tile map
     And player 1's town already has the buildings "village_hall, barracks"
-    And the town of player 1 has 3 raiders available
+    And the town of player 1 has 3 riflemen available
     When the day rolls over 6 times
-    Then the town of player 1 has 3 raiders available
+    Then the town of player 1 has 3 riflemen available

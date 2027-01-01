@@ -352,6 +352,81 @@ async fn spent_all(w: &mut GameWorld, name: String) {
 
 // ---- battle.feature steps (M2) ----
 
+// --- M24-T1: the factions ---
+
+#[then(regex = r"^player (\d+) plays the (settlers|swarm) faction$")]
+async fn plays_faction(w: &mut GameWorld, player: u8, faction: String) {
+    let p = w
+        .game
+        .as_ref()
+        .unwrap()
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap();
+    assert_eq!(p.faction.name(), faction, "the seat's faction");
+}
+
+#[then(regex = r#"^player (\d+)'s town sells "([a-z ]+)"$"#)]
+async fn town_sells(w: &mut GameWorld, player: u8, kind: String) {
+    let m = w.game.as_ref().unwrap();
+    let t = m.towns.iter().find(|t| t.owner == player).unwrap();
+    let sells = m.sellable_kinds(t.faction, t);
+    assert!(
+        sells.contains(&kind),
+        "the town sells {sells:?}, not {kind}"
+    );
+}
+
+#[then(regex = r#"^player (\d+)'s town does not sell "([a-z ]+)"$"#)]
+async fn town_sells_not(w: &mut GameWorld, player: u8, kind: String) {
+    let m = w.game.as_ref().unwrap();
+    let t = m.towns.iter().find(|t| t.owner == player).unwrap();
+    let sells = m.sellable_kinds(t.faction, t);
+    assert!(
+        !sells.contains(&kind),
+        "the town sells {kind} and should not"
+    );
+}
+
+#[then(regex = r"^player (\d+)'s town pool holds no ([a-z ]+)$")]
+async fn pool_holds_none(w: &mut GameWorld, player: u8, kind: String) {
+    let t = w
+        .game
+        .as_ref()
+        .unwrap()
+        .towns
+        .iter()
+        .find(|t| t.owner == player)
+        .unwrap();
+    let held: u16 = t
+        .available
+        .iter()
+        .filter(|s| s.unit.kind == kind)
+        .map(|s| s.count)
+        .sum();
+    assert_eq!(held, 0, "the pool stocked a foreign kind");
+}
+
+#[then(regex = r"^player (\d+)'s town pool sells ([a-z ]+)$")]
+async fn pool_sells(w: &mut GameWorld, player: u8, kind: String) {
+    let t = w
+        .game
+        .as_ref()
+        .unwrap()
+        .towns
+        .iter()
+        .find(|t| t.owner == player)
+        .unwrap();
+    let held: u16 = t
+        .available
+        .iter()
+        .filter(|s| s.unit.kind == kind)
+        .map(|s| s.count)
+        .sum();
+    assert!(held > 0, "the pool has no {kind} to sell");
+}
+
 // --- M23-T2: the bot's composition ---
 
 #[then(regex = r"^player (\d+)'s town garrison holds an? ([a-z ]+) stack$")]
