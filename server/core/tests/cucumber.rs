@@ -404,6 +404,44 @@ async fn round_ends_given(w: &mut GameWorld) {
     round_ends(w).await;
 }
 
+// --- M30-T3: the blacksmith ---
+
+#[when(regex = r"^player (\d+) buys a (ballista|catapult)$")]
+async fn buys_machine(w: &mut GameWorld, _player: u8, kind: String) {
+    let res = w.game.as_mut().unwrap().apply(Intent::BuyMachine { kind });
+    w.last = Some(res);
+}
+
+#[when(regex = r"^player (\d+) tries to buy a (ballista|catapult)(?: again)?$")]
+async fn buys_machine_try(w: &mut GameWorld, _player: u8, kind: String) {
+    let res = w.game.as_mut().unwrap().apply(Intent::BuyMachine { kind });
+    w.last = Some(res);
+}
+
+#[then(regex = r#"^player (\d+)'s hero carries "([a-z]+)"$"#)]
+async fn hero_carries_machine(w: &mut GameWorld, player: u8, machine: String) {
+    let h = w
+        .game
+        .as_ref()
+        .unwrap()
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.first_hero())
+        .expect("a hero");
+    assert!(
+        h.machines.iter().any(|m| m.name() == machine),
+        "the hero carries {:?}",
+        h.machines
+    );
+}
+
+#[then(regex = r"^the buy is rejected with ([A-Za-z]+)$")]
+async fn buy_rejected(w: &mut GameWorld, want: String) {
+    let got = format!("{:?}", w.last.as_ref().unwrap().as_ref().unwrap_err());
+    assert_eq!(got, want, "wrong reject for the buy");
+}
+
 // --- M30: the machines ---
 
 #[when(regex = r"^the attacker carries a (ballista|catapult)$")]
