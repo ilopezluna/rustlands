@@ -352,6 +352,22 @@ async fn spent_all(w: &mut GameWorld, name: String) {
 
 // ---- battle.feature steps (M2) ----
 
+// --- M23-T1: the bot builds ---
+
+#[then(regex = r"^player (\d+)'s town queue holds one building$")]
+async fn queue_holds_one(w: &mut GameWorld, player: u8) {
+    let t = w
+        .game
+        .as_ref()
+        .unwrap()
+        .towns
+        .iter()
+        .find(|t| t.owner == player)
+        .unwrap();
+    // One rung a turn: the queue is a single slot, and it is occupied.
+    assert!(t.build_queue.is_some(), "the bot queued nothing at all");
+}
+
 // --- M22-T3: the abilities ---
 
 #[then(regex = r"^([a-z ]+) fight with ([a-z ]+)$")]

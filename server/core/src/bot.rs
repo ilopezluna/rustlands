@@ -6,8 +6,21 @@
 use crate::battle::Battle;
 use crate::game::{Event, Intent, Match, Pos, Unit};
 
+/// M23-T1: the ladder the bot climbs in its own town, in one place. One rung a
+/// turn — `Match::build` refuses a busy queue, and a town that grows slowly is
+/// easier to read in a replay than one that jumps.
+const BUILD_ORDER: [&str; 7] = [
+    "barracks",
+    "archery_range",
+    "kennel",
+    "fort",
+    "town_hall",
+    "mage_guild",
+    "forge",
+];
+
 /// Runs the bot's full turn: act on the ladder until nothing is worth doing,
-/// recruit on the own town, then hand the turn over.
+/// build and recruit on the own town, then hand the turn over.
 pub fn play_turn(m: &mut Match, player: u8) -> Vec<Event> {
     if m.current_player() != player {
         // Hard no-op guard: the transport owns the turn order; the bot also
@@ -21,6 +34,26 @@ pub fn play_turn(m: &mut Match, player: u8) -> Vec<Event> {
     } else {
         vec![]
     };
+    // M23-T1: the town half of the game comes FIRST: a bot that walks out and
+    // builds on the way back would never build at all.
+    if stands_on_own_town(m, player) {
+        // M23-T1: the town half of the game. `build` owns the rules — the bot
+        // only names the rung and lets the gate say no.
+        for building in BUILD_ORDER {
+            let built = m
+                .towns
+                .iter()
+                .find(|t| t.owner == player)
+                .map(|t| t.buildings.contains(&building) || t.build_queue.is_some())
+                .unwrap_or(true);
+            if built {
+                continue;
+            }
+            if m.build(player, building).is_ok() {
+                break;
+            }
+        }
+    }
     while let Some(intent) = next_intent(m, player) {
         match m.apply(intent) {
             Ok(mut evs) => {
