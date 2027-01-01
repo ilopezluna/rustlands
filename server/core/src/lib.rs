@@ -81,6 +81,10 @@ pub enum Payload {
     Chest {
         pick: u8,
     },
+    /// M25-T1: answer an arena — 0 sharpens attack, 1 defense.
+    Arena {
+        pick: u8,
+    },
     /// M19-T4: cast a spell on the ADVENTURE map (name from the book; `target`
     /// is the aimed tile, absent for spells that need none).
     Adventure {

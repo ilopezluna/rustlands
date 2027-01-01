@@ -352,6 +352,85 @@ async fn spent_all(w: &mut GameWorld, name: String) {
 
 // ---- battle.feature steps (M2) ----
 
+// --- M25-T1: the map teaches ---
+
+#[given(regex = r"^a learning stone on \((\d+),(\d+)\)$")]
+async fn stone_on(w: &mut GameWorld, x: u8, y: u8) {
+    w.game.as_mut().unwrap().place_stone(Pos { x, y });
+}
+
+#[given(regex = r"^an arena on \((\d+),(\d+)\)$")]
+async fn arena_on(w: &mut GameWorld, x: u8, y: u8) {
+    w.game.as_mut().unwrap().place_arena(Pos { x, y });
+}
+
+#[when(regex = r"^player (\d+) walks away from \((\d+),(\d+)\) and back$")]
+async fn walk_away_and_back(w: &mut GameWorld, player: u8, x: u8, y: u8) {
+    let game = w.game.as_mut().unwrap();
+    let name = game
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .map(|h| h.name.clone())
+        .unwrap();
+    let away = Pos {
+        x: if x > 0 { x - 1 } else { x + 1 },
+        y,
+    };
+    game.hero_mut(&name).movement_points = 1500;
+    let _ = game.apply(Intent::Move {
+        hero: name.clone(),
+        dest: away,
+    });
+    game.hero_mut(&name).movement_points = 1500;
+    let res = game.apply(Intent::Move {
+        hero: name,
+        dest: Pos { x, y },
+    });
+    w.last = Some(res);
+}
+
+#[then(regex = r"^the arena asks player (\d+) for a stat$")]
+async fn arena_asks(w: &mut GameWorld, player: u8) {
+    let pending = w
+        .game
+        .as_ref()
+        .unwrap()
+        .pending_arena
+        .expect("an arena should be asking");
+    assert_eq!(pending.player, player, "the wrong seat is asked");
+}
+
+#[then("the arena asks nobody anything")]
+async fn arena_silent(w: &mut GameWorld) {
+    assert!(
+        w.game.as_ref().unwrap().pending_arena.is_none(),
+        "the arena is still asking"
+    );
+}
+
+#[when(regex = r"^player (\d+) picks (attack|defense) at the arena$")]
+async fn pick_arena(w: &mut GameWorld, _player: u8, stat: String) {
+    let pick = if stat == "attack" { 0 } else { 1 };
+    let res = w.game.as_mut().unwrap().apply(Intent::ChooseArena { pick });
+    w.last = Some(res);
+}
+
+#[then(regex = r"^player (\d+)'s hero fights with (\d+) attack$")]
+async fn hero_attack(w: &mut GameWorld, player: u8, attack: i32) {
+    let h = w
+        .game
+        .as_ref()
+        .unwrap()
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.hero.as_ref())
+        .expect("a hero");
+    assert_eq!(i32::from(h.attack), attack, "the hero's attack");
+}
+
 // --- M24-T1: the factions ---
 
 #[then(regex = r"^player (\d+) plays the (settlers|swarm) faction$")]
@@ -1366,6 +1445,15 @@ async fn garrison_reads(w: &mut GameWorld, player: u8, expected: String) {
         .collect::<Vec<_>>()
         .join("; ");
     assert_eq!(got, expected);
+}
+
+#[when("the turn passes to the other seat")]
+async fn turn_passes(w: &mut GameWorld) {
+    w.game
+        .as_mut()
+        .unwrap()
+        .apply(Intent::EndTurn)
+        .expect("the turn ends");
 }
 
 #[when("both players end their turns")]

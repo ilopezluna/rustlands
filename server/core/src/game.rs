@@ -1186,6 +1186,10 @@ pub enum Intent {
     ChooseChest {
         pick: u8,
     },
+    /// M25-T1: answer the arena — 0 sharpens attack, 1 defense.
+    ChooseArena {
+        pick: u8,
+    },
     /// M19-T4: cast a spell on the ADVENTURE map.
     CastAdventure {
         spell: String,
@@ -1306,6 +1310,20 @@ pub enum Event {
         xp: u64,
     },
     /// M20-T2: the pick was taken — 0 scrap, 1 experience.
+    /// M25-T1: the stone paid its thousand points.
+    StoneLearned {
+        player: u8,
+        pos: Pos,
+    },
+    /// M25-T1: the arena is waiting for an answer.
+    ArenaFound {
+        player: u8,
+        pos: Pos,
+    },
+    ArenaChosen {
+        player: u8,
+        pick: u8,
+    },
     ChestChosen {
         player: u8,
         pick: u8,
@@ -1374,6 +1392,8 @@ pub enum Reject {
     NotEnoughMana,
     /// M20-T2: no chest is waiting for a pick.
     NoPendingChest,
+    /// M25-T1: no arena is asking this seat anything.
+    NoPendingArena,
     GameOver,
 }
 
@@ -1447,6 +1467,10 @@ pub struct Match {
     /// M20-T2: the chests still on the map, and the one waiting for a pick.
     pub chests: Vec<Chest>,
     pub pending_chest: Option<PendingChest>,
+    /// M25-T1: the map's teachers.
+    pub stones: Vec<LearningStone>,
+    pub arenas: Vec<Arena>,
+    pub pending_arena: Option<PendingArena>,
     pub towns: Vec<Town>,
     /// Tile classes (issue #39, seeded since #64/M9-T1): a fresh match is
     /// clear everywhere until `seed_standard` roughs/blocks its arrangement.
@@ -1507,6 +1531,13 @@ pub struct MatchView {
     /// price per creature. Empty without a forge, so the client shows no button.
     #[serde(default)]
     pub upgrades: Vec<UpgradeView>,
+    /// M25-T1: the map's teachers, and the arena's unanswered question.
+    #[serde(default)]
+    pub stones: Vec<Pos>,
+    #[serde(default)]
+    pub arenas: Vec<Pos>,
+    #[serde(default)]
+    pub arena_offer: Option<Pos>,
     /// M20-T3: the guard posts this seat has seen (static, so remembered).
     #[serde(default)]
     pub guard_posts: Vec<GuardPostView>,
@@ -1668,6 +1699,28 @@ pub struct GuardPost {
     pub breached: bool,
 }
 
+/// M25-T1: a learning stone — pays once per seat, and never again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LearningStone {
+    pub pos: Pos,
+    /// The seats that already drank: one use each, like the real thing.
+    pub used: Vec<u8>,
+}
+
+/// M25-T1: an arena — asks the hero which stat to sharpen, once per seat.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Arena {
+    pub pos: Pos,
+    pub used: Vec<u8>,
+}
+
+/// M25-T1: the arena's unanswered question.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PendingArena {
+    pub player: u8,
+    pub at: Pos,
+}
+
 /// M20-T2: a chest on the map. Stepping on it STOPS the hero and asks the seat
 /// to pick: the scrap or the experience.
 #[derive(Debug, Clone, PartialEq)]
@@ -1748,6 +1801,9 @@ impl MatchView {
             artifacts: vec![],
             towns: vec![],
             mines: vec![],
+            stones: vec![],
+            arenas: vec![],
+            arena_offer: None,
             upgrades: vec![],
             guard_posts: vec![],
             chest_offer: None,
@@ -1800,6 +1856,9 @@ impl Match {
             mines: vec![],
             chests: vec![],
             pending_chest: None,
+            stones: vec![],
+            arenas: vec![],
+            pending_arena: None,
             guard_posts: vec![],
             towns: vec![
                 Town {
@@ -1984,6 +2043,15 @@ impl Match {
     }
 
     /// M20-T2: a chest — it stops the walk and asks scrap-or-experience.
+    /// M25-T1: the two teachers.
+    pub fn place_stone(&mut self, pos: Pos) {
+        self.stones.push(LearningStone { pos, used: vec![] });
+    }
+
+    pub fn place_arena(&mut self, pos: Pos) {
+        self.arenas.push(Arena { pos, used: vec![] });
+    }
+
     pub fn place_chest(&mut self, scrap: u16, xp: u64, pos: Pos) {
         self.chests.push(Chest { pos, scrap, xp });
     }
@@ -2127,6 +2195,7 @@ impl Match {
             Intent::Move { hero, dest } => self.apply_move(&hero, dest),
             Intent::ChooseLevelUp { pick } => self.apply_levelup(pick),
             Intent::ChooseChest { pick } => self.apply_choose_chest(pick),
+            Intent::ChooseArena { pick } => self.apply_choose_arena(pick),
             Intent::CastAdventure { spell, target } => self.apply_cast_adventure(&spell, target),
             Intent::EndTurn => self.apply_end_turn(),
         }
@@ -2154,6 +2223,36 @@ impl Match {
         }
         self.pending_chest = None;
         Ok(events)
+    }
+
+    /// M25-T1: the arena's answer — +2 to the chosen stat, once per seat.
+    fn apply_choose_arena(&mut self, pick: u8) -> Result<Vec<Event>, Reject> {
+        let pending = self.pending_arena.ok_or(Reject::NoPendingArena)?;
+        if pending.player != self.current_player() {
+            return Err(Reject::NotYourTurn);
+        }
+        if pick > 1 {
+            return Err(Reject::BadPick);
+        }
+        if let Some(a) = self.arenas.iter_mut().find(|a| a.pos == pending.at) {
+            a.used.push(pending.player);
+        }
+        let hero = self
+            .players
+            .iter_mut()
+            .find(|p| p.id == pending.player)
+            .and_then(|p| p.hero.as_mut())
+            .ok_or(Reject::NoPendingArena)?;
+        if pick == 0 {
+            hero.attack += 2;
+        } else {
+            hero.defense += 2;
+        }
+        self.pending_arena = None;
+        Ok(vec![Event::ArenaChosen {
+            player: pending.player,
+            pick,
+        }])
     }
 
     /// M19-T4: one adventure cast. The core charges the mana — the transport
@@ -2455,6 +2554,19 @@ impl Match {
                     .collect(),
                 }
             },
+            stones: self
+                .stones
+                .iter()
+                .filter(|s| !s.used.contains(&you) && remembered[at(s.pos)])
+                .map(|s| s.pos)
+                .collect(),
+            arenas: self
+                .arenas
+                .iter()
+                .filter(|a| !a.used.contains(&you) && remembered[at(a.pos)])
+                .map(|a| a.pos)
+                .collect(),
+            arena_offer: self.pending_arena.filter(|p| p.player == you).map(|p| p.at),
             guard_posts: self
                 .guard_posts
                 .iter()
@@ -2663,6 +2775,42 @@ impl Match {
                     kind: EncounterKind::EnemyHero,
                 });
                 return Ok(events);
+            }
+            // M25-T1: a stone pays where it lies, once per seat, and the walk
+            // carries on — a teacher is not a question.
+            if let Some(i) = self.stones.iter().position(|s| s.pos == to) {
+                if !self.stones[i].used.contains(&owner) {
+                    self.stones[i].used.push(owner);
+                    events.extend(self.grant_xp(owner, 1000));
+                    events.push(Event::StoneLearned {
+                        player: owner,
+                        pos: to,
+                    });
+                }
+            }
+            // M25-T1: an arena STOPS the walk and asks which stat to sharpen.
+            if let Some(i) = self.arenas.iter().position(|a| a.pos == to) {
+                if !self.arenas[i].used.contains(&owner) {
+                    spent += to_cost;
+                    self.hero_mut(name).pos = to;
+                    steps.push(to);
+                    let mp_left = mp - spent as u16;
+                    self.hero_mut(name).movement_points = mp_left;
+                    self.pending_arena = Some(PendingArena {
+                        player: owner,
+                        at: to,
+                    });
+                    events.push(Event::HeroMoved {
+                        hero: name.to_string(),
+                        walked: steps,
+                        mp_left,
+                    });
+                    events.push(Event::ArenaFound {
+                        player: owner,
+                        pos: to,
+                    });
+                    return Ok(events);
+                }
             }
             // M20-T2: a chest STOPS the walk where it lies and asks the seat a
             // question; the reward is granted on the pick, never here.

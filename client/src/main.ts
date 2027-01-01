@@ -84,6 +84,10 @@ type View = {
   }[];
   // M21-T1: the forge's menu (owner-only, empty without one).
   upgrades?: { from: string; to: string; price: number; ability?: string }[];
+  // M25-T1: the map's teachers — a stone pays once, an arena asks once.
+  stones?: Pos[];
+  arenas?: Pos[];
+  arena_offer?: Pos | null;
   // M20-T3: the guard posts this seat has seen; a breached one is open ground.
   guard_posts?: { pos: Pos; breached: boolean; army: { kind: string; count: number }[] }[];
   // M20-T2: the chest this seat is being asked about (owner-only on the wire).
@@ -275,21 +279,26 @@ function renderLevelUp(): void {
 function renderChest(): void {
   const box = document.getElementById("chestBox");
   if (!box) return;
+  // M25-T1: the arena asks through the same two-button box — one question at a
+  // time is all the map ever asks.
   const offer = state.view?.chest_offer;
-  if (!offer) {
+  const arena = state.view?.arena_offer;
+  if (!offer && !arena) {
     box.style.display = "none";
     return;
   }
   box.style.display = "flex";
   const title = document.getElementById("chestTitle");
-  if (title) title.textContent = "a chest — pick one";
-  const labels = [`+${offer.scrap} scrap`, `+${offer.xp} xp`];
+  if (title) title.textContent = offer ? "a chest — pick one" : "an arena — pick a stat";
+  const labels = offer
+    ? [`+${offer.scrap} scrap`, `+${offer.xp} xp`]
+    : ["+2 attack", "+2 defense"];
   for (let i = 0; i < 2; i++) {
     const b = document.getElementById(`chest${i}`);
     if (!b) continue;
     b.textContent = labels[i];
     b.onclick = () => {
-      send({ type: "chest", pick: i });
+      send(offer ? { type: "chest", pick: i } : { type: "arena", pick: i });
       box.style.display = "none";
     };
   }
@@ -1913,6 +1922,7 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
     pile: new Set<string>(),
     artifact: new Set<string>(),
     mine: new Set<string>(),
+    stone: new Set<string>(),
     guard: new Set<string>(),
     neu: new Set<string>(),
     town: new Set<string>(),
@@ -1948,6 +1958,23 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
     const tint = mine.owner === null ? 0x8a8a8a : mine.owner === 1 ? 0xf5b942 : 0x6ec7f5;
     ensureSprite(scene, `${k}:img`, c.x, c.y, pileSprite(mine.resource), tint, 22);
     ensureText(scene, `${k}:txt`, c.x + 11, c.y - 6, `${mine.amount}`, "#c9c9c9", 8);
+  }
+  for (const stone of v.stones ?? []) {
+    // M25-T1: its own prefix — a stone the seat has drunk from is not shipped.
+    const k = `stone:${stone.x},${stone.y}`;
+    want.stone.add(`${k}:img`);
+    want.stone.add(`${k}:txt`);
+    const c = centre(stone.x, stone.y);
+    ensureSprite(scene, `${k}:img`, c.x, c.y, "pile_cells", 0x9ad0ff, 20);
+    ensureText(scene, `${k}:txt`, c.x + 10, c.y - 6, "✎", "#9ad0ff", 9);
+  }
+  for (const arena of v.arenas ?? []) {
+    const k = `arena:${arena.x},${arena.y}`;
+    want.stone.add(`${k}:img`);
+    want.stone.add(`${k}:txt`);
+    const c = centre(arena.x, arena.y);
+    ensureSprite(scene, `${k}:img`, c.x, c.y, "town_barracks", 0xd08a5a, 22);
+    ensureText(scene, `${k}:txt`, c.x + 10, c.y - 6, "⚔", "#f5b942", 9);
   }
   for (const post of v.guard_posts ?? []) {
     // M20-T3: its own prefix, like the mines — a breach dims it, it never pops.
