@@ -202,6 +202,7 @@ async fn moves_once(w: &mut WSWorld, player: u8, col: u8, row: u8) {
     party
         .send(&Payload::Move {
             dest: rustlands_core::game::Pos { x: col, y: row },
+            hero: None,
         })
         .await;
     let mut views = vec![];
@@ -335,6 +336,7 @@ async fn walk_and_capture_battle(w: &mut WSWorld, player: u8, col: u8, row: u8) 
     party
         .send(&Payload::Move {
             dest: rustlands_core::game::Pos { x: col, y: row },
+            hero: None,
         })
         .await;
     // Earlier broadcasts (join, timer) may still sit in the queue; read until the
