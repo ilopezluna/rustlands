@@ -1334,6 +1334,15 @@ pub enum Event {
         xp: u64,
     },
     /// M20-T2: the pick was taken — 0 scrap, 1 experience.
+    /// M28-T1: the scenario's goal was met.
+    ObjectiveMet {
+        player: u8,
+        why: String,
+    },
+    /// M28-T1: the clock ran out and the score decided it.
+    OutOfTime {
+        winner: u8,
+    },
     /// M27-T2: a stack changed hero hands.
     HandedOff {
         player: u8,
@@ -1569,6 +1578,19 @@ pub struct Match {
     current: usize,
     pub day: u32,
     pub winner: Option<u8>,
+    /// M28-T1: what this match is ABOUT, and the clock it runs on. `None` keeps
+    /// the old sandbox ending (elimination only).
+    pub objective: Option<Objective>,
+    pub day_limit: Option<u32>,
+    /// M28-T1: why it ended, in the player's words.
+    pub win_reason: Option<String>,
+}
+
+/// M28-T1: the goal a scenario is played against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Objective {
+    /// Take the town standing on this tile (whoever holds it now).
+    CaptureTown(Pos),
 }
 
 /// Level thresholds for hero XP: cumulative 50 x triangular (50, 150, 300...).
@@ -1590,6 +1612,13 @@ pub struct MatchView {
     pub current_player: u8,
     pub turn_seconds: u16,
     pub winner: Option<u8>,
+    /// M28-T1: the scenario's goal, the clock, and why the match ended.
+    #[serde(default)]
+    pub objective: Option<String>,
+    #[serde(default)]
+    pub days_left: Option<u32>,
+    #[serde(default)]
+    pub win_reason: Option<String>,
     /// The adventure grid's dimensions (M13-T1); `terrain` and `seen` are
     /// x-major strings of `map_w * map_h` marks.
     #[serde(default = "default_map_dim")]
@@ -1927,6 +1956,9 @@ impl MatchView {
             current_player,
             turn_seconds,
             winner: None,
+            objective: None,
+            days_left: None,
+            win_reason: None,
             map_w: MAP_W,
             map_h: MAP_H,
             terrain: None,
@@ -1988,6 +2020,10 @@ impl Match {
     pub fn new_two_players() -> Self {
         // M24-T3: each seat starts with its own line in the ranks.
         let mut game = Self {
+            // M28-T1: a plain two-seat map has no objective and no clock.
+            objective: None,
+            day_limit: None,
+            win_reason: None,
             players: vec![
                 Player {
                     id: 1,
@@ -2751,6 +2787,9 @@ impl Match {
             current_player: self.current_player(),
             turn_seconds,
             winner: self.winner,
+            objective: self.objective_text(),
+            days_left: self.day_limit.map(|l| l.saturating_sub(self.day)),
+            win_reason: self.win_reason.clone(),
             map_w: MAP_W,
             map_h: MAP_H,
             // The tile CLASSES ride the whole grid: the client needs them to
@@ -3360,8 +3399,11 @@ impl Match {
         }
         if wrapped {
             self.day += 1;
+            // M28-T1: the scenario's clock ticks with the day.
+            events.extend(self.check_clock());
+            // M27-T1: every hero on every seat wakes up, not just the first.
             for p in &mut self.players {
-                if let Some(h) = p.first_hero_mut() {
+                for h in p.heroes.iter_mut() {
                     h.movement_points = h.daily_allowance();
                     h.mana = h.daily_mana(); // M17-T1 cap + M17-T3 mysticism
                 }
@@ -3409,6 +3451,7 @@ impl Match {
                         stock_dwelling(t, building, &mut events);
                     }
                 }
+                // M28-T1: the clock ticks with the day.
                 // M25-T2: the map's dwellings fill on the same beat.
                 self.refill_dwellings(&mut events);
             }
@@ -3971,6 +4014,72 @@ impl Match {
     /// what the town HAS — buildings and the dwelling pool — and loses what it
     /// was doing: the defending garrison dies and a half-built construction is
     /// abandoned.
+    /// M28-T1: the scenario's own win condition, checked after the things that
+    /// can satisfy it. `winner` is set once and never rewritten.
+    pub fn check_objective(&mut self) -> Vec<Event> {
+        if self.winner.is_some() {
+            return vec![];
+        }
+        if let Some(Objective::CaptureTown(at)) = self.objective {
+            if let Some(t) = self.towns.iter().find(|t| t.pos == at) {
+                let owner = t.owner;
+                self.winner = Some(owner);
+                self.win_reason = Some("you took the town".to_string());
+                return vec![Event::ObjectiveMet {
+                    player: owner,
+                    why: "you took the town".to_string(),
+                }];
+            }
+        }
+        vec![]
+    }
+
+    /// M28-T1: the clock. Called on every day roll: past the limit, the match is
+    /// decided on `score_of` — one function, deterministic, no tie-break by luck.
+    pub fn check_clock(&mut self) -> Vec<Event> {
+        if self.winner.is_some() {
+            return vec![];
+        }
+        let Some(limit) = self.day_limit else {
+            return vec![];
+        };
+        if self.day > limit {
+            let a = self.score_of(1);
+            let b = self.score_of(2);
+            let winner = if a >= b { 1 } else { 2 };
+            self.winner = Some(winner);
+            self.win_reason = Some(format!("out of time — p1 {a} to p2 {b}",));
+            return vec![Event::OutOfTime { winner }];
+        }
+        vec![]
+    }
+
+    /// M28-T1: what a seat is worth when the clock runs out: towns a thousand,
+    /// creatures half their price, resources a tenth. One place, so a replay and
+    /// the live match agree.
+    pub fn score_of(&self, player_id: u8) -> u32 {
+        let mut score = 0u32;
+        score += 1000 * self.towns.iter().filter(|t| t.owner == player_id).count() as u32;
+        if let Some(p) = self.players.iter().find(|p| p.id == player_id) {
+            for h in &p.heroes {
+                for s in &h.army {
+                    let price = unit_tier(s.unit.kind).map(|t| t.price).unwrap_or(0);
+                    score += u32::from(price) * u32::from(s.count) / 2;
+                }
+            }
+            score += (p.scrap + p.cells + p.components) as u32 / 10;
+        }
+        score
+    }
+
+    /// M28-T1: the line the HUD shows.
+    pub fn objective_text(&self) -> Option<String> {
+        let obj = self.objective?;
+        Some(match obj {
+            Objective::CaptureTown(at) => format!("take the town at ({},{})", at.x, at.y),
+        })
+    }
+
     pub fn capture_town(&mut self, pos: Pos, player_id: u8) -> Vec<Event> {
         let mut loser = None;
         if let Some(t) = self.towns.iter_mut().find(|t| t.pos == pos) {
@@ -3989,6 +4098,10 @@ impl Match {
             if loser != player_id {
                 events.extend(self.settle_alive(loser));
             }
+        }
+        // M28-T1: a capture may be the scenario's goal.
+        if self.winner.is_none() {
+            events.extend(self.check_objective());
         }
         events
     }

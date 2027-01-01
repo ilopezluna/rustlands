@@ -393,6 +393,77 @@ async fn scrap_exactly(w: &mut GameWorld, player: u8, scrap: u16) {
     assert_eq!(p.scrap, scrap, "the bot traded without a market");
 }
 
+// --- M28-T1: the scenario's goal ---
+
+#[given(regex = r"^the objective is to capture the town at \((\d+),(\d+)\)$")]
+async fn objective_capture(w: &mut GameWorld, x: u8, y: u8) {
+    w.game.as_mut().unwrap().objective =
+        Some(rustlands_core::game::Objective::CaptureTown(Pos { x, y }));
+}
+
+#[given(regex = r"^the day limit is (\d+) days?$")]
+async fn day_limit(w: &mut GameWorld, days: u32) {
+    w.game.as_mut().unwrap().day_limit = Some(days);
+}
+
+#[when(regex = r"^player (\d+) captures the town at \((\d+),(\d+)\)$")]
+async fn captures(w: &mut GameWorld, player: u8, x: u8, y: u8) {
+    let events = w.game.as_mut().unwrap().capture_town(Pos { x, y }, player);
+    w.last = Some(Ok(events));
+}
+
+#[then(regex = r"^player (\d+) has won$")]
+async fn has_won(w: &mut GameWorld, player: u8) {
+    assert_eq!(
+        w.game.as_ref().unwrap().winner,
+        Some(player),
+        "the match's winner"
+    );
+}
+
+#[then(regex = r#"^the win reads "([^"]+)"$"#)]
+async fn win_reads(w: &mut GameWorld, why: String) {
+    assert_eq!(
+        w.game.as_ref().unwrap().win_reason.as_deref(),
+        Some(why.as_str())
+    );
+}
+
+#[then("the match names a winner")]
+async fn match_has_winner(w: &mut GameWorld) {
+    assert!(w.game.as_ref().unwrap().winner.is_some(), "no winner");
+}
+
+#[then("the match names no winner")]
+async fn match_has_no_winner(w: &mut GameWorld) {
+    assert!(
+        w.game.as_ref().unwrap().winner.is_none(),
+        "a winner already"
+    );
+}
+
+#[then("the view carries no objective")]
+async fn no_objective(w: &mut GameWorld) {
+    let m = w.game.as_mut().unwrap();
+    let v = m.view_for("m", 60, 1);
+    assert!(v.objective.is_none(), "a sandbox match named a goal");
+}
+
+#[then("the win says it is out of time")]
+async fn win_out_of_time(w: &mut GameWorld) {
+    let reason = w
+        .game
+        .as_ref()
+        .unwrap()
+        .win_reason
+        .clone()
+        .unwrap_or_default();
+    assert!(
+        reason.starts_with("out of time"),
+        "the reason reads {reason}"
+    );
+}
+
 // --- M27-T2: hand-offs ---
 
 #[when(regex = r#"^"([A-Za-z]+)" hands (\d+) ([a-z ]+) to "([A-Za-z]+)"$"#)]
