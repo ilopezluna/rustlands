@@ -4,6 +4,40 @@ import Phaser from "phaser";
 const WS_URL = (import.meta.env.VITE_WS_URL as string | undefined) ?? "ws://localhost:3000/ws";
 
 const TILE = 36;
+
+// ---- M31-T1: the adventure map is 2:1 isometric ----
+// A map tile is a 96×48 diamond. The logical grid, the wire and the fog bitmap
+// are untouched: only the projection changes, through these four helpers.
+const ISO_W = 96;
+const ISO_H = 48;
+// `MAP`/`MAPH` are declared further down, so the world size is a function.
+const worldW = (): number => (MAP + MAPH) * (ISO_W / 2);
+const worldH = (): number => (MAP + MAPH) * (ISO_H / 2) + ISO_H * 2;
+
+/// The centre of a tile on screen.
+function tileCentre(x: number, y: number): { x: number; y: number } {
+  return {
+    x: (x - y + MAPH) * (ISO_W / 2),
+    y: (x + y) * (ISO_H / 2) + ISO_H,
+  };
+}
+
+/// Screen back to the grid: the inverse of `tileCentre`.
+function tileAt(wx: number, wy: number): { x: number; y: number } {
+  const a = wx / (ISO_W / 2) - MAPH; // x − y
+  const b = (wy - ISO_H) / (ISO_H / 2); // x + y
+  return { x: Math.round((a + b) / 2), y: Math.round((b - a) / 2) };
+}
+
+/// The four corners of a tile's diamond, clockwise from the top.
+function tileDiamond(cx: number, cy: number, grow = 0): { x: number; y: number }[] {
+  return [
+    { x: cx, y: cy - ISO_H / 2 - grow },
+    { x: cx + ISO_W / 2 + grow * 2, y: cy },
+    { x: cx, y: cy + ISO_H / 2 + grow },
+    { x: cx - ISO_W / 2 - grow * 2, y: cy },
+  ];
+}
 // The adventure grid ships its own dims with every snapshot (M13-T1): 36x36 now,
 // and these track it. The camera (M13-T3) shows a 16-tile window of that world.
 const HOME_VIEW = 16;
@@ -1411,7 +1445,9 @@ function ensureSprite(
       .setDisplaySize(size, size)
       .setOrigin(0.5, 0.5)
       .setTint(tint)
-      .setName(name);
+      .setName(name)
+      // M31-T1: painter's order — nearer (lower on screen) draws on top.
+      .setDepth(cy);
   }
   return scene.add.rectangle(cx, cy, size, size, fallbackColor).setName(name);
 }
@@ -1619,6 +1655,41 @@ class GameScene extends Phaser.Scene {
     }
   }
 
+  // M31-T1: the painted CC0 art (see CREDITS.md). Sheets arrive as spritesheets
+  // so a town can pick a frame; a missing file leaves the fallback shapes.
+  kickArtLoad(): void {
+    const sheet = (key: string, file: string, frame: number): void => {
+      const img = new Image();
+      img.onload = () => {
+        if (!this.textures.exists(key)) {
+          this.textures.addSpriteSheet(key, img, {
+            frameWidth: frame,
+            frameHeight: frame,
+          });
+        }
+        state.dirtyMap = true;
+        render();
+      };
+      img.onerror = () => {};
+      img.src = `art/${file}`;
+    };
+    sheet("art_town", "buildings_1.png", 768);
+    sheet("art_hall", "buildings_3.png", 512);
+    sheet("art_props", "props.png", 128);
+    for (const n of [1, 2, 3, 4]) {
+      const img = new Image();
+      img.onload = () => {
+        if (!this.textures.exists(`art_tree_${n}`)) {
+          this.textures.addImage(`art_tree_${n}`, img);
+        }
+        state.dirtyMap = true;
+        render();
+      };
+      img.onerror = () => {};
+      img.src = `art/tree_${n}.png`;
+    }
+  }
+
   // M9-T3: full-size screen art (the town backdrop) loads the same async way.
   kickScreenLoad(): void {
     const img = new Image();
@@ -1639,6 +1710,7 @@ class GameScene extends Phaser.Scene {
     state.scene = this;
     this.kickSpriteLoad();
     this.kickScreenLoad();
+    this.kickArtLoad();
     this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => {
       const b = state.battle;
       if (!b) {
@@ -1646,8 +1718,7 @@ class GameScene extends Phaser.Scene {
         if (state.inTown) return; // the town scene owns the pointer
         const v = state.view;
         if (!v || v.winner !== null || v.current_player !== v.you) return;
-        const x = Math.floor(pointer.worldX / TILE);
-        const y = Math.floor(pointer.worldY / TILE);
+        const { x, y } = tileAt(pointer.worldX, pointer.worldY);
         if (state.mapSpell) {
           // M19-T4: an armed map spell owns this click; ESC disarms it.
           if (x >= 0 && y >= 0 && x < MAP && y < MAPH) {
@@ -1680,8 +1751,7 @@ class GameScene extends Phaser.Scene {
         state.hover = null;
         return;
       }
-      const x = Math.floor(pointer.worldX / TILE);
-      const y = Math.floor(pointer.worldY / TILE);
+      const { x, y } = tileAt(pointer.worldX, pointer.worldY);
       state.hover = x >= 0 && y >= 0 && x < MAP && y < MAPH ? { x, y } : null;
       redrawArrow();
     });
@@ -1829,8 +1899,12 @@ function drawFog(scene: Phaser.Scene, v: View): void {
     for (let y = 0; y < MAPH; y++) {
       const tier = fogTier(v, x, y);
       if (tier === 2) continue;
-      fog.fillStyle(0x000000, tier === 0 ? 1 : 0.45);
-      fog.fillRect(x * TILE, y * TILE, TILE, TILE);
+      const c = tileCentre(x, y);
+      fog.fillStyle(0x000000, tier === 0 ? 0.86 : 0.42);
+      fog.fillPoints(
+        tileDiamond(c.x, c.y, 1).map((p) => new Phaser.Math.Vector2(p.x, p.y)),
+        true,
+      );
     }
   }
 }
@@ -1840,8 +1914,10 @@ function centreOnTile(x: number, y: number): void {
   const scene = state.scene;
   if (!scene) return;
   const cam = scene.cameras.main;
-  cam.setBounds(0, 0, MAP * TILE, MAPH * TILE);
-  cam.centerOn(x * TILE + TILE / 2, y * TILE + TILE / 2);
+  const pad = ISO_W * 10;
+  cam.setBounds(-pad, -pad, worldW() + pad * 2, worldH() + pad * 2);
+  const c = tileCentre(x, y);
+  cam.centerOn(c.x, c.y);
 }
 
 // ---- minimap (M13-T3): 72px of fog-aware overview, click to centre ----
@@ -1884,10 +1960,10 @@ function drawMinimap(): void {
     ctx.strokeStyle = "#e8e0c8";
     ctx.lineWidth = 1;
     ctx.strokeRect(
-      (cam.scrollX / (MAP * TILE)) * el.width,
-      (cam.scrollY / (MAPH * TILE)) * el.height,
-      (cam.width / (MAP * TILE)) * el.width,
-      (cam.height / (MAPH * TILE)) * el.height,
+      (cam.scrollX / worldW()) * el.width,
+      (cam.scrollY / worldH()) * el.height,
+      (cam.width / worldW()) * el.width,
+      (cam.height / worldH()) * el.height,
     );
   }
 }
@@ -1905,49 +1981,61 @@ function drawMap(): void {
     scene.children.removeAll();
     state.dirtyMap = false;
     bg = scene.add.graphics().setDepth(0).setName("map:bg");
-    line = scene.add.graphics().setDepth(5).setName("map:line");
-    scene.add.graphics().setDepth(5).setName("map:arrow");
+    // M31-T1: the void is dark earth, not nothing — a diamond world inside a
+    // rectangular camera otherwise reads as a floating green island.
+    bg.fillStyle(0x12100c, 1);
+    bg.fillRect(-ISO_W * 6, -ISO_W * 6, worldW() + ISO_W * 12, worldH() + ISO_W * 12);
+    // M31-T1: sprites order by screen y (painter's algorithm in iso), so the
+    // overlays sit above every possible sprite depth.
+    line = scene.add.graphics().setDepth(1e6 + 1).setName("map:line");
+    scene.add.graphics().setDepth(1e6 + 2).setName("map:arrow");
     // Fog sits above the sprites and below the overlays: it dims remembered
     // ground and blacks out what this seat has never seen (M13-T3).
-    scene.add.graphics().setDepth(4).setName("map:fog");
+    scene.add.graphics().setDepth(1e6).setName("map:fog");
     // Terrain: '.' clear, '=' rough, 'r' road, 'x' blocked (row-major x-then-y, index x*MAP+y).
     const terrain = v.terrain ?? "";
     for (let x = 0; x < MAP; x++) {
       for (let y = 0; y < MAPH; y++) {
         const mark = terrain[x * MAP + y] ?? ".";
-        const road = mark === "r";
-        const key: SpriteKey =
+        const c = tileCentre(x, y);
+        // M31-T1: a painted-looking diamond, lit from the north-west. The two
+        // shades per terrain come from the tile's own hash, so the ground has
+        // texture without an atlas.
+        const shade = (x * 7 + y * 13) % 3;
+        const ground =
           mark === "x"
-            ? "terrain_blocked"
-            : terrainSprite(mark === "=" ? "terrain_rough" : "terrain_clear", x, y, scene);
-        const cx = x * TILE + TILE / 2;
-        const cy = y * TILE + TILE / 2;
-        if (scene.textures.exists(key)) {
-          const tile = scene.add
-            .image(cx, cy, key)
-            .setDisplaySize(TILE, TILE)
-            .setOrigin(0.5, 0.5)
-            .setName(`terr:${x},${y}`);
-          // M13-T2: roads have no art of their own yet — the dirt tint marks the path.
-          if (road) tile.setTint(0xd6a65a);
-        } else {
-          bg.fillStyle(
-            road ? 0x6b532b : mark === "x" ? 0x0c0c0c : mark === "=" ? 0x3f3323 : COL.grid,
-            1,
-          );
-          bg.fillRect(x * TILE + 1, y * TILE + 1, TILE - 2, TILE - 2);
-        }
-        const prop = mark === "." ? propFor(x, y) : null;
+            ? [0x0d0d0d, 0x101010, 0x0b0b0b]
+            : mark === "r"
+              ? [0x6d5c3c, 0x74633f, 0x665538]
+              : mark === "="
+                ? [0x4a3f28, 0x554930, 0x3f3521]
+                : [0x3b4531, 0x46503a, 0x303a29];
+        bg.fillStyle(ground[shade], 1);
+        bg.fillPoints(
+          tileDiamond(c.x, c.y).map((p) => new Phaser.Math.Vector2(p.x, p.y)),
+          true,
+        );
+        // A darker south-east lip gives every tile an edge without a stroke.
+        bg.lineStyle(1, 0x000000, 0.18);
+        bg.strokePoints(
+          tileDiamond(c.x, c.y).map((p) => new Phaser.Math.Vector2(p.x, p.y)),
+          true,
+        );
         const occupied =
           v.towns.some((t) => t.pos.x === x && t.pos.y === y) ||
           v.piles.some((p) => p.pos.x === x && p.pos.y === y) ||
           v.neutrals.some((n) => n.pos.x === x && n.pos.y === y);
-        if (prop && !occupied && scene.textures.exists(prop)) {
-          scene.add
-            .image(cx, cy - 6, prop)
-            .setDisplaySize(22, 22)
-            .setOrigin(0.5, 0.5)
-            .setName(`prop:${x},${y}`);
+        // M31-T1: painted dead trees on clear ground, never on an entity's tile.
+        if (mark === "." && !occupied && (x * 31 + y * 17) % 11 === 0) {
+          const n = 1 + ((x * 3 + y * 5) % 4);
+          if (scene.textures.exists(`art_tree_${n}`)) {
+            const img = scene.add
+              .image(c.x, c.y - 6, `art_tree_${n}`)
+              .setOrigin(0.5, 0.94)
+              .setDisplaySize(ISO_W * 0.78, ISO_W * 0.78)
+              .setName(`prop:${x},${y}`);
+            img.setDepth(c.y);
+          }
         }
       }
     }
@@ -2084,7 +2172,7 @@ function redrawArrow(): void {
   if (!state.hover || state.battle || v.winner !== null || v.current_player !== v.you) return;
   const hero = v.players.find((p) => p.id === v.you)?.hero;
   if (!hero || (state.hover.x === hero.pos.x && state.hover.y === hero.pos.y)) return;
-  const centreOf = (p: { x: number; y: number }) => ({ x: p.x * TILE + TILE / 2, y: p.y * TILE + TILE / 2 });
+  const centreOf = (p: { x: number; y: number }) => tileCentre(p.x, p.y);
   const path = hoverPath(v, state.hover);
   const pts = (path?.path ?? [hero.pos, state.hover]).map(centreOf);
   const color = path && path.cost <= hero.movement_points ? 0xffffff : 0xcc5544;
@@ -2111,7 +2199,7 @@ function redrawArrow(): void {
 }
 
 function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Graphics): void {
-  const centre = (x: number, y: number) => ({ x: x * TILE + TILE / 2, y: y * TILE + TILE / 2 });
+  const centre = (x: number, y: number) => tileCentre(x, y);
   const want = {
     pile: new Set<string>(),
     artifact: new Set<string>(),
@@ -2210,48 +2298,62 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
   }
   for (const t of v.towns) {
     const k = `town:${t.pos.x},${t.pos.y}`;
-    const tx = t.pos.x * TILE + 3;
-    const ty = t.pos.y * TILE + 3;
-    // The town tile mirrors the strongest built hall (village_hall is the
-    // seeded default, so an empty buildings list still has a sprite), tinted
-    // by owner; smaller built facilities show as corner badges.
-    const tier: SpriteKey = t.buildings.includes("capital")
+    const tc = tileCentre(t.pos.x, t.pos.y);
+    // M31-T1: a town is a PAINTED building standing on its diamond, not a 32 px
+    // icon. The tier picks the frame; the owner's colour is a faint tint.
+    const tier = t.buildings.includes("capital")
       ? "town_capital"
       : t.buildings.includes("town_hall")
       ? "town_town_hall"
       : "town_village_hall";
     want.town.add(`${k}:img`);
     want.town.add(`${k}:txt`);
-    // Owner change: recreate the sprite so it re-tints (tier-only changes still
-    // swap the texture in place inside ensureSprite).
-    const preMain = scene.children.getByName(`${k}:img`) as MapSprite | null;
-    if (preMain && preMain.getData("owner") !== t.owner) preMain.destroy();
-    ensureSprite(
-      scene,
-      `${k}:img`,
-      tx + TILE / 2 - 3,
-      ty + TILE / 2 - 3,
-      tier,
-      0x8a6a2b,
-      TILE - 4,
-      t.owner === 1 ? 0xffe2a8 : 0xaad8ff,
-    ).setData("owner", t.owner);
+    const owner = t.owner === 1 ? 0xffe2a8 : 0xaad8ff;
+    if (scene.textures.exists("art_town")) {
+      const frame = t.buildings.includes("capital")
+        ? 2
+        : t.buildings.includes("town_hall")
+        ? 1
+        : 0;
+      const key = `${k}:img`;
+      const pre = scene.children.getByName(key) as Phaser.GameObjects.Image | null;
+      const mark = `${frame}:${t.owner}`;
+      if (!pre || pre.getData("art") !== mark) {
+        pre?.destroy();
+        const shadow = scene.add.graphics().setDepth(tc.y - 1).setName(`${key}:shadow`);
+        shadow.fillStyle(0x000000, 0.35);
+        shadow.fillEllipse(tc.x, tc.y + 4, ISO_W * 0.9, ISO_H * 0.55);
+        scene.add
+          // Measured, not guessed: the painted building's visible base sits at
+          // 94 % of its 768 px cell, so that is the origin that plants it on the
+          // tile's south vertex.
+          .image(tc.x, tc.y + ISO_H * 0.55, "art_town", frame)
+          .setOrigin(0.5, 0.94)
+          .setDisplaySize(ISO_W * 1.7, ISO_W * 1.7)
+          .setTint(owner)
+          .setDepth(tc.y + 1)
+          .setData("art", mark)
+          .setName(key);
+      }
+    } else {
+      ensureSprite(scene, `${k}:img`, tc.x, tc.y - 8, tier, 0x8a6a2b, 46, owner);
+    }
     if (t.buildings.includes("barracks")) {
       want.town.add(`${k}:badge:barracks`);
-      ensureSprite(scene, `${k}:badge:barracks`, tx + TILE - 9, ty + TILE - 9, "town_barracks", 0x8a6a2b, 14);
+      ensureSprite(scene, `${k}:badge:barracks`, tc.x + 22, tc.y + 14, "town_barracks", 0x8a6a2b, 16);
     }
     if (t.buildings.includes("archery_range")) {
       want.town.add(`${k}:badge:archery_range`);
-      ensureSprite(scene, `${k}:badge:archery_range`, tx + TILE - 23, ty + TILE - 9, "town_archery_range", 0x8a6a2b, 14);
+      ensureSprite(scene, `${k}:badge:archery_range`, tc.x + 6, tc.y + 18, "town_archery_range", 0x8a6a2b, 16);
     }
     ensureText(
       scene,
       `${k}:txt`,
-      tx + 3,
-      ty + 1,
+      tc.x - 8,
+      tc.y + 6,
       `${t.garrison.reduce((n, s) => n + s.count, 0)}`,
       "#eee",
-      10,
+      11,
     );
   }
   for (const p of v.players) {
@@ -2317,10 +2419,12 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
   // Overlay rings live on the shared depth-5 graphics, cleared + redrawn.
   line.clear();
   for (const t of v.towns) {
-    const tx = t.pos.x * TILE + 3;
-    const ty = t.pos.y * TILE + 3;
+    const tc = tileCentre(t.pos.x, t.pos.y);
     line.lineStyle(2, v.current_player === t.owner ? 0xffffff : 0x333333, 1);
-    line.strokeRect(tx, ty, TILE - 6, TILE - 6);
+    line.strokePoints(
+      tileDiamond(tc.x, tc.y, 2).map((p) => new Phaser.Math.Vector2(p.x, p.y)),
+      true,
+    );
   }
   for (const p of v.players) {
     if (!p.hero) continue;
@@ -2676,7 +2780,7 @@ function camFrame(): void {
     cam.setScroll(state.camParked.x, state.camParked.y);
     state.camParked = null;
   }
-  cam.setBounds(0, 0, MAP * TILE, MAPH * TILE);
+  cam.setBounds(-ISO_W * 10, -ISO_W * 10, worldW() + ISO_W * 20, worldH() + ISO_W * 20);
   const hero = state.view?.players.find((p) => p.id === state.view?.you)?.hero;
   if (!state.camCentred && hero) {
     centreOnTile(hero.pos.x, hero.pos.y);

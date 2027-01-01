@@ -51,6 +51,22 @@ Screen-art pack zip SHA256s at fetch time: ui-pack-rpg-expansion
 ruined-city (`City Background.zip`)
 `36f2b64f636baf963909122d03cbe12d9013c09b1d5b8e35719295b1265a809e`.
 
+### M31-T1: painted isometric art (CC0)
+
+| Asset | License | Path in repo | SHA256 |
+|---|---|---|---|
+| OpenGameArt · Isometric Medieval Building Pack 03 (building_1, 128x64 shaded sheet) — CC0 mirror zuujis-cc0/opengameart-2d-art-20 (`buildings_1.png`, unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `buildings_1.png` | `85905b810af6601f2513567f51407c6022ecfd90eda7eec5b68d23d50b4b719d` |
+| OpenGameArt · Isometric Medieval Building Pack 03 (building_3 sheet) (`buildings_3.png`, unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `buildings_3.png` | `b46399a284c5920947c3db4f8347ae9adbeaefff3d939ebc1a95774e7cfba4f2` |
+| OpenGameArt · Medieval Props 128x64 shaded sheet (`props.png`, unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `props.png` | `57d236a3301d4819d932f2897adc6b6ace4125ae870f0a75dcbc37189956b4da` |
+| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_1.png`, unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_1.png` | `00b60b7a025931b3c023819149756895ec87314f87778b7e2ef69f908d4684f2` |
+| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_2.png`, unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_2.png` | `56dde242a4b71d70a78df3b2141fd78ab20746bf5fd035e2b747ab7e1ffc70d7` |
+| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_3.png`, unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_3.png` | `9478f3d1d24ebd550429cd78469a907f4c390992870bd22bb690c3993333667b` |
+| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_4.png`, unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_4.png` | `ad1d0f6881e9b4a9e5e6528096c214ff11708dcbcbb638dbc595f1a36d6e43b9` |
+
+Fetched from the `zuujis-cc0/opengameart-2d-art-20` CC0 mirror of
+OpenGameArt (its `LICENSE` file is CC0 1.0). Unmodified: the sheets are sliced
+at load time by Phaser (`addSpriteSheet`), never re-encoded.
+
 No commercial-game assets (including Heroes of Might and Magic III) are used
 anywhere in this repository or its history, per the asset policy in
 `docs/ASSETS.md`. `cargo fmt`-equivalent: none of these files are modified
