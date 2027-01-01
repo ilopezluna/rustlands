@@ -857,6 +857,8 @@ pub struct Hero {
     pub skills: Vec<Skill>,
     /// M18-T1: what the hero picked up on the road, capped at `MAX_ARTIFACTS`.
     pub artifacts: Vec<ArtifactKind>,
+    /// M30-T3: the war machines this hero carries (one of each at most).
+    pub machines: Vec<MachineKind>,
     /// M19-T1: the hero's book — the spells it may cast. Seeded with the M12
     /// starter kit; the mage guild teaches the rest (M19-T3).
     pub spells: Vec<SpellKind>,
@@ -1004,6 +1006,7 @@ impl Hero {
             knowledge: 1,
             skills: vec![],
             artifacts: vec![],
+            machines: vec![],
             // M19-T1: the M12 starter kit, so a fresh hero can still cast both.
             spells: vec![SpellKind::StaticBurst, SpellKind::Overcharge],
             pending: vec![],
@@ -1309,6 +1312,10 @@ pub enum Intent {
         pos: Pos,
         count: u16,
     },
+    /// M30-T3: the blacksmith sells a machine to the hero standing in town.
+    BuyMachine {
+        kind: String,
+    },
     /// M27-T2: two heroes on one tile trade a stack.
     HandOff {
         from: String,
@@ -1450,6 +1457,11 @@ pub enum Event {
     /// M28-T1: the clock ran out and the score decided it.
     OutOfTime {
         winner: u8,
+    },
+    /// M30-T3: a machine joined the hero's kit.
+    MachineBought {
+        player: u8,
+        kind: String,
     },
     /// M27-T2: a stack changed hero hands.
     HandedOff {
@@ -1886,6 +1898,7 @@ fn hero_view(h: &Hero, owner: bool) -> HeroView {
         skills: if owner { h.skills.clone() } else { vec![] },
         artifacts: if owner { h.artifacts.clone() } else { vec![] },
         spells: if owner { h.spells.clone() } else { vec![] },
+        machines: h.machines.iter().map(|m| m.name().to_string()).collect(),
         pending: if owner {
             h.pending
                 .iter()
@@ -1937,6 +1950,9 @@ pub struct HeroView {
     pub pos: Pos,
     pub movement_points: u16,
     pub army: Vec<HeroStackView>,
+    /// M30-T3: the war machines this hero carries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machines: Vec<String>,
     /// Battle-won experience (1 per 10 loser pool) and the current level.
     pub level: u16,
     pub xp: u64,
@@ -2555,6 +2571,7 @@ impl Match {
             Intent::ChooseArena { pick } => self.apply_choose_arena(pick),
             Intent::RecruitAt { pos, count } => self.apply_recruit_at(pos, count),
             Intent::Trade { give, take, amount } => self.apply_trade(give, take, amount),
+            Intent::BuyMachine { kind } => self.apply_buy_machine(&kind),
             Intent::HandOff {
                 from,
                 to,
@@ -2588,6 +2605,48 @@ impl Match {
         }
         self.pending_chest = None;
         Ok(events)
+    }
+
+    /// M30-T3: the blacksmith sells machines to the hero standing in town.
+    fn apply_buy_machine(&mut self, kind: &str) -> Result<Vec<Event>, Reject> {
+        let player_id = self.current_player();
+        let Some(machine) = ALL_MACHINES.iter().find(|m| m.name() == kind) else {
+            return Err(Reject::UnknownUnit);
+        };
+        let town = self
+            .towns
+            .iter()
+            .find(|t| t.owner == player_id)
+            .ok_or(Reject::NoTown)?;
+        if !town.buildings.contains(&"blacksmith") {
+            return Err(Reject::NotUnlocked);
+        }
+        let town_pos = town.pos;
+        let hero = self
+            .players
+            .iter()
+            .find(|p| p.id == player_id)
+            .and_then(|p| p.first_hero())
+            .ok_or(Reject::UnknownHero)?;
+        if hero.pos != town_pos {
+            return Err(Reject::NotInTown);
+        }
+        if hero.machines.contains(machine) {
+            return Err(Reject::AlreadyBuilt);
+        }
+        let cost = [(Resource::Scrap, machine.price())];
+        let player = self.players.iter_mut().find(|p| p.id == player_id).unwrap();
+        if !Self::afford(player, &cost) {
+            return Err(Reject::NotEnoughResources);
+        }
+        Self::pay(player, &cost);
+        if let Some(h) = player.first_hero_mut() {
+            h.machines.push(*machine);
+        }
+        Ok(vec![Event::MachineBought {
+            player: player_id,
+            kind: machine.name().to_string(),
+        }])
     }
 
     /// M27-T2: hero-to-hero hand-off. Both heroes belong to the acting seat and
@@ -3750,6 +3809,8 @@ impl Match {
             )),
             // M19-T3: the mage guild chain — its level caps what a visiting hero
             // can learn, so the three tiers are three ceilings.
+            // M30-T3: the blacksmith sells the machines.
+            "blacksmith" => Some((vec![(Resource::Scrap, 800), (Resource::Cells, 400)], None)),
             // M29-T1: rungs four and five, one pair per faction.
             "foundry" => Some((
                 vec![
@@ -3883,6 +3944,7 @@ impl Match {
             "pit" => "pit",
             "arsenal" => "arsenal",
             "spire" => "spire",
+            "blacksmith" => "blacksmith",
             "mage_guild" => "mage_guild",
             "mage_guild_2" => "mage_guild_2",
             "mage_guild_3" => "mage_guild_3",

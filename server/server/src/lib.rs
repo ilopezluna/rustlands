@@ -854,6 +854,20 @@ fn build_battle(
             .set_hero_stats(1, atk, def, power)
             .expect("side 1 is a valid battle side");
     }
+    // M30: the machines ride into the battle with the hero that carries them.
+    let machines_of = |pid: u8| -> Vec<rustlands_core::game::MachineKind> {
+        lm.game
+            .players
+            .iter()
+            .find(|p| p.id == pid)
+            .and_then(|p| p.first_hero())
+            .map(|h| h.machines.clone())
+            .unwrap_or_default()
+    };
+    state.battle.set_machines(0, machines_of(attacker_player));
+    if let Some(d) = state.defender_player {
+        state.battle.set_machines(1, machines_of(d));
+    }
     // M22-T1: the bag's morale rides the battle's own channel.
     let attacker_morale = morale_of(attacker_player);
     if attacker_morale != 0 {
