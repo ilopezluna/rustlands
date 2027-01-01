@@ -6,12 +6,13 @@ Feature: The bot recruits a mix (M23-T2)
     Given a 36x36 square-tile map
     And it is player 2's turn
 
-  Scenario: A bot holding riflemen buys the next rung
+  # M24-T1: player 2 is the Swarm seat, so its second rung is the scavenger.
+  Scenario: A bot holding raiders buys the next rung
     Given player 2 has 2000 scrap and 2000 cells and 2000 components
-    And player 2 has built the barracks
-    And player 2 has built the archery_range
+    And player 2's town already has the buildings "village_hall, barracks, kennel"
+    And the town of player 2 has 5 scavengers available
     When the bot plays player 2's turn
-    Then player 2's town garrison holds an archers stack
+    Then player 2's town garrison holds a scavengers stack
 
   Scenario: The bot does not pile onto its biggest stack
     Given player 2 has 2000 scrap and 2000 cells and 2000 components

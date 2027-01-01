@@ -74,6 +74,9 @@ type View = {
   towns: {
     owner: number;
     pos: Pos;
+    // M24-T1: the town's line, and the kinds it can sell right now.
+    faction?: string;
+    recruitable?: string[];
     buildings: string[];
     garrison: { kind: string; count: number }[];
     queued?: string | null;
@@ -756,14 +759,6 @@ const UNIT_TIERS: Record<string, [number, number, number]> = {
   wolves: [3, 7, 120],
   ghouls: [3, 7, 120],
 };
-const UNIT_DWELLING: Record<string, TownBuilding> = {
-  riflemen: "barracks",
-  raiders: "barracks",
-  archers: "archery_range",
-  scavengers: "kennel",
-  wolves: "den",
-  ghouls: "crypt",
-};
 
 class TownScene extends Phaser.Scene {
   constructor() {
@@ -905,7 +900,9 @@ function twRender(town: Phaser.Scene): void {
   // transfer bar.
   const gpct = tw.buildings.includes("castle") ? 200 : tw.buildings.includes("citadel") ? 150 : 100;
   const grown = (base: number): number => Math.floor((base * gpct) / 100);
-  const sellable = Object.keys(UNIT_TIERS).filter((k) => tw.buildings.includes(UNIT_DWELLING[k]));
+  // M24-T1: the CORE decides what this town sells (its faction's kinds whose
+  // dwelling stands); the client no longer filters the ladder itself.
+  const sellable = (tw.recruitable ?? []).filter((k) => k in UNIT_TIERS);
   const perPage = 3;
   const pages = Math.max(1, Math.ceil(sellable.length / perPage));
   const page = Math.min(Math.max(state.recrPage, 0), pages - 1);
