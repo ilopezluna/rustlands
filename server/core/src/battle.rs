@@ -882,6 +882,21 @@ impl Battle {
             self.stacks[d_idx].evaded = true;
             d_hit = 0;
         }
+        // M29-T3: a castellan's aegis halves the first blow it takes each round.
+        if d_hit > 0
+            && self.stacks[d_idx].ability == Some(crate::game::Ability::Aegis)
+            && !self.stacks[d_idx].evaded
+        {
+            self.stacks[d_idx].evaded = true;
+            d_hit = (d_hit / 2).max(1);
+        }
+        // M29-T3: a berserker below half its pool swings half again as hard.
+        if d_hit > 0
+            && self.stacks[actor_idx].ability == Some(crate::game::Ability::Frenzy)
+            && self.stacks[actor_idx].pool * 2 < self.stacks[actor_idx].initial_pool
+        {
+            d_hit = d_hit * 3 / 2;
+        }
         // M22-T3: dire wolves bite twice.
         if d_hit > 0 && self.stacks[actor_idx].ability == Some(crate::game::Ability::DoubleStrike) {
             d_hit *= 2;
@@ -931,9 +946,17 @@ impl Battle {
     /// A stack's defense including its side's hero bonus, its spell mark and the
     /// defend mark.
     fn defense_used(&self, stack: &BattleStack) -> i32 {
+        // M29-T3: a praetorian standing its ground is two harder to hit.
+        let steadfast = if stack.ability == Some(crate::game::Ability::Steadfast) && stack.defending
+        {
+            2
+        } else {
+            0
+        };
         i32::from(stack.unit.defense)
             + self.hero_stats[stack.side as usize].1
             + stack.def_bonus
+            + steadfast
             + if stack.defending { 3 } else { 0 }
     }
 
@@ -1073,6 +1096,12 @@ impl Battle {
                 for s in &mut self.stacks {
                     s.retaliations = 0;
                     s.evaded = false; // M22-T3: a stalker slips one blow per round
+                                      // M29-T3: brood queens regrow a tenth of their stack a round.
+                    if s.ability == Some(crate::game::Ability::Spawn) && s.count > 0 {
+                        let cap = s.initial_pool;
+                        s.pool = (s.pool + cap / 10).min(cap);
+                        s.count = s.pool.div_ceil(s.unit.hp as u64) as u16;
+                    }
                 }
                 self.casts = [false, false]; // M12: a new round re-arms the heroes
                 self.towers_fire(); // M22-T2: the walls answer once a round
@@ -1305,6 +1334,10 @@ pub fn unit_kind(name: &str) -> Unit {
         "wardens" => crate::game::WARDEN,
         "brutes" => crate::game::BRUTE,
         "hive lords" => crate::game::HIVE_LORD,
+        "praetorians" => crate::game::PRAETORIAN,
+        "castellans" => crate::game::CASTELLAN,
+        "berserkers" => crate::game::BERSERKER,
+        "brood queens" => crate::game::BROOD_QUEEN,
         _ => crate::game::RIFLEMAN,
     }
 }

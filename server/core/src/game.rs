@@ -237,6 +237,44 @@ pub const HIVE_LORD: Unit = Unit {
     kind: "hive lords",
 };
 
+// M29-T3: the forge halves of rungs four and five.
+pub const PRAETORIAN: Unit = Unit {
+    hp: 26,
+    attack: 6,
+    defense: 8,
+    damage: 5,
+    speed: 4,
+    ranged: false,
+    kind: "praetorians",
+};
+pub const CASTELLAN: Unit = Unit {
+    hp: 36,
+    attack: 7,
+    defense: 9,
+    damage: 8,
+    speed: 4,
+    ranged: false,
+    kind: "castellans",
+};
+pub const BERSERKER: Unit = Unit {
+    hp: 30,
+    attack: 7,
+    defense: 5,
+    damage: 6,
+    speed: 4,
+    ranged: false,
+    kind: "berserkers",
+};
+pub const BROOD_QUEEN: Unit = Unit {
+    hp: 40,
+    attack: 8,
+    defense: 6,
+    damage: 8,
+    speed: 3,
+    ranged: false,
+    kind: "brood queens",
+};
+
 /// M22-T3: what an upgraded creature DOES. The base six stay plain — that is
 /// what the forge buys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,6 +291,14 @@ pub enum Ability {
     DoubleStrike,
     /// revenants: heals half of what it deals, up to its deployment pool.
     Drain,
+    /// M29-T3 praetorians: +2 defense while it stands its ground.
+    Steadfast,
+    /// M29-T3 castellans: the first blow each round is halved.
+    Aegis,
+    /// M29-T3 berserkers: +50 % damage once it is below half its pool.
+    Frenzy,
+    /// M29-T3 brood queens: regrows a tenth of its stack at every round.
+    Spawn,
 }
 
 /// M22-T3: the ONE ability table, and the short name the view and the log share.
@@ -264,6 +310,10 @@ pub fn unit_ability(kind: &str) -> Option<Ability> {
         "stalkers" => Ability::Evade,
         "dire wolves" => Ability::DoubleStrike,
         "revenants" => Ability::Drain,
+        "praetorians" => Ability::Steadfast,
+        "castellans" => Ability::Aegis,
+        "berserkers" => Ability::Frenzy,
+        "brood queens" => Ability::Spawn,
         _ => return None,
     })
 }
@@ -277,6 +327,10 @@ pub fn ability_name(ability: Ability) -> &'static str {
         Ability::Evade => "evade",
         Ability::DoubleStrike => "double strike",
         Ability::Drain => "drain",
+        Ability::Steadfast => "steadfast",
+        Ability::Aegis => "aegis",
+        Ability::Frenzy => "frenzy",
+        Ability::Spawn => "spawn",
     }
 }
 
@@ -290,6 +344,10 @@ pub fn unit_upgrade(kind: &str) -> Option<Unit> {
         "scavengers" => STALKER,
         "wolves" => DIRE_WOLF,
         "ghouls" => REVENANT,
+        "sentinels" => PRAETORIAN,
+        "wardens" => CASTELLAN,
+        "brutes" => BERSERKER,
+        "hive lords" => BROOD_QUEEN,
         _ => return None,
     })
 }
@@ -301,6 +359,8 @@ pub fn upgrade_price(kind: &str) -> Option<u16> {
         "riflemen" | "raiders" => 40,
         "archers" | "scavengers" => 70,
         "wolves" | "ghouls" => 120,
+        "sentinels" | "brutes" => 200,
+        "wardens" | "hive lords" => 400,
         _ => return None,
     })
 }
@@ -1065,9 +1125,9 @@ impl Faction {
 pub fn faction_of_kind(kind: &str) -> Option<Faction> {
     Some(match kind {
         "riflemen" | "veterans" | "archers" | "marksmen" | "wolves" | "dire wolves"
-        | "sentinels" | "wardens" => Faction::Settlers,
+        | "sentinels" | "praetorians" | "wardens" | "castellans" => Faction::Settlers,
         "raiders" | "marauders" | "scavengers" | "stalkers" | "ghouls" | "revenants" | "brutes"
-        | "hive lords" => Faction::Swarm,
+        | "berserkers" | "hive lords" | "brood queens" => Faction::Swarm,
         _ => return None,
     })
 }

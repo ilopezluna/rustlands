@@ -416,6 +416,12 @@ async fn faction_line(_w: &mut GameWorld, faction: String, line: String) {
     assert_eq!(got.join(", "), line, "the faction's line");
 }
 
+#[then(regex = r"^upgrading ([a-z ]+) costs (\d+) each$")]
+async fn upgrade_costs(_w: &mut GameWorld, kind: String, price: u16) {
+    let got = rustlands_core::game::upgrade_price(&kind).expect("an upgrade price");
+    assert_eq!(got, price, "{kind}'s upgrade price");
+}
+
 #[then(regex = r"^([a-z ]+) cost (\d+) cells$")]
 async fn kind_costs(_w: &mut GameWorld, kind: String, price: u16) {
     let tier = rustlands_core::game::unit_tier(&kind).expect("a kind of the catalog");
