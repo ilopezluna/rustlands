@@ -51,6 +51,20 @@ Screen-art pack zip SHA256s at fetch time: ui-pack-rpg-expansion
 ruined-city (`City Background.zip`)
 `36f2b64f636baf963909122d03cbe12d9013c09b1d5b8e35719295b1265a809e`.
 
+### M31-T1: painted isometric art (CC0)
+
+| Asset | License | Path in repo | SHA256 |
+|---|---|---|---|
+| OpenGameArt · Isometric Medieval Building Pack 03, row 1, three frames cropped and downscaled 768→384 px (`town.png`, CC0 mirror `zuujis-cc0/opengameart-2d-art-20`) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `town.png` | `1477ca7ce2277d0673a229c1f32df5ae42580f1b03f8c3df6b708aa44242bd93` |
+| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_1.png`, downscaled 1024→256 px) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_1.png` | `5cda54452ff3f8749b2a945bff2c3141ec3d98dfba1a8f0746d507762e2edcaf` |
+| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_2.png`, downscaled 1024→256 px) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_2.png` | `cc6dd5908e0443bf76ae4331f48fd277c9ace72e9048ad34002302f9d23e4335` |
+| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_3.png`, downscaled 1024→256 px) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_3.png` | `2b75c33155d3c41584b0d85cbd9823c1c14a446dfae31a989bf27ecd89712ff4` |
+| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_4.png`, downscaled 1024→256 px) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_4.png` | `85307a76e42c7b6fb4ffbb1bd6c9b281c000e3c7a8edb3a50727eb6e23f9d6f0` |
+
+Fetched from the `zuujis-cc0/opengameart-2d-art-20` CC0 mirror of OpenGameArt
+(its `LICENSE` file is CC0 1.0). Cropped and downscaled with `sips`; the sheet
+is sliced at load time by Phaser and never re-encoded further.
+
 No commercial-game assets (including Heroes of Might and Magic III) are used
 anywhere in this repository or its history, per the asset policy in
 `docs/ASSETS.md`. `cargo fmt`-equivalent: none of these files are modified
