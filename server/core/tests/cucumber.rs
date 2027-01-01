@@ -393,6 +393,66 @@ async fn scrap_exactly(w: &mut GameWorld, player: u8, scrap: u16) {
     assert_eq!(p.scrap, scrap, "the bot traded without a market");
 }
 
+// The same text as a Given, because cucumber-rs validates the keyword order.
+#[given(regex = r"^the defender holds a (fort|citadel|castle)$")]
+async fn defender_holds_given(w: &mut GameWorld, level: String) {
+    defender_holds(w, level).await;
+}
+
+#[given("a round ends")]
+async fn round_ends_given(w: &mut GameWorld) {
+    round_ends(w).await;
+}
+
+// --- M30: the machines ---
+
+#[when(regex = r"^the attacker carries a (ballista|catapult)$")]
+async fn attacker_machine(w: &mut GameWorld, kind: String) {
+    let k = if kind == "ballista" {
+        rustlands_core::game::MachineKind::Ballista
+    } else {
+        rustlands_core::game::MachineKind::Catapult
+    };
+    w.battle
+        .as_mut()
+        .expect("a battle")
+        .set_machines(0, vec![k]);
+}
+
+#[when("a round ends")]
+async fn round_ends(w: &mut GameWorld) {
+    let b = w.battle.as_mut().expect("a battle");
+    // One full cycle of the queue rolls the round, which is where the machines
+    // fire; drive the real path rather than calling the private hook.
+    let n = b.queue.len().max(1);
+    for _ in 0..n {
+        b.advance();
+    }
+}
+
+#[then(regex = r"^the raiders have taken ballista damage$")]
+async fn ballista_hit(w: &mut GameWorld) {
+    let b = w.battle.as_ref().expect("a battle");
+    let s = b.stacks.iter().find(|s| s.unit.kind == "raiders").unwrap();
+    assert!(s.pool < s.initial_pool, "the ballista did not fire");
+}
+
+#[then(regex = r"^the raiders took no ballista damage$")]
+async fn ballista_missed(w: &mut GameWorld) {
+    let b = w.battle.as_ref().expect("a battle");
+    let s = b.stacks.iter().find(|s| s.unit.kind == "raiders").unwrap();
+    assert_eq!(s.pool, s.initial_pool, "something fired without a machine");
+}
+
+#[then("a wall segment is down")]
+async fn wall_breached(w: &mut GameWorld) {
+    let b = w.battle.as_ref().expect("a battle");
+    assert!(
+        b.walls.iter().any(|w| w.hp == 0),
+        "the catapult broke nothing"
+    );
+}
+
 // --- M29-T1: the deeper ladder ---
 
 #[then(regex = r#"^the (settlers|swarm) line is "([a-z ,]+)"$"#)]

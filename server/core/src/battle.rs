@@ -297,6 +297,9 @@ pub struct Battle {
     pub last_frozen: Option<usize>,
     /// M22-T2: the town's walls, when this is a siege. Empty in a field battle.
     pub walls: Vec<Wall>,
+    /// M30-T1: each side's carried machines — they fire every round and are not
+    /// stacks: nothing can target or block them.
+    pub machines: [Vec<crate::game::MachineKind>; 2],
     /// M22-T2: how many towers fire each round, and how hard.
     pub towers: u8,
     pub siege_level: u8,
@@ -365,8 +368,50 @@ impl Battle {
             last_extra: None,
             last_frozen: None,
             walls: vec![],
+            machines: [vec![], vec![]],
             towers: 0,
             siege_level: 0,
+        }
+    }
+
+    /// M30-T1: what a side carries into this battle.
+    pub fn set_machines(&mut self, side: u8, kinds: Vec<crate::game::MachineKind>) {
+        if side <= 1 {
+            self.machines[side as usize] = kinds;
+        }
+    }
+
+    /// M30-T1/T2: the machines fire once per round, before the stacks act. The
+    /// ballista hits the enemy's biggest stack; the catapult only answers a wall.
+    pub fn machines_fire(&mut self, hero_attack: [i32; 2]) {
+        // The catapult first: a breach changes what the ballista can hit.
+        if self.machines[0].contains(&crate::game::MachineKind::Catapult) && self.siege_level > 0 {
+            let dmg = 50 * u16::from(self.siege_level);
+            if let Some(seg) = self.walls.iter_mut().find(|w| w.hp > 0) {
+                seg.hp = seg.hp.saturating_sub(dmg);
+            }
+        }
+        if self.machines[0].contains(&crate::game::MachineKind::Ballista) {
+            let power = 40 + 10 * u64::from(hero_attack[0].max(0) as u32);
+            if let Some(i) = (0..self.stacks.len())
+                .filter(|&i| self.stacks[i].side == 1 && self.stacks[i].count > 0)
+                .max_by_key(|&i| (self.stacks[i].pool, std::cmp::Reverse(i)))
+            {
+                let s = &mut self.stacks[i];
+                s.pool -= s.pool.min(power);
+                s.count = s.pool.div_ceil(s.unit.hp as u64) as u16;
+            }
+        }
+        if self.machines[1].contains(&crate::game::MachineKind::Ballista) {
+            let power = 40 + 10 * u64::from(hero_attack[1].max(0) as u32);
+            if let Some(i) = (0..self.stacks.len())
+                .filter(|&i| self.stacks[i].side == 0 && self.stacks[i].count > 0)
+                .max_by_key(|&i| (self.stacks[i].pool, std::cmp::Reverse(i)))
+            {
+                let s = &mut self.stacks[i];
+                s.pool -= s.pool.min(power);
+                s.count = s.pool.div_ceil(s.unit.hp as u64) as u16;
+            }
         }
     }
 
@@ -1104,6 +1149,9 @@ impl Battle {
                     }
                 }
                 self.casts = [false, false]; // M12: a new round re-arms the heroes
+                                             // M30: the machines answer once a round, before the stacks.
+                let hero_attack = [self.hero_stats[0].0, self.hero_stats[1].0];
+                self.machines_fire(hero_attack);
                 self.towers_fire(); // M22-T2: the walls answer once a round
                 self.rebuild_queue();
                 if self.queue.is_empty() {
