@@ -84,6 +84,8 @@ type View = {
   }[];
   // M21-T1: the forge's menu (owner-only, empty without one).
   upgrades?: { from: string; to: string; price: number; ability?: string }[];
+  // M25-T2: the wilds' recruiting grounds.
+  dwellings?: { pos: Pos; kind: string; stock: number; owner?: number }[];
   // M25-T1: the map's teachers — a stone pays once, an arena asks once.
   stones?: Pos[];
   arenas?: Pos[];
@@ -418,6 +420,23 @@ function adventureHudRender(): void {
       host.append(el);
     }
     host.dataset.book = want;
+  }
+  // M25-T2: a dwelling this seat holds under its hero's feet offers a recruit.
+  const mine = v?.players.find((p) => p.id === v?.you)?.hero;
+  const dwell = (v?.dwellings ?? []).find(
+    (d) => d.owner === v?.you && mine && d.pos.x === mine.pos.x && d.pos.y === mine.pos.y,
+  );
+  const dock = document.getElementById("dwellBtn") as HTMLButtonElement | null;
+  if (dock) {
+    if (dwell && (dwell.stock ?? 0) > 0) {
+      dock.style.display = "";
+      dock.textContent = `recruit 1 ${dwell.kind} (${dwell.stock})`;
+      dock.onclick = () =>
+        send({ type: "recruitat", pos: dwell.pos, count: 1 });
+    } else {
+      dock.style.display = "none";
+      dock.onclick = null;
+    }
   }
   const idle = !v || v.winner !== null || v.current_player !== v.you || state.battle !== null;
   for (const el of Array.from(host.querySelectorAll("button")) as HTMLButtonElement[]) {
@@ -1923,6 +1942,7 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
     artifact: new Set<string>(),
     mine: new Set<string>(),
     stone: new Set<string>(),
+    dwell: new Set<string>(),
     guard: new Set<string>(),
     neu: new Set<string>(),
     town: new Set<string>(),
@@ -1958,6 +1978,24 @@ function reconcileMap(scene: Phaser.Scene, v: View, line: Phaser.GameObjects.Gra
     const tint = mine.owner === null ? 0x8a8a8a : mine.owner === 1 ? 0xf5b942 : 0x6ec7f5;
     ensureSprite(scene, `${k}:img`, c.x, c.y, pileSprite(mine.resource), tint, 22);
     ensureText(scene, `${k}:txt`, c.x + 11, c.y - 6, `${mine.amount}`, "#c9c9c9", 8);
+  }
+  for (const d of v.dwellings ?? []) {
+    // M25-T2: its own prefix; a taken dwelling shows its owner's tint and stock.
+    const k = `dwell:${d.pos.x},${d.pos.y}`;
+    want.dwell.add(`${k}:img`);
+    want.dwell.add(`${k}:txt`);
+    const c = centre(d.pos.x, d.pos.y);
+    const tint = d.owner === undefined ? 0x8a8a8a : d.owner === 1 ? 0xf5b942 : 0x6ec7f5;
+    ensureSprite(scene, `${k}:img`, c.x, c.y, neutralSprite(d.kind), tint, 24);
+    ensureText(
+      scene,
+      `${k}:txt`,
+      c.x + 11,
+      c.y - 6,
+      d.owner === undefined ? "⚔" : `${d.stock}`,
+      d.owner === undefined ? "#f87171" : "#c9c9c9",
+      8,
+    );
   }
   for (const stone of v.stones ?? []) {
     // M25-T1: its own prefix — a stone the seat has drunk from is not shipped.

@@ -727,7 +727,7 @@ pub fn spell_by_name(name: &str) -> Option<SpellKind> {
 }
 
 /// One kind+count entry of a hero's army (one stack per kind, duplicates merge).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HeroStack {
     pub unit: Unit,
     pub count: u16,
@@ -1190,6 +1190,11 @@ pub enum Intent {
     ChooseArena {
         pick: u8,
     },
+    /// M25-T2: buy creatures at a flagged dwelling the hero stands on.
+    RecruitAt {
+        pos: Pos,
+        count: u16,
+    },
     /// M19-T4: cast a spell on the ADVENTURE map.
     CastAdventure {
         spell: String,
@@ -1310,6 +1315,18 @@ pub enum Event {
         xp: u64,
     },
     /// M20-T2: the pick was taken — 0 scrap, 1 experience.
+    /// M25-T2: the guards fell and the dwelling changed hands.
+    DwellingTaken {
+        player: u8,
+        pos: Pos,
+        kind: String,
+    },
+    DwellingRecruited {
+        player: u8,
+        pos: Pos,
+        kind: String,
+        count: u16,
+    },
     /// M25-T1: the stone paid its thousand points.
     StoneLearned {
         player: u8,
@@ -1352,6 +1369,8 @@ pub enum EncounterKind {
     EnemyTown,
     /// M20-T3: an unbreached guard post holding the pass.
     GuardPost,
+    /// M25-T2: a neutral dwelling still holding its guards.
+    Dwelling,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1394,6 +1413,10 @@ pub enum Reject {
     NoPendingChest,
     /// M25-T1: no arena is asking this seat anything.
     NoPendingArena,
+    /// M25-T2: this dwelling is not yours (yet).
+    NotFlagged,
+    /// M25-T2: the hero is not standing on the dwelling.
+    NotAtDwelling,
     GameOver,
 }
 
@@ -1468,6 +1491,8 @@ pub struct Match {
     pub chests: Vec<Chest>,
     pub pending_chest: Option<PendingChest>,
     /// M25-T1: the map's teachers.
+    /// M25-T2: the map's recruiting grounds.
+    pub dwellings: Vec<Dwelling>,
     pub stones: Vec<LearningStone>,
     pub arenas: Vec<Arena>,
     pub pending_arena: Option<PendingArena>,
@@ -1531,6 +1556,9 @@ pub struct MatchView {
     /// price per creature. Empty without a forge, so the client shows no button.
     #[serde(default)]
     pub upgrades: Vec<UpgradeView>,
+    /// M25-T2: the dwellings this seat has seen.
+    #[serde(default)]
+    pub dwellings: Vec<DwellingView>,
     /// M25-T1: the map's teachers, and the arena's unanswered question.
     #[serde(default)]
     pub stones: Vec<Pos>,
@@ -1699,6 +1727,27 @@ pub struct GuardPost {
     pub breached: bool,
 }
 
+/// M25-T2: a neutral dwelling on the map — beat its guards, flag it, and from
+/// then on it feeds your army a week at a time without a town.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dwelling {
+    pub pos: Pos,
+    pub kind: &'static str,
+    pub guards: Vec<HeroStack>,
+    pub flagged: Option<u8>,
+    pub stock: u16,
+}
+
+/// M25-T2: one dwelling as this seat sees it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DwellingView {
+    pub pos: Pos,
+    pub kind: String,
+    pub stock: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<u8>,
+}
+
 /// M25-T1: a learning stone — pays once per seat, and never again.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LearningStone {
@@ -1801,6 +1850,7 @@ impl MatchView {
             artifacts: vec![],
             towns: vec![],
             mines: vec![],
+            dwellings: vec![],
             stones: vec![],
             arenas: vec![],
             arena_offer: None,
@@ -1856,6 +1906,7 @@ impl Match {
             mines: vec![],
             chests: vec![],
             pending_chest: None,
+            dwellings: vec![],
             stones: vec![],
             arenas: vec![],
             pending_arena: None,
@@ -1984,7 +2035,10 @@ impl Match {
 
     /// Whether standing on `pos` opens a battle (a neutral or an enemy hero).
     fn hosts_encounter(&self, pos: Pos) -> bool {
-        self.guard_posts.iter().any(|p| p.pos == pos && !p.breached)
+        self.dwellings
+            .iter()
+            .any(|d| d.pos == pos && !d.guards.is_empty())
+            || self.guard_posts.iter().any(|p| p.pos == pos && !p.breached)
             || self.neutrals.iter().any(|n| n.pos == pos)
             || self
                 .players
@@ -2044,6 +2098,20 @@ impl Match {
 
     /// M20-T2: a chest — it stops the walk and asks scrap-or-experience.
     /// M25-T1: the two teachers.
+    /// M25-T2: a neutral dwelling and the stack that holds it.
+    pub fn place_dwelling(&mut self, pos: Pos, kind: &'static str, guards: Vec<(u16, Unit)>) {
+        self.dwellings.push(Dwelling {
+            pos,
+            kind,
+            guards: guards
+                .into_iter()
+                .map(|(count, unit)| HeroStack { unit, count })
+                .collect(),
+            flagged: None,
+            stock: 0,
+        });
+    }
+
     pub fn place_stone(&mut self, pos: Pos) {
         self.stones.push(LearningStone { pos, used: vec![] });
     }
@@ -2098,6 +2166,9 @@ impl Match {
         // M21-T3: the far half of the map carries the upgraded kinds, so the
         // wilds grow with the player. OFF the frozen bot route and its greedy
         // order (nearest target is still (10,13)).
+        // M25-T2: one dwelling per faction, guarded, off the frozen bot route.
+        self.place_dwelling(Pos { x: 8, y: 17 }, "riflemen", vec![(3, RAIDER)]);
+        self.place_dwelling(Pos { x: 18, y: 12 }, "wolves", vec![(2, SCAVENGER)]);
         self.place_neutral(DIRE_WOLF, 2, Pos { x: 12, y: 16 });
         self.place_neutral(REVENANT, 1, Pos { x: 16, y: 8 });
         self.place_neutral(WOLF, 4, Pos { x: 10, y: 13 });
@@ -2196,6 +2267,7 @@ impl Match {
             Intent::ChooseLevelUp { pick } => self.apply_levelup(pick),
             Intent::ChooseChest { pick } => self.apply_choose_chest(pick),
             Intent::ChooseArena { pick } => self.apply_choose_arena(pick),
+            Intent::RecruitAt { pos, count } => self.apply_recruit_at(pos, count),
             Intent::CastAdventure { spell, target } => self.apply_cast_adventure(&spell, target),
             Intent::EndTurn => self.apply_end_turn(),
         }
@@ -2223,6 +2295,93 @@ impl Match {
         }
         self.pending_chest = None;
         Ok(events)
+    }
+
+    /// M25-T2: buy creatures where they live. The hero must stand on a dwelling
+    /// this seat owns; the price and the rules come from `unit_tier`.
+    fn apply_recruit_at(&mut self, pos: Pos, count: u16) -> Result<Vec<Event>, Reject> {
+        let player = self.current_player();
+        let hero = self
+            .players
+            .iter()
+            .find(|p| p.id == player)
+            .and_then(|p| p.hero.as_ref())
+            .ok_or(Reject::UnknownHero)?;
+        if hero.pos != pos {
+            return Err(Reject::NotAtDwelling);
+        }
+        let i = self
+            .dwellings
+            .iter()
+            .position(|d| d.pos == pos)
+            .ok_or(Reject::NotAtDwelling)?;
+        if self.dwellings[i].flagged != Some(player) {
+            return Err(Reject::NotFlagged);
+        }
+        let kind = self.dwellings[i].kind;
+        let tier = unit_tier(kind).ok_or(Reject::UnknownUnit)?;
+        if count == 0 || count > self.dwellings[i].stock {
+            return Err(Reject::NotAvailable);
+        }
+        let total = tier.price.saturating_mul(count);
+        if !Self::afford(
+            self.players.iter().find(|p| p.id == player).unwrap(),
+            &[(Resource::Cells, total)],
+        ) {
+            return Err(Reject::NotEnoughResources);
+        }
+        let p = self.players.iter_mut().find(|p| p.id == player).unwrap();
+        Self::pay(p, &[(Resource::Cells, total)]);
+        let hero = p.hero.as_mut().ok_or(Reject::UnknownHero)?;
+        let unit = crate::battle::unit_kind(kind);
+        match hero.army.iter_mut().find(|s| s.unit.kind == kind) {
+            Some(stack) => stack.count += count,
+            None => {
+                if hero.army.len() >= 7 {
+                    return Err(Reject::ArmyFull);
+                }
+                hero.army.push(HeroStack { unit, count });
+            }
+        }
+        self.dwellings[i].stock -= count;
+        Ok(vec![Event::DwellingRecruited {
+            player,
+            pos,
+            kind: kind.to_string(),
+            count,
+        }])
+    }
+
+    /// M25-T2: the guards fell — flag the dwelling and stock it a week.
+    pub fn flag_dwelling(&mut self, pos: Pos, player: u8) -> Vec<Event> {
+        let Some(i) = self.dwellings.iter().position(|d| d.pos == pos) else {
+            return vec![];
+        };
+        let kind = self.dwellings[i].kind;
+        let growth = unit_tier(kind).map(|t| t.growth).unwrap_or(0);
+        let d = &mut self.dwellings[i];
+        d.flagged = Some(player);
+        d.guards.clear();
+        d.stock = d.stock.saturating_add(growth);
+        vec![Event::DwellingTaken {
+            player,
+            pos,
+            kind: kind.to_string(),
+        }]
+    }
+
+    /// M25-T2: a new week feeds every flagged dwelling.
+    pub fn refill_dwellings(&mut self, events: &mut Vec<Event>) {
+        for d in self.dwellings.iter_mut() {
+            let Some(owner) = d.flagged else { continue };
+            let growth = unit_tier(d.kind).map(|t| t.growth).unwrap_or(0);
+            d.stock = d.stock.saturating_add(growth);
+            events.push(Event::Growth {
+                player: owner,
+                kind: d.kind.to_string(),
+                count: growth,
+            });
+        }
     }
 
     /// M25-T1: the arena's answer — +2 to the chosen stat, once per seat.
@@ -2554,6 +2713,17 @@ impl Match {
                     .collect(),
                 }
             },
+            dwellings: self
+                .dwellings
+                .iter()
+                .filter(|d| remembered[at(d.pos)])
+                .map(|d| DwellingView {
+                    pos: d.pos,
+                    kind: d.kind.to_string(),
+                    stock: d.stock,
+                    owner: d.flagged,
+                })
+                .collect(),
             stones: self
                 .stones
                 .iter()
@@ -2775,6 +2945,29 @@ impl Match {
                     kind: EncounterKind::EnemyHero,
                 });
                 return Ok(events);
+            }
+            // M25-T2: a dwelling still holding its guards STOPS the walk and
+            // opens the fight; a taken one is ground you may walk over.
+            if let Some(i) = self.dwellings.iter().position(|d| d.pos == to) {
+                let held = !self.dwellings[i].guards.is_empty()
+                    && self.dwellings[i].flagged != Some(owner);
+                if held {
+                    spent += to_cost;
+                    self.hero_mut(name).pos = to;
+                    steps.push(to);
+                    let mp_left = mp - spent as u16;
+                    self.hero_mut(name).movement_points = mp_left;
+                    events.push(Event::HeroMoved {
+                        hero: name.to_string(),
+                        walked: steps,
+                        mp_left,
+                    });
+                    events.push(Event::EncounterPending {
+                        pos: to,
+                        kind: EncounterKind::Dwelling,
+                    });
+                    return Ok(events);
+                }
             }
             // M25-T1: a stone pays where it lies, once per seat, and the walk
             // carries on — a teacher is not a question.
@@ -3038,6 +3231,8 @@ impl Match {
                         stock_dwelling(t, building, &mut events);
                     }
                 }
+                // M25-T2: the map's dwellings fill on the same beat.
+                self.refill_dwellings(&mut events);
             }
             // M11-T1: the queued building completes with the new day, so the
             // client sees it only after a full player cycle (HoMM3 cadence).
