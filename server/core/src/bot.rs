@@ -207,6 +207,19 @@ fn next_intent(m: &Match, player: u8) -> Option<Intent> {
         }
         candidates.push(((cost as usize, pile.pos.x, pile.pos.y), pile.pos));
     }
+    // M25-T3: a stone still holding XP for this seat is a pickup.
+    for s in &m.stones {
+        if s.pos == from || s.used.contains(&player) {
+            continue;
+        }
+        let Some((cost, path)) = crate::game::shortest_path(from, s.pos, &blocked, &cost_of) else {
+            continue;
+        };
+        if cost > mp as u32 || !route_is_clean(m, player, &path) {
+            continue;
+        }
+        candidates.push(((cost as usize, s.pos.x, s.pos.y), s.pos));
+    }
     if candidates.is_empty() {
         for n in &m.neutrals {
             let defender = [(n.count, n.unit)];
@@ -243,6 +256,24 @@ fn next_intent(m: &Match, player: u8) -> Option<Intent> {
                 (cost as usize, defender.pos.x, defender.pos.y),
                 defender.pos,
             ));
+        }
+        // M25-T3: a guarded dwelling is a fight with a prize behind it.
+        for d in &m.dwellings {
+            if d.guards.is_empty() || d.flagged.is_some() {
+                continue;
+            }
+            let stacks: Vec<(u16, Unit)> = d.guards.iter().map(|s| (s.count, s.unit)).collect();
+            if !wins_against(m, player, &stacks) {
+                continue;
+            }
+            let Some((cost, path)) = crate::game::shortest_path(from, d.pos, &blocked, &cost_of)
+            else {
+                continue;
+            };
+            if cost > mp as u32 || !route_is_clean(m, player, &path) {
+                continue;
+            }
+            candidates.push(((cost as usize, d.pos.x, d.pos.y), d.pos));
         }
         // M16-T3: a town is the ladder's LAST resort — only when nothing else
         // was worth doing. An empty garrison always falls; a held one only when
