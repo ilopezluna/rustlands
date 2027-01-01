@@ -352,6 +352,16 @@ async fn spent_all(w: &mut GameWorld, name: String) {
 
 // ---- battle.feature steps (M2) ----
 
+// --- M25-T3: the bot and the map's teachers ---
+
+#[given(regex = r"^player (\d+) has drunk from the stone at \((\d+),(\d+)\)$")]
+async fn drank_from_stone(w: &mut GameWorld, player: u8, x: u8, y: u8) {
+    let game = w.game.as_mut().unwrap();
+    if let Some(s) = game.stones.iter_mut().find(|s| s.pos == Pos { x, y }) {
+        s.used.push(player);
+    }
+}
+
 // --- M25-T2: the wilds sell creatures ---
 
 #[given(regex = r"^a dwelling of ([a-z ]+) on \((\d+),(\d+)\) with (\d+) ([a-z ]+) guarding it$")]
