@@ -1673,9 +1673,9 @@ class GameScene extends Phaser.Scene {
       img.onerror = () => {};
       img.src = `art/${file}`;
     };
-    sheet("art_town", "buildings_1.png", 768);
-    sheet("art_hall", "buildings_3.png", 512);
-    sheet("art_props", "props.png", 128);
+    // One row of three frames (village, town hall, capital), cropped and
+    // downscaled from the pack's 768 px sheet: 418 KB instead of 8 MB.
+    sheet("art_town", "town.png", 384);
     for (const n of [1, 2, 3, 4]) {
       const img = new Image();
       img.onload = () => {

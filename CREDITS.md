@@ -55,17 +55,15 @@ ruined-city (`City Background.zip`)
 
 | Asset | License | Path in repo | SHA256 |
 |---|---|---|---|
-| OpenGameArt · Isometric Medieval Building Pack 03 (building_1, 128x64 shaded sheet) — CC0 mirror zuujis-cc0/opengameart-2d-art-20 (`buildings_1.png`, unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `buildings_1.png` | `85905b810af6601f2513567f51407c6022ecfd90eda7eec5b68d23d50b4b719d` |
-| OpenGameArt · Isometric Medieval Building Pack 03 (building_3 sheet) (`buildings_3.png`, unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `buildings_3.png` | `b46399a284c5920947c3db4f8347ae9adbeaefff3d939ebc1a95774e7cfba4f2` |
-| OpenGameArt · Medieval Props 128x64 shaded sheet (`props.png`, unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `props.png` | `57d236a3301d4819d932f2897adc6b6ace4125ae870f0a75dcbc37189956b4da` |
-| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_1.png`, unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_1.png` | `00b60b7a025931b3c023819149756895ec87314f87778b7e2ef69f908d4684f2` |
-| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_2.png`, unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_2.png` | `56dde242a4b71d70a78df3b2141fd78ab20746bf5fd035e2b747ab7e1ffc70d7` |
-| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_3.png`, unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_3.png` | `9478f3d1d24ebd550429cd78469a907f4c390992870bd22bb690c3993333667b` |
-| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_4.png`, unmodified) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_4.png` | `ad1d0f6881e9b4a9e5e6528096c214ff11708dcbcbb638dbc595f1a36d6e43b9` |
+| OpenGameArt · Isometric Medieval Building Pack 03, row 1, three frames cropped and downscaled 768→384 px (`town.png`, CC0 mirror `zuujis-cc0/opengameart-2d-art-20`) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `town.png` | `1477ca7ce2277d0673a229c1f32df5ae42580f1b03f8c3df6b708aa44242bd93` |
+| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_1.png`, downscaled 1024→256 px) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_1.png` | `5cda54452ff3f8749b2a945bff2c3141ec3d98dfba1a8f0746d507762e2edcaf` |
+| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_2.png`, downscaled 1024→256 px) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_2.png` | `cc6dd5908e0443bf76ae4331f48fd277c9ace72e9048ad34002302f9d23e4335` |
+| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_3.png`, downscaled 1024→256 px) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_3.png` | `2b75c33155d3c41584b0d85cbd9823c1c14a446dfae31a989bf27ecd89712ff4` |
+| OpenGameArt · [Crooked Trees](https://opengameart.org/content/crooked-trees) (`tree_4.png`, downscaled 1024→256 px) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) | `tree_4.png` | `85307a76e42c7b6fb4ffbb1bd6c9b281c000e3c7a8edb3a50727eb6e23f9d6f0` |
 
-Fetched from the `zuujis-cc0/opengameart-2d-art-20` CC0 mirror of
-OpenGameArt (its `LICENSE` file is CC0 1.0). Unmodified: the sheets are sliced
-at load time by Phaser (`addSpriteSheet`), never re-encoded.
+Fetched from the `zuujis-cc0/opengameart-2d-art-20` CC0 mirror of OpenGameArt
+(its `LICENSE` file is CC0 1.0). Cropped and downscaled with `sips`; the sheet
+is sliced at load time by Phaser and never re-encoded further.
 
 No commercial-game assets (including Heroes of Might and Magic III) are used
 anywhere in this repository or its history, per the asset policy in
