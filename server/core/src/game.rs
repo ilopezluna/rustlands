@@ -2166,6 +2166,10 @@ impl Match {
         // M21-T3: the far half of the map carries the upgraded kinds, so the
         // wilds grow with the player. OFF the frozen bot route and its greedy
         // order (nearest target is still (10,13)).
+        // M25-T1: the map's teachers, off the frozen bot route and the human
+        // corridor, so no pinned walk drinks by accident.
+        self.place_stone(Pos { x: 2, y: 5 });
+        self.place_arena(Pos { x: 4, y: 14 });
         // M25-T2: one dwelling per faction, guarded, off the frozen bot route.
         self.place_dwelling(Pos { x: 8, y: 17 }, "riflemen", vec![(3, RAIDER)]);
         self.place_dwelling(Pos { x: 18, y: 12 }, "wolves", vec![(2, SCAVENGER)]);
