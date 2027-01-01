@@ -65,6 +65,8 @@ scripts/dev.sh              # NO_OPEN=1 skips the browser; PORT/VITE_PORT overri
 | **M19** | The book opens | Sixteen spells pinned in one table across four schools and served to the battle bar, a three-tier mage guild whose level caps what a visiting hero can learn, and two adventure spells (town portal, far sight) cast from a map HUD built off the snapshot |
 | **M20** | The map pays out | Mines a hero takes by stepping on them that pay their owner every day, chests that stop the walk and ask scrap-or-experience, and guard posts that wall a pass until an army breaks them |
 | **M21** | Content widens | Six upgraded creature kinds bought for a price per creature through a forge the town builds, a menu on the owner's snapshot that the army row and the recruit panel turn into buttons, and a bot that spends what recruiting leaves |
+| **M22** | The fight has more voices | Morale and luck rolled from a seed the armies carry (a good stack acts twice, a lucky blow lands hard), a town's walls and towers standing on the battle map, and one ability per upgraded kind |
+| **M23** | The AI plays the whole game | The bot climbs the town ladder a rung a turn, recruits the kind its army is thinnest in instead of the cheapest, and walks home when an enemy hero closes on its walls |
 
 ## Why not build on an existing HoMM engine?
 
