@@ -54,7 +54,26 @@ pub fn play_turn(m: &mut Match, player: u8) -> Vec<Event> {
             }
         }
     }
+    // M23-T3: someone marching on the town pulls the hero home before any
+    // greedy detour — a town is worth more than a pile.
+    if let Some(pos) = threat_home(m, player) {
+        let hero = bot_hero(m, player).filter(|(_, p, _)| *p != pos);
+        if let Some((name, _, _)) = hero {
+            if let Ok(mut evs) = m.apply(Intent::Move {
+                hero: name,
+                dest: pos,
+            }) {
+                events.append(&mut evs);
+            }
+        }
+    }
+    // M23-T3: with an enemy hero closing in, the hero holds its ground (and the
+    // town spends its scrap) instead of chasing a pile out of the gates.
+    let holding = threat_near(m, player);
     while let Some(intent) = next_intent(m, player) {
+        if holding {
+            break;
+        }
         match m.apply(intent) {
             Ok(mut evs) => {
                 // An engagement ends the march: the encounter is the turn's climax.
@@ -297,6 +316,34 @@ fn bot_hero(m: &Match, player: u8) -> Option<(String, Pos, usize)> {
         .find(|p| p.id == player)
         .and_then(|p| p.hero.as_ref())
         .map(|h| (h.name.clone(), h.pos, h.movement_points as usize))
+}
+
+/// M23-T3: the bot's own town, when an enemy hero stands within sniffing
+/// distance of it. `None` when the coast is clear — or when the hero is already
+/// home (there is nowhere to walk to).
+fn threat_home(m: &Match, player: u8) -> Option<Pos> {
+    let town = m.towns.iter().find(|t| t.owner == player)?.pos;
+    let home = bot_hero(m, player).map(|(_, pos, _)| pos);
+    if home == Some(town) || !threat_near(m, player) {
+        return None;
+    }
+    Some(town)
+}
+
+/// Whether an enemy hero stands within `2 × HERO_SIGHT` of the bot's town.
+fn threat_near(m: &Match, player: u8) -> bool {
+    let Some(town) = m.towns.iter().find(|t| t.owner == player).map(|t| t.pos) else {
+        return false;
+    };
+    m.players
+        .iter()
+        .filter(|p| p.id != player)
+        .filter_map(|p| p.hero.as_ref())
+        .any(|h| {
+            let dx = i32::from(h.pos.x) - i32::from(town.x);
+            let dy = i32::from(h.pos.y) - i32::from(town.y);
+            dx.abs() + dy.abs() <= i32::from(2 * crate::game::HERO_SIGHT)
+        })
 }
 
 fn stands_on_own_town(m: &Match, player: u8) -> bool {
