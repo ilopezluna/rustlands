@@ -1033,7 +1033,10 @@ function enterTown(): void {
   state.townCards = [];
   if (state.scene) {
     // Phaser 4 boots only the first configured scene; launch on demand.
-    (state.scene as Phaser.Scene).scene.launch("town");
+    const game = state.scene as Phaser.Scene;
+    game.scene.launch("town");
+    // M31-T2: the settlement must cover the adventure map, not sit under it.
+    game.scene.bringToTop("town");
   }
 }
 
@@ -1047,15 +1050,34 @@ function twRender(town: Phaser.Scene): void {
   const v = state.view;
   if (!v) return;
   town.children.removeAll();
+  town.add.rectangle(288, 288, 576, 576, 0x0d0c0a, 1).setDepth(-1).setName("tw:floor");
   // M9-T3: a settlement scene under the cards (async-loaded texture,
   // re-added per render like the rest of the screen — the texture is cached).
+  // M31-T2: the settlement is the painted town itself, large and at dusk,
+  // standing on the old ruined-city backdrop as ground.
   if (town.textures.exists("town_bg")) {
     town.add
       .image(288, 288, "town_bg")
       .setDisplaySize(TILE * 22.4, TILE * 16)
-      .setAlpha(0.8)
+      .setAlpha(0.35)
       .setDepth(0)
       .setName("tw:bg");
+  }
+  if (town.textures.exists("art_town")) {
+    const tw0 = v.towns.find((t) => t.owner === v.you);
+    const frame = tw0?.buildings.includes("castle") ? 2 : tw0?.buildings.includes("citadel") ? 2 : 1;
+    town.add
+      .image(288, 150, "art_town", frame)
+      .setDisplaySize(470, 470)
+      .setOrigin(0.5, 0.5)
+      .setTint(0xb9b3a6)
+      .setAlpha(0.55)
+      .setDepth(0)
+      .setName("tw:town");
+    const vig = town.add.graphics().setDepth(0).setName("tw:vignette");
+    vig.fillStyle(0x0b0a08, 0.55);
+    vig.fillRect(0, 0, 1000, 30);
+    vig.fillRect(0, 30, 1000, 200);
   }
   state.townCards = [];
   state.townButtons = [];
@@ -1071,15 +1093,22 @@ function twRender(town: Phaser.Scene): void {
   // M14-T1 grid (104 px cards, 112 px pitch).
   state.townTabs = [];
   const bar = town.add.graphics().setDepth(1).setName("tw:tabbar");
-  bar.fillStyle(0x111111, 0.92);
-  bar.fillRect(16, 170, 424, 22);
-  bar.lineStyle(1, 0x465, 1);
-  bar.strokeRect(16, 170, 424, 22);
+  bar.fillStyle(0x1b1914, 0.96);
+  bar.fillRect(16, 170, 544, 24);
+  bar.lineStyle(1, 0x5a5140, 1);
+  bar.strokeRect(16, 170, 544, 24);
   TOWN_TABS.forEach((tab, idx) => {
     const active = (state.townTab ?? 0) === idx;
+    if (active) {
+      // A raised parchment tab for the one you are looking at.
+      bar.fillStyle(0x3a352a, 1);
+      bar.fillRect(18 + idx * 104, 171, 100, 22);
+      bar.lineStyle(1, 0xf5b942, 1);
+      bar.strokeRect(18 + idx * 104, 171, 100, 22);
+    }
     town.add
-      .text(26 + idx * 104, 175, tab.label, {
-        color: active ? "#f5b942" : "#bbb",
+      .text(26 + idx * 104, 176, tab.label, {
+        color: active ? "#f5d68a" : "#a99f8c",
         fontSize: "11px",
       })
       .setDepth(2)
@@ -1101,11 +1130,30 @@ function twRender(town: Phaser.Scene): void {
     const clickable = !built && !isQueued && !missing && affordable && !tw.queued;
     const color = built ? 0x6ee7a8 : isQueued ? 0x6699ff : missing ? 0x666666 : affordable ? 0xf5b942 : 0x8a4444;
     const g = town.add.graphics().setDepth(1).setName(`tw:card:${name}`);
-    g.fillStyle(0x161616, 0.92);
+    // M31-T2: a stone slot — dark face, a lit top edge, a shadow under it — so a
+    // row of cards reads as masonry instead of a grey table.
+    g.fillStyle(0x0a0908, 0.55);
+    g.fillRect(x + 3, y + 4, w, h);
+    g.fillStyle(0x24211b, 0.97);
     g.fillRect(x, y, w, h);
+    g.fillStyle(0x322e26, 1);
+    g.fillRect(x, y, w, 5);
     g.lineStyle(2, color, 1);
     g.strokeRect(x, y, w, h);
-    if (built && town.textures.exists(townSprite(name))) {
+    if (built && town.textures.exists("art_town")) {
+      // The built slot shows the painted building, not the 32 px icon.
+      const f = ["barracks", "archery_range", "kennel", "den"].includes(name)
+        ? 0
+        : ["mage_guild", "marketplace", "blacksmith", "forge"].includes(name)
+          ? 1
+          : 2;
+      town.add
+        .image(x + w / 2, y + 46, "art_town", f)
+        .setDisplaySize(86, 86)
+        .setDepth(1)
+        .setAlpha(0.98)
+        .setName(`tw:img:${name}`);
+    } else if (built && town.textures.exists(townSprite(name))) {
       town.add
         .image(x + w / 2, y + 34, townSprite(name))
         .setDisplaySize(44, 44)
@@ -1113,7 +1161,7 @@ function twRender(town: Phaser.Scene): void {
         .setName(`tw:img:${name}`);
     }
     town.add
-      .text(x + 5, y + 62, spec.name, { color: "#eee", fontSize: "10px" })
+      .text(x + 5, y + 62, spec.name, { color: "#f1e8d0", fontSize: "10px" })
       .setDepth(1)
       .setName(`tw:lbl:${name}`);
     town.add
