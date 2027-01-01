@@ -43,6 +43,10 @@ enum Encounter {
     GuardPost {
         pos: Pos,
     },
+    /// M25-T2: a neutral dwelling — its guards fight, a win flags it.
+    Dwelling {
+        pos: Pos,
+    },
 }
 
 struct BattleState {
@@ -486,6 +490,16 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
         }
     }
     match bs.encounter {
+        Encounter::Dwelling { pos } => {
+            if winner == 0 {
+                lm.game.set_army(bs.attacker_player, survivors.clone());
+                events.extend(lm.game.flag_dwelling(pos, bs.attacker_player));
+                lm.game.finish_move(&bs.attacker_hero, pos);
+                charge_entry(lm, &bs.attacker_hero, pos);
+            } else {
+                events.extend(lm.game.kill_hero(bs.attacker_player));
+            }
+        }
         Encounter::Neutral { pos } => {
             if winner == 0 {
                 lm.game.set_army(bs.attacker_player, survivors.clone());
@@ -638,6 +652,7 @@ fn handle_adventure(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Opti
         // M20-T2: the chest pick is an adventure-phase intent like a move.
         Payload::Chest { pick } => Intent::ChooseChest { pick },
         Payload::Arena { pick } => Intent::ChooseArena { pick },
+        Payload::RecruitAt { pos, count } => Intent::RecruitAt { pos, count },
         // M19-T4: a map spell is an adventure-phase intent too.
         Payload::Adventure { spell, target } => Intent::CastAdventure { spell, target },
         _ => Intent::EndTurn,
@@ -772,6 +787,24 @@ fn build_battle(
                 // Nobody owns the wall: the server plays its side.
                 defender_player: None,
                 encounter: Encounter::GuardPost { pos },
+                paused_at: Instant::now(),
+            }
+        }
+        EncounterKind::Dwelling => {
+            // M25-T2: the dwelling's guards defend it, stat-less like a post.
+            let army: Vec<(u16, rustlands_core::game::Unit)> = lm
+                .game
+                .dwellings
+                .iter()
+                .find(|d| d.pos == pos)
+                .map(|d| d.guards.iter().map(|s| (s.count, s.unit)).collect())
+                .unwrap_or_default();
+            BattleState {
+                battle: battle::Battle::new(attacker, army),
+                attacker_hero: attacker_hero.to_string(),
+                attacker_player,
+                defender_player: None,
+                encounter: Encounter::Dwelling { pos },
                 paused_at: Instant::now(),
             }
         }

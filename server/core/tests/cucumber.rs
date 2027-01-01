@@ -352,6 +352,78 @@ async fn spent_all(w: &mut GameWorld, name: String) {
 
 // ---- battle.feature steps (M2) ----
 
+// --- M25-T2: the wilds sell creatures ---
+
+#[given(regex = r"^a dwelling of ([a-z ]+) on \((\d+),(\d+)\) with (\d+) ([a-z ]+) guarding it$")]
+async fn dwelling_guarded(
+    w: &mut GameWorld,
+    kind: String,
+    x: u8,
+    y: u8,
+    count: u16,
+    guard: String,
+) {
+    let kind_static = rustlands_core::battle::unit_kind(&kind).kind;
+    let g = w.game.as_mut().unwrap();
+    g.place_dwelling(
+        Pos { x, y },
+        kind_static,
+        vec![(count, rustlands_core::battle::unit_kind(&guard))],
+    );
+}
+
+#[given(
+    regex = r"^a dwelling of ([a-z ]+) on \((\d+),(\d+)\) flagged to player (\d+) with (\d+) ([a-z ]+) in stock$"
+)]
+async fn dwelling_flagged(
+    w: &mut GameWorld,
+    kind: String,
+    x: u8,
+    y: u8,
+    player: u8,
+    stock: u16,
+    _stock_kind: String,
+) {
+    let kind_static = rustlands_core::battle::unit_kind(&kind).kind;
+    let g = w.game.as_mut().unwrap();
+    g.place_dwelling(Pos { x, y }, kind_static, vec![]);
+    g.flag_dwelling(Pos { x, y }, player);
+    if let Some(d) = g.dwellings.iter_mut().find(|d| d.pos == Pos { x, y }) {
+        d.stock = stock;
+    }
+}
+
+#[when(regex = r"^player (\d+) recruits (\d+) ([a-z ]+) at \((\d+),(\d+)\)$")]
+async fn recruit_at(w: &mut GameWorld, _player: u8, count: u16, _kind: String, x: u8, y: u8) {
+    let res = w.game.as_mut().unwrap().apply(Intent::RecruitAt {
+        pos: Pos { x, y },
+        count,
+    });
+    w.last = Some(res);
+}
+
+#[when(regex = r"^player (\d+) tries to recruit (\d+) ([a-z ]+) at \((\d+),(\d+)\)$")]
+async fn recruit_at_try(w: &mut GameWorld, _player: u8, count: u16, _kind: String, x: u8, y: u8) {
+    let res = w.game.as_mut().unwrap().apply(Intent::RecruitAt {
+        pos: Pos { x, y },
+        count,
+    });
+    w.last_recruit = Some(res.map(|_| ()));
+}
+
+#[then(regex = r"^the dwelling at \((\d+),(\d+)\) holds (\d+) ([a-z ]+)$")]
+async fn dwelling_holds(w: &mut GameWorld, x: u8, y: u8, stock: u16, _kind: String) {
+    let d = w
+        .game
+        .as_ref()
+        .unwrap()
+        .dwellings
+        .iter()
+        .find(|d| d.pos == Pos { x, y })
+        .expect("a dwelling stands there");
+    assert_eq!(d.stock, stock, "the dwelling's stock");
+}
+
 // --- M25-T1: the map teaches ---
 
 #[given(regex = r"^a learning stone on \((\d+),(\d+)\)$")]

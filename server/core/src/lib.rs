@@ -85,6 +85,11 @@ pub enum Payload {
     Arena {
         pick: u8,
     },
+    /// M25-T2: buy creatures at a dwelling the hero stands on.
+    RecruitAt {
+        pos: Pos,
+        count: u16,
+    },
     /// M19-T4: cast a spell on the ADVENTURE map (name from the book; `target`
     /// is the aimed tile, absent for spells that need none).
     Adventure {
