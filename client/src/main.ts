@@ -633,7 +633,9 @@ function hudTopRender(): void {
   const hireBtn = document.getElementById("hireBtn") as HTMLButtonElement | null;
   if (hireBtn) {
     const ownsTown = v.towns.some((t) => t.owner === v.you);
-    hireBtn.style.display = !me?.hero && ownsTown ? "" : "none";
+    // M27-T3: a roster of three, so the button lives until the cap.
+    const roster = me?.heroes?.length ?? (me?.hero ? 1 : 0);
+    hireBtn.style.display = ownsTown && roster < 3 ? "" : "none";
   }
   const banner = document.getElementById("turnBanner");
   if (!banner) return;
