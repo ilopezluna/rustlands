@@ -365,7 +365,9 @@ async fn garrison_has_kind(w: &mut GameWorld, player: u8, kind: String) {
         .find(|t| t.owner == player)
         .unwrap();
     assert!(
-        t.garrison.iter().any(|s| s.unit.kind == kind && s.count > 0),
+        t.garrison
+            .iter()
+            .any(|s| s.unit.kind == kind && s.count > 0),
         "the garrison holds no {kind}: {:?}",
         t.garrison
             .iter()
@@ -385,7 +387,9 @@ async fn garrison_lacks_kind(w: &mut GameWorld, player: u8, kind: String) {
         .find(|t| t.owner == player)
         .unwrap();
     assert!(
-        !t.garrison.iter().any(|s| s.unit.kind == kind && s.count > 0),
+        !t.garrison
+            .iter()
+            .any(|s| s.unit.kind == kind && s.count > 0),
         "the garrison bought a {kind} it did not need"
     );
 }
