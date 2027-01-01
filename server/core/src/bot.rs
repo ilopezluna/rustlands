@@ -95,7 +95,18 @@ pub fn play_turn(m: &mut Match, player: u8) -> Vec<Event> {
         // empty army falls back to the highest tier it can sell (the tie-break
         // is the tier's own level), so a fresh hero buys up, and a hero with a
         // column of riflemen buys the archers it has none of.
-        let mut order: Vec<&'static str> = crate::game::unit_kinds().to_vec();
+        // M24-T3: the bot never even tries the other faction's kinds.
+        let faction = m
+            .towns
+            .iter()
+            .find(|t| t.owner == player)
+            .map(|t| t.faction)
+            .unwrap_or_default();
+        let mut order: Vec<&'static str> = crate::game::unit_kinds()
+            .iter()
+            .copied()
+            .filter(|kind| crate::game::faction_of_kind(kind) == Some(faction))
+            .collect();
         let thinness = |kind: &str| -> u32 {
             m.players
                 .iter()

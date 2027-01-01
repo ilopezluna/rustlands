@@ -1756,11 +1756,23 @@ impl MatchView {
     }
 }
 
+/// M24-T3: the starter army of a faction — one column of its level-1 kind.
+fn hero_starter(name: &str, owner: u8, pos: Pos, faction: Faction) -> Hero {
+    let mut hero = Hero::new(name, owner, pos);
+    let unit = match faction {
+        Faction::Settlers => RIFLEMAN,
+        Faction::Swarm => RAIDER,
+    };
+    hero.army = vec![HeroStack { unit, count: 10 }];
+    hero.movement_points = hero.daily_allowance();
+    hero
+}
+
 impl Match {
     /// Two-player start: "Ash" (player 1) top-left, "Bolt" (player 2) bottom-right,
     /// fresh daily movement points, no piles or neutrals. Tests place extras explicitly.
     pub fn new_two_players() -> Self {
-        let hero = Hero::new;
+        // M24-T3: each seat starts with its own line in the ranks.
         let mut game = Self {
             players: vec![
                 Player {
@@ -1770,7 +1782,7 @@ impl Match {
                     cells: 400,
                     components: 100,
                     alive: true,
-                    hero: Some(hero("Ash", 1, P1_START)),
+                    hero: Some(hero_starter("Ash", 1, P1_START, Faction::Settlers)),
                 },
                 Player {
                     id: 2,
@@ -1779,7 +1791,7 @@ impl Match {
                     cells: 400,
                     components: 100,
                     alive: true,
-                    hero: Some(hero("Bolt", 2, P2_START)),
+                    hero: Some(hero_starter("Bolt", 2, P2_START, Faction::Swarm)),
                 },
             ],
             neutrals: vec![],
@@ -2420,7 +2432,8 @@ impl Match {
                     .find(|t| t.owner == you && t.buildings.contains(&"forge"));
                 match forge {
                     None => vec![],
-                    Some(_) => [
+                    // M24-T3: a town's forge only turns its own line.
+                    Some(t) => [
                         "riflemen",
                         "archers",
                         "raiders",
@@ -2429,6 +2442,7 @@ impl Match {
                         "ghouls",
                     ]
                     .iter()
+                    .filter(|kind| faction_of_kind(kind) == Some(t.faction))
                     .filter_map(|kind| {
                         let to = unit_upgrade(kind)?;
                         Some(UpgradeView {
