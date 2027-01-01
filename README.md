@@ -67,6 +67,7 @@ scripts/dev.sh              # NO_OPEN=1 skips the browser; PORT/VITE_PORT overri
 | **M21** | Content widens | Six upgraded creature kinds bought for a price per creature through a forge the town builds, a menu on the owner's snapshot that the army row and the recruit panel turn into buttons, and a bot that spends what recruiting leaves |
 | **M22** | The fight has more voices | Morale and luck rolled from a seed the armies carry (a good stack acts twice, a lucky blow lands hard), a town's walls and towers standing on the battle map, and one ability per upgraded kind |
 | **M23** | The AI plays the whole game | The bot climbs the town ladder a rung a turn, recruits the kind its army is thinnest in instead of the cheapest, and walks home when an enemy hero closes on its walls |
+| **M24** | The towns are not the same | Two factions with their own creature lines: a Settlers barracks sell riflemen and archers, a Swarm barracks sell raiders and scavengers, neither sells the other's, and each seat opens with its own ranks |
 
 ## Why not build on an existing HoMM engine?
 
