@@ -421,6 +421,38 @@ function adventureHudRender(): void {
     }
     host.dataset.book = want;
   }
+  // M26-T2: the town's market — six ordered pairs at the core's 2:1 rate.
+  const bar = document.getElementById("marketBar");
+  if (bar) {
+    const tw = v?.towns.find((t) => t.owner === v?.you);
+    const open = state.inTown && tw?.buildings.includes("marketplace");
+    if (open) {
+      const pairs: [string, string][] = [];
+      for (const give of ["scrap", "cells", "components"]) {
+        for (const take of ["scrap", "cells", "components"]) {
+          if (give !== take) pairs.push([give, take]);
+        }
+      }
+      const want = pairs.map((p) => p.join(">")).join(",");
+      if (bar.dataset.pairs !== want) {
+        bar.replaceChildren();
+        for (const [give, take] of pairs) {
+          const el = document.createElement("button");
+          el.dataset.give = give;
+          el.dataset.take = take;
+          el.textContent = `${give.slice(0, 3)}→${take.slice(0, 3)}`;
+          el.title = `24 ${give} buy 12 ${take} (the core rules the rate)`;
+          el.onclick = () =>
+            send({ type: "trade", give, take, amount: 12 });
+          bar.append(el);
+        }
+        bar.dataset.pairs = want;
+      }
+      bar.style.display = "contents";
+    } else {
+      bar.style.display = "none";
+    }
+  }
   // M25-T2: a dwelling this seat holds under its hero's feet offers a recruit.
   const mine = v?.players.find((p) => p.id === v?.you)?.hero;
   const dwell = (v?.dwellings ?? []).find(
@@ -708,6 +740,7 @@ const TOWN_BUILDINGS = {
     need: ["city_hall"],
   },
   barracks: { name: "Barracks", cost: "400 scrap + 200 cells", short: "400s 200c", need: [] },
+  marketplace: { name: "Market", cost: "500 scrap + 200 cells", short: "500s 200c", need: [] },
   // M21-T2: the forge converts, it does not earn — it unlocks the upgrades.
   forge: {
     name: "Forge",
@@ -771,7 +804,7 @@ const TOWN_BUILDINGS = {
 type TownBuilding = keyof typeof TOWN_BUILDINGS;
 // M15-T2: eight buildings do not fit one 576 px row, so the grid gets tabs.
 const TOWN_TABS: { label: string; cards: TownBuilding[] }[] = [
-  { label: "Halls", cards: ["town_hall", "city_hall", "capital"] },
+  { label: "Halls", cards: ["town_hall", "city_hall", "capital", "marketplace"] },
   { label: "Dwellings", cards: ["barracks", "archery_range", "kennel", "den", "crypt"] },
   { label: "Forts", cards: ["fort", "citadel", "castle", "forge"] },
   { label: "Guilds", cards: ["mage_guild", "mage_guild_2", "mage_guild_3"] },
@@ -810,7 +843,7 @@ function townSprite(name: string): SpriteKey {
     ? "town_capital"
     : name === "town_hall"
     ? "town_town_hall"
-    : name === "barracks" || name === "den" || name === "forge"
+    : name === "barracks" || name === "den" || name === "forge" || name === "marketplace"
     ? "town_barracks"
     : name === "archery_range" || name === "kennel"
     ? "town_archery_range"

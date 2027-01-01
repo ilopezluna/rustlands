@@ -9,6 +9,11 @@ use crate::game::{Event, Intent, Match, Pos, Unit};
 /// M23-T1: the ladder the bot climbs in its own town, in one place. One rung a
 /// turn — `Match::build` refuses a busy queue, and a town that grows slowly is
 /// easier to read in a replay than one that jumps.
+/// M26-T3: the bot trades when a resource runs rich while another runs dry.
+const TRADE_NEED: u16 = 400;
+const TRADE_LOW: u16 = 100;
+const TRADE_CHUNK: u16 = 50;
+
 const BUILD_ORDER: [&str; 7] = [
     "barracks",
     "archery_range",
@@ -144,6 +149,46 @@ pub fn play_turn(m: &mut Match, player: u8) -> Vec<Event> {
             // per-creature call keeps the bot's spend proportional to its stock.
             while let Ok(mut evs) = m.upgrade(player, kind, 1) {
                 events.append(&mut evs);
+            }
+        }
+    }
+    // M26-T3: with a market up, convert what it cannot spend into what it needs
+    // — a bot flooded with components and starved of cells simply stops building.
+    let has_market = m
+        .towns
+        .iter()
+        .find(|t| t.owner == player)
+        .is_some_and(|t| t.buildings.contains(&"marketplace"));
+    if has_market {
+        let stock = |m: &Match, r: crate::game::Resource| {
+            m.players
+                .iter()
+                .find(|p| p.id == player)
+                .map(|p| p.stock(r))
+                .unwrap_or(0)
+        };
+        let kinds = [
+            crate::game::Resource::Scrap,
+            crate::game::Resource::Cells,
+            crate::game::Resource::Components,
+        ];
+        for give in kinds {
+            for take in kinds {
+                if give == take {
+                    continue;
+                }
+                let mut guard = 0;
+                while stock(m, give) >= TRADE_NEED && stock(m, take) < TRADE_LOW && guard < 20 {
+                    guard += 1;
+                    match m.apply(Intent::Trade {
+                        give,
+                        take,
+                        amount: TRADE_CHUNK,
+                    }) {
+                        Ok(mut evs) => events.append(&mut evs),
+                        Err(_) => break,
+                    }
+                }
             }
         }
     }
