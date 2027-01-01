@@ -65,6 +65,14 @@ type View = {
       spells?: string[];
       army: { kind: string; count: number }[];
     } | null;
+    // M27-T3: the whole roster; `hero` above is the first of them.
+    heroes?: {
+      name: string;
+      pos: Pos;
+      movement_points: number;
+      level?: number;
+      army: { kind: string; count: number }[];
+    }[];
   }[];
   piles: { pos: Pos; resource: string; amount: number }[];
   // M18-T1: artefacts this seat has seen. They are not obstacles: the advisory
@@ -176,6 +184,8 @@ const state = {
   camCentred: false,
   camParked: null as { x: number; y: number } | null,
   pointerInside: false,
+  // M27-T3: which hero the map moves (a name, or null for the seat's first).
+  activeHero: null as string | null,
 };
 
 function log(text: string): void {
@@ -420,6 +430,36 @@ function adventureHudRender(): void {
       host.append(el);
     }
     host.dataset.book = want;
+  }
+  // M27-T3: the roster strip — one chip per hero, the active one gold.
+  const strip = document.getElementById("heroStrip");
+  if (strip) {
+    const roster = (v?.players ?? [])
+      .filter((p) => p.id === v?.you)
+      .flatMap((p) => p.heroes ?? []);
+    const want = roster.map((h) => `${h.name}:${h.movement_points}`).join(",");
+    if (roster.length > 1 && strip.dataset.roster !== want) {
+      strip.replaceChildren();
+      for (const h of roster) {
+        const el = document.createElement("button");
+        el.dataset.hero = h.name;
+        el.textContent = `${h.name} · L${h.level ?? 1} · ${h.movement_points}`;
+        el.onclick = () => {
+          state.activeHero = h.name;
+          log(`${h.name} takes the map`);
+          render();
+        };
+        strip.append(el);
+      }
+      strip.dataset.roster = want;
+    }
+    const show = roster.length > 1;
+    strip.style.display = show ? "contents" : "none";
+    for (const el of Array.from(strip.querySelectorAll("button")) as HTMLButtonElement[]) {
+      const active = (state.activeHero ?? roster[0]?.name) === el.dataset.hero;
+      el.style.color = active ? "#f5b942" : "";
+      el.style.fontWeight = active ? "bold" : "";
+    }
   }
   // M26-T2: the town's market — six ordered pairs at the core's 2:1 rate.
   const bar = document.getElementById("marketBar");
@@ -1524,7 +1564,8 @@ class GameScene extends Phaser.Scene {
             enterTown(); // also launches the never-auto-booted town scene
             return;
           }
-          send({ type: "move", dest: { x, y } });
+          // M27-T3: the ACTIVE hero walks; the core moves the hero the payload names.
+          send({ type: "move", dest: { x, y }, hero: state.activeHero });
         }
         return;
       }

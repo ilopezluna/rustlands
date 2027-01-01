@@ -634,14 +634,15 @@ fn handle_adventure(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Opti
         return Some(error("not your turn"));
     }
     let intent = match payload {
-        Payload::Move { dest } => {
-            let hero = lm
-                .game
-                .players
-                .iter()
-                .find(|p| p.id == my_player)
-                .and_then(|p| p.first_hero())
-                .map(|h| h.name.clone());
+        Payload::Move { dest, hero: wanted } => {
+            let hero = wanted.or_else(|| {
+                lm.game
+                    .players
+                    .iter()
+                    .find(|p| p.id == my_player)
+                    .and_then(|p| p.first_hero())
+                    .map(|h| h.name.clone())
+            });
             match hero {
                 Some(hero) => Intent::Move { hero, dest },
                 None => return Some(error("you have no hero left")),

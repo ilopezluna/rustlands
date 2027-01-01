@@ -47,6 +47,9 @@ pub enum Payload {
     /// Player intent: move this player's single hero to a destination tile.
     Move {
         dest: Pos,
+        /// M27-T3: which hero walks; absent means the seat's first (older clients).
+        #[serde(default)]
+        hero: Option<String>,
     },
     /// Player intent: end the current turn.
     EndTurn,
@@ -178,6 +181,7 @@ mod tests {
             protocol: 1,
             payload: Payload::Move {
                 dest: Pos { x: 1, y: 0 },
+                hero: None,
             },
         })
         .unwrap();
@@ -185,7 +189,8 @@ mod tests {
         assert_eq!(
             env.payload,
             Payload::Move {
-                dest: Pos { x: 1, y: 0 }
+                dest: Pos { x: 1, y: 0 },
+                hero: None,
             }
         );
     }
