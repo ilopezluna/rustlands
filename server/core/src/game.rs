@@ -199,6 +199,44 @@ pub const REVENANT: Unit = Unit {
     kind: "revenants",
 };
 
+// M29-T1: rungs four and five, one per faction. The numbers are the balance.
+pub const SENTINEL: Unit = Unit {
+    hp: 22,
+    attack: 5,
+    defense: 6,
+    damage: 4,
+    speed: 4,
+    ranged: false,
+    kind: "sentinels",
+};
+pub const WARDEN: Unit = Unit {
+    hp: 30,
+    attack: 6,
+    defense: 7,
+    damage: 6,
+    speed: 4,
+    ranged: false,
+    kind: "wardens",
+};
+pub const BRUTE: Unit = Unit {
+    hp: 26,
+    attack: 6,
+    defense: 4,
+    damage: 5,
+    speed: 3,
+    ranged: false,
+    kind: "brutes",
+};
+pub const HIVE_LORD: Unit = Unit {
+    hp: 34,
+    attack: 7,
+    defense: 5,
+    damage: 7,
+    speed: 3,
+    ranged: false,
+    kind: "hive lords",
+};
+
 /// M22-T3: what an upgraded creature DOES. The base six stay plain — that is
 /// what the forge buys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1026,12 +1064,10 @@ impl Faction {
 /// upgrades, nothing else.
 pub fn faction_of_kind(kind: &str) -> Option<Faction> {
     Some(match kind {
-        "riflemen" | "veterans" | "archers" | "marksmen" | "wolves" | "dire wolves" => {
-            Faction::Settlers
-        }
-        "raiders" | "marauders" | "scavengers" | "stalkers" | "ghouls" | "revenants" => {
-            Faction::Swarm
-        }
+        "riflemen" | "veterans" | "archers" | "marksmen" | "wolves" | "dire wolves"
+        | "sentinels" | "wardens" => Faction::Settlers,
+        "raiders" | "marauders" | "scavengers" | "stalkers" | "ghouls" | "revenants" | "brutes"
+        | "hive lords" => Faction::Swarm,
         _ => return None,
     })
 }
@@ -1054,6 +1090,10 @@ pub fn unit_tier(kind: &str) -> Option<UnitTier> {
         "scavengers" => (2, 9, 60, Some("kennel")),
         "wolves" => (3, 7, 120, Some("den")),
         "ghouls" => (3, 7, 120, Some("crypt")),
+        "sentinels" => (4, 4, 240, Some("foundry")),
+        "brutes" => (4, 4, 240, Some("pit")),
+        "wardens" => (5, 2, 480, Some("arsenal")),
+        "hive lords" => (5, 2, 480, Some("spire")),
         _ => return None,
     };
     Some(UnitTier {
@@ -1092,7 +1132,7 @@ fn hero_name(players: &[Player]) -> &'static str {
 
 /// Every kind the catalog lists, in ladder order — the pool and the weekly
 /// growth iterate this, so a new kind joins the ladder in `unit_tier` AND here.
-pub fn unit_kinds() -> [&'static str; 6] {
+pub fn unit_kinds() -> [&'static str; 8] {
     [
         "riflemen",
         "raiders",
@@ -1100,7 +1140,15 @@ pub fn unit_kinds() -> [&'static str; 6] {
         "scavengers",
         "wolves",
         "ghouls",
+        "sentinels",
+        "brutes",
     ]
+}
+
+/// M29-T1: the two rungs above the eight base kinds — a separate list so
+/// `unit_kinds` keeps its "everything the pools stock" meaning.
+pub fn unit_kinds_top() -> [&'static str; 2] {
+    ["wardens", "hive lords"]
 }
 
 /// M15-T2: the fortification chain multiplies the weekly growth of every
@@ -3620,6 +3668,39 @@ impl Match {
             )),
             // M19-T3: the mage guild chain — its level caps what a visiting hero
             // can learn, so the three tiers are three ceilings.
+            // M29-T1: rungs four and five, one pair per faction.
+            "foundry" => Some((
+                vec![
+                    (Resource::Scrap, 1200),
+                    (Resource::Cells, 600),
+                    (Resource::Components, 200),
+                ],
+                None,
+            )),
+            "pit" => Some((
+                vec![
+                    (Resource::Scrap, 1200),
+                    (Resource::Cells, 600),
+                    (Resource::Components, 200),
+                ],
+                None,
+            )),
+            "arsenal" => Some((
+                vec![
+                    (Resource::Scrap, 2000),
+                    (Resource::Cells, 1000),
+                    (Resource::Components, 400),
+                ],
+                Some("foundry"),
+            )),
+            "spire" => Some((
+                vec![
+                    (Resource::Scrap, 2000),
+                    (Resource::Cells, 1000),
+                    (Resource::Components, 400),
+                ],
+                Some("pit"),
+            )),
             // M26-T1: the market converts between resources, 2:1.
             "marketplace" => Some((vec![(Resource::Scrap, 500), (Resource::Cells, 200)], None)),
             // M21-T2 (core half): the forge converts, it does not earn.
@@ -3716,6 +3797,10 @@ impl Match {
             "crypt" => "crypt",
             "forge" => "forge",
             "marketplace" => "marketplace",
+            "foundry" => "foundry",
+            "pit" => "pit",
+            "arsenal" => "arsenal",
+            "spire" => "spire",
             "mage_guild" => "mage_guild",
             "mage_guild_2" => "mage_guild_2",
             "mage_guild_3" => "mage_guild_3",

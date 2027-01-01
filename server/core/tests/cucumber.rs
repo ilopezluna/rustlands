@@ -393,6 +393,35 @@ async fn scrap_exactly(w: &mut GameWorld, player: u8, scrap: u16) {
     assert_eq!(p.scrap, scrap, "the bot traded without a market");
 }
 
+// --- M29-T1: the deeper ladder ---
+
+#[then(regex = r#"^the (settlers|swarm) line is "([a-z ,]+)"$"#)]
+async fn faction_line(_w: &mut GameWorld, faction: String, line: String) {
+    let want: rustlands_core::game::Faction = if faction == "settlers" {
+        rustlands_core::game::Faction::Settlers
+    } else {
+        rustlands_core::game::Faction::Swarm
+    };
+    let mut got: Vec<&str> = rustlands_core::game::unit_kinds()
+        .iter()
+        .copied()
+        .filter(|k| rustlands_core::game::faction_of_kind(k) == Some(want))
+        .collect();
+    got.extend(
+        rustlands_core::game::unit_kinds_top()
+            .iter()
+            .copied()
+            .filter(|k| rustlands_core::game::faction_of_kind(k) == Some(want)),
+    );
+    assert_eq!(got.join(", "), line, "the faction's line");
+}
+
+#[then(regex = r"^([a-z ]+) cost (\d+) cells$")]
+async fn kind_costs(_w: &mut GameWorld, kind: String, price: u16) {
+    let tier = rustlands_core::game::unit_tier(&kind).expect("a kind of the catalog");
+    assert_eq!(tier.price, price, "{kind}'s price");
+}
+
 // --- M28-T1: the scenario's goal ---
 
 #[given(regex = r"^the objective is to capture the town at \((\d+),(\d+)\)$")]

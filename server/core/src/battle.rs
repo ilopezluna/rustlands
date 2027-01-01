@@ -1300,6 +1300,11 @@ pub fn unit_kind(name: &str) -> Unit {
         "stalkers" => crate::game::STALKER,
         "dire wolves" => crate::game::DIRE_WOLF,
         "revenants" => crate::game::REVENANT,
+        // M29-T1: rungs four and five.
+        "sentinels" => crate::game::SENTINEL,
+        "wardens" => crate::game::WARDEN,
+        "brutes" => crate::game::BRUTE,
+        "hive lords" => crate::game::HIVE_LORD,
         _ => crate::game::RIFLEMAN,
     }
 }
