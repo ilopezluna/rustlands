@@ -352,6 +352,47 @@ async fn spent_all(w: &mut GameWorld, name: String) {
 
 // ---- battle.feature steps (M2) ----
 
+// --- M26-T3: the bot's market ---
+
+#[then(regex = r"^player (\d+) has fewer scrap than (\d+)$")]
+async fn fewer_scrap(w: &mut GameWorld, player: u8, scrap: u16) {
+    let p = w
+        .game
+        .as_ref()
+        .unwrap()
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap();
+    assert!(p.scrap < scrap, "the bot did not spend its scrap");
+}
+
+#[then(regex = r"^player (\d+) has more cells than (\d+)$")]
+async fn more_cells(w: &mut GameWorld, player: u8, cells: u16) {
+    let p = w
+        .game
+        .as_ref()
+        .unwrap()
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap();
+    assert!(p.cells > cells, "the bot still has no cells");
+}
+
+#[then(regex = r"^player (\d+) has (\d+) scrap exactly$")]
+async fn scrap_exactly(w: &mut GameWorld, player: u8, scrap: u16) {
+    let p = w
+        .game
+        .as_ref()
+        .unwrap()
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap();
+    assert_eq!(p.scrap, scrap, "the bot traded without a market");
+}
+
 // --- M26-T1: the market ---
 
 fn resource_named(name: &str) -> Resource {
