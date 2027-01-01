@@ -36,10 +36,33 @@ Feature: The end of the match
     And player 1 hires a hero
     Then player 1 has 400 scrap and 340 cells
 
-  Scenario: A seat with a hero cannot hire another
+  # M27-T1: a roster means each hero moves on its own...
+  Scenario: Each hero moves on its own
     Given a 36x36 square-tile map
+    And player 1 has 5000 scrap and 5000 cells
+    And player 1 fields a second hero at (1,0) with 1500 movement points
+    When "Cinder" moves to (2,0)
+    Then "Cinder" is at (2,0)
+    And "Ash" is at (0,0)
+
+  # ...and losing one costs a slot, not the seat.
+  Scenario: Losing one hero costs a slot
+    Given a 36x36 square-tile map
+    And player 1 has 5000 scrap and 5000 cells
+    And player 1 fields a second hero at (1,0) with 1500 movement points
+    When the aftermath slays "Ash"
+    Then player 1 is alive
+    And player 1 fields 1 heroes
+
+  # M27-T1: a seat fields a roster of three, not one hero.
+  Scenario: A full roster cannot hire another
+    Given a 36x36 square-tile map
+    And player 1 has 5000 scrap and 5000 cells
+    # Ash is already on the roster, so two hires fill it.
+    When player 1 fills the roster with 2 heroes
+    Then player 1 fields 3 heroes
     When player 1 tries to hire a hero
-    Then the hire is rejected with HasHero
+    Then the hire is rejected with HeroCap
 
   Scenario: A landless seat has nowhere to hire
     Given a 36x36 square-tile map

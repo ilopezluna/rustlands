@@ -116,7 +116,7 @@ pub fn play_turn(m: &mut Match, player: u8) -> Vec<Event> {
             m.players
                 .iter()
                 .filter(|p| p.id == player)
-                .filter_map(|p| p.hero.as_ref())
+                .filter_map(|p| p.first_hero())
                 .map(|h| {
                     h.army
                         .iter()
@@ -207,7 +207,7 @@ fn next_intent(m: &Match, player: u8) -> Option<Intent> {
         .players
         .iter()
         .find(|p| p.id == player)
-        .and_then(|p| p.hero.as_ref())
+        .and_then(|p| p.first_hero())
         .and_then(|h| h.pending.first())
     {
         let attack = crate::game::Offer::Stat {
@@ -281,7 +281,7 @@ fn next_intent(m: &Match, player: u8) -> Option<Intent> {
             candidates.push(((cost as usize, n.pos.x, n.pos.y), n.pos));
         }
         for e in &m.players {
-            let Some(defender) = e.hero.as_ref().filter(|h| h.owner != player) else {
+            let Some(defender) = e.first_hero().filter(|h| h.owner != player) else {
                 continue;
             };
             let stacks: Vec<(u16, Unit)> =
@@ -357,7 +357,7 @@ fn blocked_for(m: &Match, player: u8, from: Pos) -> Vec<Pos> {
         .players
         .iter()
         .filter(|p| p.id != player)
-        .filter_map(|p| p.hero.as_ref())
+        .filter_map(|p| p.first_hero())
         .map(|h| h.pos)
         .collect();
     for t in &m.towns {
@@ -375,7 +375,7 @@ fn wins_against(m: &Match, player: u8, defender: &[(u16, Unit)]) -> bool {
         .players
         .iter()
         .find(|p| p.id == player)
-        .and_then(|p| p.hero.as_ref())
+        .and_then(|p| p.first_hero())
         .map(|h| h.army.iter().map(|s| (s.count, s.unit)).collect::<Vec<_>>())
     else {
         return false;
@@ -401,7 +401,7 @@ fn bot_hero(m: &Match, player: u8) -> Option<(String, Pos, usize)> {
     m.players
         .iter()
         .find(|p| p.id == player)
-        .and_then(|p| p.hero.as_ref())
+        .and_then(|p| p.first_hero())
         .map(|h| (h.name.clone(), h.pos, h.movement_points as usize))
 }
 
@@ -425,7 +425,7 @@ fn threat_near(m: &Match, player: u8) -> bool {
     m.players
         .iter()
         .filter(|p| p.id != player)
-        .filter_map(|p| p.hero.as_ref())
+        .filter_map(|p| p.first_hero())
         .any(|h| {
             let dx = i32::from(h.pos.x) - i32::from(town.x);
             let dy = i32::from(h.pos.y) - i32::from(town.y);
@@ -437,6 +437,6 @@ fn stands_on_own_town(m: &Match, player: u8) -> bool {
     m.players
         .iter()
         .find(|p| p.id == player)
-        .and_then(|p| p.hero.as_ref())
+        .and_then(|p| p.first_hero())
         .is_some_and(|h| m.towns.iter().any(|t| t.owner == player && t.pos == h.pos))
 }

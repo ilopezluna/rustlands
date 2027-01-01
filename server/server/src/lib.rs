@@ -570,8 +570,8 @@ fn charge_entry(lm: &mut LiveMatch, hero: &str, pos: Pos) {
     if let Some(h) = game
         .players
         .iter_mut()
-        .find(|p| p.hero.as_ref().is_some_and(|h| h.name == hero))
-        .and_then(|p| p.hero.as_mut())
+        .find(|p| p.first_hero().is_some_and(|h| h.name == hero))
+        .and_then(|p| p.first_hero_mut())
     {
         h.movement_points = h.movement_points.saturating_sub(cost);
     }
@@ -603,7 +603,7 @@ fn run_bot_turn(lm: &mut LiveMatch) {
             .players
             .iter()
             .find(|p| p.id == BOT_SEAT)
-            .and_then(|p| p.hero.as_ref())
+            .and_then(|p| p.first_hero())
             .map(|h| h.name.clone())
             .unwrap_or_default();
         // Local settle: the bot's battle never becomes a live `BattleState`.
@@ -640,7 +640,7 @@ fn handle_adventure(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Opti
                 .players
                 .iter()
                 .find(|p| p.id == my_player)
-                .and_then(|p| p.hero.as_ref())
+                .and_then(|p| p.first_hero())
                 .map(|h| h.name.clone());
             match hero {
                 Some(hero) => Intent::Move { hero, dest },
@@ -663,7 +663,7 @@ fn handle_adventure(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Opti
         .players
         .iter()
         .find(|p| p.id == my_player)
-        .and_then(|p| p.hero.as_ref())
+        .and_then(|p| p.first_hero())
         .map(|h| h.name.clone())
         .unwrap_or_default();
     match lm.game.apply(intent) {
@@ -704,7 +704,7 @@ fn build_battle(
             .players
             .iter()
             .find(|p| p.id == pid)
-            .and_then(|p| p.hero.as_ref())
+            .and_then(|p| p.first_hero())
             .map(|h| h.army.iter().map(|s| (s.count, s.unit)).collect())
             .unwrap_or_default()
     };
@@ -715,7 +715,7 @@ fn build_battle(
             .players
             .iter()
             .find(|p| p.id == pid)
-            .and_then(|p| p.hero.as_ref())
+            .and_then(|p| p.first_hero())
             .map(|h| h.battle_stats())
             .unwrap_or((0, 0, 1))
     };
@@ -726,7 +726,7 @@ fn build_battle(
             .players
             .iter()
             .find(|p| p.id == pid)
-            .and_then(|p| p.hero.as_ref())
+            .and_then(|p| p.first_hero())
             .map(|h| h.bonus().morale)
             .unwrap_or(0)
     };
@@ -754,7 +754,7 @@ fn build_battle(
                 .game
                 .players
                 .iter()
-                .filter_map(|p| p.hero.as_ref())
+                .filter_map(|p| p.first_hero())
                 .find(|h| h.pos == pos)
                 .map(|h| h.owner)
                 .unwrap_or(2);
@@ -890,7 +890,7 @@ fn build_battle(
             .players
             .iter()
             .find(|p| p.id == pid)
-            .and_then(|p| p.hero.as_ref())
+            .and_then(|p| p.first_hero())
             .map(|h| (h.mana, h.mana_max()))
             .unwrap_or((0, 0))
     };
@@ -907,7 +907,7 @@ fn build_battle(
             .players
             .iter()
             .find(|p| p.id == pid)
-            .and_then(|p| p.hero.as_ref())
+            .and_then(|p| p.first_hero())
             .map(|h| h.spells.clone())
             .unwrap_or_default()
     };
@@ -1062,7 +1062,7 @@ mod unit {
             lm.game
                 .players
                 .iter()
-                .all(|p| p.hero.is_none() || p.hero.as_ref().unwrap().name != "Ash"),
+                .all(|p| p.heroes.is_empty() || p.first_hero().unwrap().name != "Ash"),
             "the attacking hero is gone"
         );
     }
