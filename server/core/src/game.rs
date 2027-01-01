@@ -1001,6 +1001,9 @@ type BuildingCost = Vec<(Resource, u16)>;
 /// HoMM3's basic weekly growth (14 / 9 / 7 / 4 / 3 / 2 / 1 by level); the
 /// 30 / 60 / 120 price ladder is ours, since HoMM3's gold prices have no
 /// equivalent in a three-resource economy.
+/// M26-T1: the market's rate — two of one resource buy one of another.
+pub const TRADE_RATE: u16 = 2;
+
 /// M24-T1: two towns, two lines. A town sells its faction's creatures and
 /// nothing else — the cheapest way to make the two armies look different.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1195,6 +1198,12 @@ pub enum Intent {
         pos: Pos,
         count: u16,
     },
+    /// M26-T1: the market's rate — two of `give` buy `amount` of `take`.
+    Trade {
+        give: Resource,
+        take: Resource,
+        amount: u16,
+    },
     /// M19-T4: cast a spell on the ADVENTURE map.
     CastAdventure {
         spell: String,
@@ -1315,6 +1324,13 @@ pub enum Event {
         xp: u64,
     },
     /// M20-T2: the pick was taken — 0 scrap, 1 experience.
+    /// M26-T1: the market moved one resource into another.
+    Traded {
+        player: u8,
+        give: Resource,
+        take: Resource,
+        amount: u16,
+    },
     /// M25-T2: the guards fell and the dwelling changed hands.
     DwellingTaken {
         player: u8,
@@ -1415,6 +1431,8 @@ pub enum Reject {
     NoPendingArena,
     /// M25-T2: this dwelling is not yours (yet).
     NotFlagged,
+    /// M26-T1: a trade has to change the resource.
+    SameResource,
     /// M25-T2: the hero is not standing on the dwelling.
     NotAtDwelling,
     GameOver,
@@ -2272,6 +2290,7 @@ impl Match {
             Intent::ChooseChest { pick } => self.apply_choose_chest(pick),
             Intent::ChooseArena { pick } => self.apply_choose_arena(pick),
             Intent::RecruitAt { pos, count } => self.apply_recruit_at(pos, count),
+            Intent::Trade { give, take, amount } => self.apply_trade(give, take, amount),
             Intent::CastAdventure { spell, target } => self.apply_cast_adventure(&spell, target),
             Intent::EndTurn => self.apply_end_turn(),
         }
@@ -2299,6 +2318,48 @@ impl Match {
         }
         self.pending_chest = None;
         Ok(events)
+    }
+
+    /// M26-T1: the market — two of one resource buy one of another. The rate is
+    /// a constant, not a per-town number, so a replay prices it the same way.
+    fn apply_trade(
+        &mut self,
+        give: Resource,
+        take: Resource,
+        amount: u16,
+    ) -> Result<Vec<Event>, Reject> {
+        let player_id = self.current_player();
+        if give == take {
+            return Err(Reject::SameResource);
+        }
+        let town = self
+            .towns
+            .iter()
+            .find(|t| t.owner == player_id)
+            .ok_or(Reject::NotInTown)?;
+        if !town.buildings.contains(&"marketplace") {
+            return Err(Reject::NotUnlocked);
+        }
+        let Some(cost) = amount.checked_mul(TRADE_RATE) else {
+            return Err(Reject::NotEnoughResources);
+        };
+        let player = self.players.iter().find(|p| p.id == player_id).unwrap();
+        if player.stock(give) < cost {
+            return Err(Reject::NotEnoughResources);
+        }
+        let p = self.players.iter_mut().find(|p| p.id == player_id).unwrap();
+        Self::pay(p, &[(give, cost)]);
+        match take {
+            Resource::Scrap => p.scrap = p.scrap.saturating_add(amount),
+            Resource::Cells => p.cells = p.cells.saturating_add(amount),
+            Resource::Components => p.components = p.components.saturating_add(amount),
+        }
+        Ok(vec![Event::Traded {
+            player: player_id,
+            give,
+            take,
+            amount,
+        }])
     }
 
     /// M25-T2: buy creatures where they live. The hero must stand on a dwelling
@@ -3396,6 +3457,8 @@ impl Match {
             )),
             // M19-T3: the mage guild chain — its level caps what a visiting hero
             // can learn, so the three tiers are three ceilings.
+            // M26-T1: the market converts between resources, 2:1.
+            "marketplace" => Some((vec![(Resource::Scrap, 500), (Resource::Cells, 200)], None)),
             // M21-T2 (core half): the forge converts, it does not earn.
             "forge" => Some((
                 vec![(Resource::Scrap, 600), (Resource::Components, 300)],
@@ -3489,6 +3552,7 @@ impl Match {
             "den" => "den",
             "crypt" => "crypt",
             "forge" => "forge",
+            "marketplace" => "marketplace",
             "mage_guild" => "mage_guild",
             "mage_guild_2" => "mage_guild_2",
             "mage_guild_3" => "mage_guild_3",

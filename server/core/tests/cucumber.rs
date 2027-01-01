@@ -352,6 +352,42 @@ async fn spent_all(w: &mut GameWorld, name: String) {
 
 // ---- battle.feature steps (M2) ----
 
+// --- M26-T1: the market ---
+
+fn resource_named(name: &str) -> Resource {
+    match name {
+        "scrap" => Resource::Scrap,
+        "cells" => Resource::Cells,
+        _ => Resource::Components,
+    }
+}
+
+#[when(regex = r"^player (\d+) trades (\d+) ([a-z]+) for ([a-z]+)$")]
+async fn trade(w: &mut GameWorld, _player: u8, amount: u16, give: String, take: String) {
+    let res = w.game.as_mut().unwrap().apply(Intent::Trade {
+        give: resource_named(&give),
+        take: resource_named(&take),
+        amount,
+    });
+    w.last = Some(res);
+}
+
+#[when(regex = r"^player (\d+) tries to trade (\d+) ([a-z]+) for ([a-z]+)$")]
+async fn trade_try(w: &mut GameWorld, _player: u8, amount: u16, give: String, take: String) {
+    let res = w.game.as_mut().unwrap().apply(Intent::Trade {
+        give: resource_named(&give),
+        take: resource_named(&take),
+        amount,
+    });
+    w.last = Some(res);
+}
+
+#[then(regex = r"^the trade is rejected with ([A-Za-z]+)$")]
+async fn trade_rejected(w: &mut GameWorld, want: String) {
+    let got = format!("{:?}", w.last.as_ref().unwrap().as_ref().unwrap_err());
+    assert_eq!(got, want, "wrong reject for the trade");
+}
+
 // --- M25-T3: the bot and the map's teachers ---
 
 #[given(regex = r"^player (\d+) has drunk from the stone at \((\d+),(\d+)\)$")]
