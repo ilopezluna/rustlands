@@ -392,12 +392,11 @@ async fn defender_is_an_army(w: &mut WSWorld) {
         .filter(|s| s.side == 1 && s.count > 0)
         .map(|s| s.kind.as_str())
         .collect();
-    for want in ["riflemen", "archers"] {
-        assert!(
-            kinds.contains(&want),
-            "the defending side must field the bot's {want}"
-        );
-    }
+    // M24-T3: the bot is the Swarm seat — its starter ranks are raiders.
+    assert!(
+        kinds.contains(&"raiders"),
+        "the defending side must field the bot's raiders, got {kinds:?}"
+    );
 }
 
 #[when("player 1 quick-resolves the battle")]
