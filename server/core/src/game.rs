@@ -1590,6 +1590,28 @@ pub struct Player {
     pub heroes: Vec<Hero>,
 }
 
+/// M30: the war machines a hero can carry, one of each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MachineKind {
+    Ballista,
+    Catapult,
+}
+
+impl MachineKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            MachineKind::Ballista => "ballista",
+            MachineKind::Catapult => "catapult",
+        }
+    }
+
+    pub fn price(self) -> u16 {
+        1500
+    }
+}
+
+pub const ALL_MACHINES: [MachineKind; 2] = [MachineKind::Ballista, MachineKind::Catapult];
+
 /// M27-T1: a seat fields a roster, not a pawn.
 pub const MAX_HEROES: usize = 3;
 
