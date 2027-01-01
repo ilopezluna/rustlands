@@ -1201,6 +1201,13 @@ pub enum Intent {
         pos: Pos,
         count: u16,
     },
+    /// M27-T2: two heroes on one tile trade a stack.
+    HandOff {
+        from: String,
+        to: String,
+        kind: String,
+        count: u16,
+    },
     /// M26-T1: the market's rate — two of `give` buy `amount` of `take`.
     Trade {
         give: Resource,
@@ -1327,6 +1334,14 @@ pub enum Event {
         xp: u64,
     },
     /// M20-T2: the pick was taken — 0 scrap, 1 experience.
+    /// M27-T2: a stack changed hero hands.
+    HandedOff {
+        player: u8,
+        from: String,
+        to: String,
+        kind: String,
+        count: u16,
+    },
     /// M26-T1: the market moved one resource into another.
     Traded {
         player: u8,
@@ -2367,6 +2382,12 @@ impl Match {
             Intent::ChooseArena { pick } => self.apply_choose_arena(pick),
             Intent::RecruitAt { pos, count } => self.apply_recruit_at(pos, count),
             Intent::Trade { give, take, amount } => self.apply_trade(give, take, amount),
+            Intent::HandOff {
+                from,
+                to,
+                kind,
+                count,
+            } => self.apply_hand_off(&from, &to, &kind, count),
             Intent::CastAdventure { spell, target } => self.apply_cast_adventure(&spell, target),
             Intent::EndTurn => self.apply_end_turn(),
         }
@@ -2394,6 +2415,66 @@ impl Match {
         }
         self.pending_chest = None;
         Ok(events)
+    }
+
+    /// M27-T2: hero-to-hero hand-off. Both heroes belong to the acting seat and
+    /// must stand together — the town's garrison transfer (M11) is the twin.
+    fn apply_hand_off(
+        &mut self,
+        from: &str,
+        to: &str,
+        kind: &str,
+        count: u16,
+    ) -> Result<Vec<Event>, Reject> {
+        let player_id = self.current_player();
+        let roster = self
+            .players
+            .iter()
+            .find(|p| p.id == player_id)
+            .ok_or(Reject::UnknownHero)?;
+        let giver = roster.hero(from).ok_or(Reject::UnknownHero)?;
+        let taker = roster.hero(to).ok_or(Reject::UnknownHero)?;
+        if giver.pos != taker.pos {
+            return Err(Reject::NotTogether);
+        }
+        let have = giver
+            .army
+            .iter()
+            .find(|s| s.unit.kind == kind)
+            .map(|s| s.count)
+            .unwrap_or(0);
+        if count == 0 || count > have {
+            return Err(Reject::NotAvailable);
+        }
+        let unit = crate::battle::unit_kind(kind);
+        let player = self.players.iter_mut().find(|p| p.id == player_id).unwrap();
+        if let Some(h) = player.hero_mut(from) {
+            if let Some(i) = h.army.iter().position(|s| s.unit.kind == kind) {
+                h.army[i].count -= count;
+                if h.army[i].count == 0 {
+                    h.army.remove(i);
+                }
+            }
+        }
+        let Some(h) = player.hero_mut(to) else {
+            return Err(Reject::UnknownHero);
+        };
+        match h.army.iter_mut().find(|s| s.unit.kind == kind) {
+            Some(stack) => stack.count += count,
+            None => {
+                if h.army.len() >= 7 {
+                    return Err(Reject::ArmyFull);
+                }
+                h.army.push(HeroStack { unit, count });
+            }
+        }
+        Ok(vec![Event::HandedOff {
+            player: player_id,
+            from: from.to_string(),
+            to: to.to_string(),
+            kind: kind.to_string(),
+            count,
+        }])
     }
 
     /// M26-T1: the market — two of one resource buy one of another. The rate is

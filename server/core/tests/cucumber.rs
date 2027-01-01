@@ -393,6 +393,45 @@ async fn scrap_exactly(w: &mut GameWorld, player: u8, scrap: u16) {
     assert_eq!(p.scrap, scrap, "the bot traded without a market");
 }
 
+// --- M27-T2: hand-offs ---
+
+#[when(regex = r#"^"([A-Za-z]+)" hands (\d+) ([a-z ]+) to "([A-Za-z]+)"$"#)]
+async fn hands_off(w: &mut GameWorld, from: String, count: u16, kind: String, to: String) {
+    let res = w.game.as_mut().unwrap().apply(Intent::HandOff {
+        from,
+        to,
+        kind,
+        count,
+    });
+    w.last = Some(res);
+}
+
+#[when(
+    regex = r#"^player (\d+) tries to hand (\d+) ([a-z ]+) from "([A-Za-z]+)" to "([A-Za-z]+)"$"#
+)]
+async fn hands_off_try(
+    w: &mut GameWorld,
+    _player: u8,
+    count: u16,
+    kind: String,
+    from: String,
+    to: String,
+) {
+    let res = w.game.as_mut().unwrap().apply(Intent::HandOff {
+        from,
+        to,
+        kind,
+        count,
+    });
+    w.last = Some(res);
+}
+
+#[then(regex = r"^the hand-off is rejected with ([A-Za-z]+)$")]
+async fn hand_off_rejected(w: &mut GameWorld, want: String) {
+    let got = format!("{:?}", w.last.as_ref().unwrap().as_ref().unwrap_err());
+    assert_eq!(got, want, "wrong reject for the hand-off");
+}
+
 // --- M27-T1: the roster ---
 
 #[given(
