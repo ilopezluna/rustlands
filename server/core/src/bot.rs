@@ -94,7 +94,7 @@ pub fn play_turn(m: &mut Match, player: u8) -> Vec<Event> {
         };
         // Tie-break on the ladder's own order, so an army with nothing in it
         // buys the lowest rung it can sell and the choice stays readable.
-        order.sort_by_key(|kind| (thinness(kind), *kind == "", *kind));
+        order.sort_by_key(|kind| (thinness(kind), *kind));
         for kind in order {
             if m.recruit(player, kind, 1).is_ok() {
                 break;
