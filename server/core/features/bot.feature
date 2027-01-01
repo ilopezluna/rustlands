@@ -43,7 +43,8 @@ Feature: A rule-based bot drives the adventure map
     Given player 2 has built the barracks
     And player 2 has 500 scrap and 60 cells
     When the bot plays player 2's turn
-    Then player 2's town garrison holds "1 riflemen"
+    # M23-T2: the army already holds a rifleman, so the thin rung is the raider.
+    Then player 2's town garrison holds "1 raiders"
     And player 1 becomes the current player again
 
   Scenario: Nothing happens and the bot ends its turn

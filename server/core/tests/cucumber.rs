@@ -352,6 +352,69 @@ async fn spent_all(w: &mut GameWorld, name: String) {
 
 // ---- battle.feature steps (M2) ----
 
+// --- M23-T2: the bot's composition ---
+
+#[then(regex = r"^player (\d+)'s town garrison holds an? ([a-z ]+) stack$")]
+async fn garrison_has_kind(w: &mut GameWorld, player: u8, kind: String) {
+    let t = w
+        .game
+        .as_ref()
+        .unwrap()
+        .towns
+        .iter()
+        .find(|t| t.owner == player)
+        .unwrap();
+    assert!(
+        t.garrison
+            .iter()
+            .any(|s| s.unit.kind == kind && s.count > 0),
+        "the garrison holds no {kind}: {:?}",
+        t.garrison
+            .iter()
+            .map(|s| (s.unit.kind, s.count))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[then(regex = r"^player (\d+)'s town garrison does not hold an? ([a-z ]+) stack$")]
+async fn garrison_lacks_kind(w: &mut GameWorld, player: u8, kind: String) {
+    let t = w
+        .game
+        .as_ref()
+        .unwrap()
+        .towns
+        .iter()
+        .find(|t| t.owner == player)
+        .unwrap();
+    assert!(
+        !t.garrison
+            .iter()
+            .any(|s| s.unit.kind == kind && s.count > 0),
+        "the garrison bought a {kind} it did not need"
+    );
+}
+
+#[then(regex = r"^player (\d+)'s town garrison holds one stack$")]
+async fn garrison_one(w: &mut GameWorld, player: u8) {
+    let t = w
+        .game
+        .as_ref()
+        .unwrap()
+        .towns
+        .iter()
+        .find(|t| t.owner == player)
+        .unwrap();
+    assert_eq!(
+        t.garrison.len(),
+        1,
+        "one rung a turn, got {:?}",
+        t.garrison
+            .iter()
+            .map(|s| (s.unit.kind, s.count))
+            .collect::<Vec<_>>()
+    );
+}
+
 // --- M23-T1: the bot builds ---
 
 #[then(regex = r"^player (\d+)'s town queue holds one building$")]
