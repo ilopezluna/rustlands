@@ -68,6 +68,7 @@ scripts/dev.sh              # NO_OPEN=1 skips the browser; PORT/VITE_PORT overri
 | **M22** | The fight has more voices | Morale and luck rolled from a seed the armies carry (a good stack acts twice, a lucky blow lands hard), a town's walls and towers standing on the battle map, and one ability per upgraded kind |
 | **M23** | The AI plays the whole game | The bot climbs the town ladder a rung a turn, recruits the kind its army is thinnest in instead of the cheapest, and walks home when an enemy hero closes on its walls |
 | **M24** | The towns are not the same | Two factions with their own creature lines: a Settlers barracks sell riflemen and archers, a Swarm barracks sell raiders and scavengers, neither sells the other's, and each seat opens with its own ranks |
+| **M25** | The map has more to give | Learning stones that pay a thousand points once per seat, arenas that ask which stat to sharpen, and neutral dwellings you take by force and then buy from a week at a time |
 
 ## Why not build on an existing HoMM engine?
 
