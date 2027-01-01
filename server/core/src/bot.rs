@@ -72,7 +72,30 @@ pub fn play_turn(m: &mut Match, player: u8) -> Vec<Event> {
     if stands_on_own_town(m, player) {
         // M16-T3: the ladder M16-T1 completed, cheapest first; the recruit call
         // checks the price, the dwelling and the pool.
-        for kind in crate::game::unit_kinds() {
+        // M23-T2: buy what the ARMY is thinnest in, not the cheapest rung. An
+        // empty army falls back to the highest tier it can sell (the tie-break
+        // is the tier's own level), so a fresh hero buys up, and a hero with a
+        // column of riflemen buys the archers it has none of.
+        let mut order: Vec<&'static str> = crate::game::unit_kinds().to_vec();
+        let thinness = |kind: &str| -> u32 {
+            m.players
+                .iter()
+                .filter(|p| p.id == player)
+                .filter_map(|p| p.hero.as_ref())
+                .map(|h| {
+                    h.army
+                        .iter()
+                        .filter(|s| s.unit.kind == kind)
+                        .map(|s| u32::from(s.count))
+                        .sum::<u32>()
+                })
+                .next()
+                .unwrap_or(0)
+        };
+        // Tie-break on the ladder's own order, so an army with nothing in it
+        // buys the lowest rung it can sell and the choice stays readable.
+        order.sort_by_key(|kind| (thinness(kind), *kind == "", *kind));
+        for kind in order {
             if m.recruit(player, kind, 1).is_ok() {
                 break;
             }
