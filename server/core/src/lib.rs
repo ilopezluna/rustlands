@@ -88,6 +88,10 @@ pub enum Payload {
     Arena {
         pick: u8,
     },
+    /// M30-T3: buy a war machine at the smith.
+    BuyMachine {
+        kind: String,
+    },
     /// M25-T2: buy creatures at a dwelling the hero stands on.
     RecruitAt {
         pos: Pos,

@@ -654,6 +654,7 @@ fn handle_adventure(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Opti
         Payload::Chest { pick } => Intent::ChooseChest { pick },
         Payload::Arena { pick } => Intent::ChooseArena { pick },
         Payload::RecruitAt { pos, count } => Intent::RecruitAt { pos, count },
+        Payload::BuyMachine { kind } => Intent::BuyMachine { kind },
         // M19-T4: a map spell is an adventure-phase intent too.
         Payload::Adventure { spell, target } => Intent::CastAdventure { spell, target },
         _ => Intent::EndTurn,
