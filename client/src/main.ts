@@ -68,6 +68,7 @@ type View = {
       // M19-T3: the book the hero's mage guild taught (owner-only, like skills).
       spells?: string[];
       army: { kind: string; count: number }[];
+      machines?: string[];
     } | null;
     // M27-T3: the whole roster; `hero` above is the first of them.
     heroes?: {
@@ -76,6 +77,7 @@ type View = {
       movement_points: number;
       level?: number;
       army: { kind: string; count: number }[];
+      machines?: string[];
     }[];
   }[];
   piles: { pos: Pos; resource: string; amount: number }[];
@@ -463,6 +465,38 @@ function adventureHudRender(): void {
     }
     host.dataset.book = want;
   }
+  // M30-T3: the machines a hero carries, and the smith's offer while in town.
+  const meHero = v?.players.find((p) => p.id === v?.you)?.hero;
+  const machBar = document.getElementById("machineBar");
+  if (machBar) {
+    const held = meHero?.machines ?? [];
+    const tw = v?.towns.find((t) => t.owner === v?.you);
+    const smith = state.inTown && tw?.buildings.includes("blacksmith");
+    const want = `${held.join(",")}|${smith}`;
+    if (machBar.dataset.want !== want) {
+      machBar.replaceChildren();
+      for (const m of held) {
+        const el = document.createElement("span");
+        el.textContent = `⚙ ${m}`;
+        el.style.color = "#c9a0ff";
+        machBar.append(el);
+      }
+      if (smith) {
+        for (const [kind, price] of [
+          ["ballista", 1500],
+          ["catapult", 1500],
+        ] as [string, number][]) {
+          if (held.includes(kind)) continue;
+          const el = document.createElement("button");
+          el.textContent = `buy ${kind} (${price}s)`;
+          el.onclick = () => send({ type: "buymachine", kind });
+          machBar.append(el);
+        }
+      }
+      machBar.dataset.want = want;
+    }
+    machBar.style.display = held.length || smith ? "contents" : "none";
+  }
   // M27-T3: the roster strip — one chip per hero, the active one gold.
   const strip = document.getElementById("heroStrip");
   if (strip) {
@@ -815,6 +849,12 @@ const TOWN_BUILDINGS = {
   },
   barracks: { name: "Barracks", cost: "400 scrap + 200 cells", short: "400s 200c", need: [] },
   marketplace: { name: "Market", cost: "500 scrap + 200 cells", short: "500s 200c", need: [] },
+  blacksmith: {
+    name: "Smith",
+    cost: "800 scrap + 400 cells",
+    short: "800s 400c",
+    need: [],
+  },
   foundry: {
     name: "Foundry",
     cost: "1200 scrap + 600 cells + 200 comp",
@@ -902,7 +942,7 @@ const TOWN_TABS: { label: string; cards: TownBuilding[] }[] = [
   { label: "Forts", cards: ["fort", "citadel", "castle", "forge"] },
   { label: "Guilds", cards: ["mage_guild", "mage_guild_2", "mage_guild_3"] },
   // M29-T2: the fourth and fifth rungs have their own row.
-  { label: "Works", cards: ["foundry", "pit", "arsenal", "spire"] },
+  { label: "Works", cards: ["foundry", "pit", "arsenal", "spire", "blacksmith"] },
 ];
 
 // M16-T2: the recruit panel reads the core's ladder — [level, growth, price] —
@@ -944,7 +984,7 @@ function townSprite(name: string): SpriteKey {
     : name === "town_hall"
     ? "town_town_hall"
     : name === "barracks" || name === "den" || name === "forge" || name === "marketplace"
-    || name === "foundry" || name === "pit"
+    || name === "foundry" || name === "pit" || name === "blacksmith"
     ? "town_barracks"
     : name === "archery_range" || name === "kennel"
     ? "town_archery_range"
