@@ -637,6 +637,7 @@ fn handle_adventure(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Opti
         Payload::LevelUp { pick } => Intent::ChooseLevelUp { pick },
         // M20-T2: the chest pick is an adventure-phase intent like a move.
         Payload::Chest { pick } => Intent::ChooseChest { pick },
+        Payload::Arena { pick } => Intent::ChooseArena { pick },
         // M19-T4: a map spell is an adventure-phase intent too.
         Payload::Adventure { spell, target } => Intent::CastAdventure { spell, target },
         _ => Intent::EndTurn,
