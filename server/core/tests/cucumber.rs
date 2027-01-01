@@ -233,7 +233,7 @@ async fn raiders_gone(w: &mut GameWorld) {
 async fn hero_lost(w: &mut GameWorld, player: u8) {
     let game = w.game.as_ref().unwrap();
     let p = game.players.iter().find(|p| p.id == player).unwrap();
-    assert!(p.hero.is_none());
+    assert!(p.heroes.is_empty());
 }
 
 #[then(regex = r#"player (\d+) is eliminated"#)]
@@ -296,7 +296,7 @@ async fn given_eliminated(w: &mut GameWorld, player: u8) {
         .find(|p| p.id == player)
         .unwrap();
     p.alive = false;
-    p.hero = None;
+    p.heroes.clear();
 }
 
 #[when(regex = r#"player (\d+) ends their turn"#)]
@@ -318,7 +318,7 @@ async fn current_player_is(w: &mut GameWorld, player: u8) {
 #[given("both heroes spent their movement points")]
 async fn heroes_spent(w: &mut GameWorld) {
     for p in &mut w.game.as_mut().unwrap().players {
-        if let Some(h) = &mut p.hero {
+        if let Some(h) = p.first_hero_mut() {
             h.movement_points = 0;
         }
     }
@@ -327,7 +327,7 @@ async fn heroes_spent(w: &mut GameWorld) {
 #[then("every hero's movement points are reset")]
 async fn mp_reset(w: &mut GameWorld) {
     for p in w.game.as_ref().unwrap().players.iter() {
-        if let Some(h) = &p.hero {
+        if let Some(h) = p.first_hero() {
             // The daily refill is the slowest stack's allowance (M13-T2).
             assert_eq!(
                 h.movement_points,
@@ -391,6 +391,53 @@ async fn scrap_exactly(w: &mut GameWorld, player: u8, scrap: u16) {
         .find(|p| p.id == player)
         .unwrap();
     assert_eq!(p.scrap, scrap, "the bot traded without a market");
+}
+
+// --- M27-T1: the roster ---
+
+#[given(
+    regex = r"^player (\d+) fields a second hero at \((\d+),(\d+)\) with (\d+) movement points$"
+)]
+async fn second_hero(w: &mut GameWorld, player: u8, x: u8, y: u8, mp: u16) {
+    let game = w.game.as_mut().unwrap();
+    game.hire_hero(player).expect("a second hire");
+    let name = game
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .and_then(|p| p.heroes.last())
+        .map(|h| h.name.clone())
+        .expect("the new hero");
+    let h = game.hero_mut(&name);
+    h.pos = Pos { x, y };
+    h.movement_points = mp;
+}
+
+#[when(regex = r#"^the aftermath slays "([A-Za-z]+)"$"#)]
+async fn aftermath_slays_named(w: &mut GameWorld, name: String) {
+    let events = w.game.as_mut().unwrap().kill_hero_named(&name);
+    w.last = Some(Ok(events));
+}
+
+#[when(regex = r"^player (\d+) fills the roster with (\d+) heroes$")]
+async fn hire_many(w: &mut GameWorld, player: u8, times: u8) {
+    let game = w.game.as_mut().unwrap();
+    for _ in 0..times {
+        game.hire_hero(player).expect("a hire of the roster");
+    }
+}
+
+#[then(regex = r"^player (\d+) fields (\d+) heroes$")]
+async fn fields_heroes(w: &mut GameWorld, player: u8, count: usize) {
+    let p = w
+        .game
+        .as_ref()
+        .unwrap()
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap();
+    assert_eq!(p.heroes.len(), count, "the seat's roster");
 }
 
 // --- M26-T1: the market ---
@@ -530,7 +577,7 @@ async fn walk_away_and_back(w: &mut GameWorld, player: u8, x: u8, y: u8) {
         .players
         .iter()
         .find(|p| p.id == player)
-        .and_then(|p| p.hero.as_ref())
+        .and_then(|p| p.first_hero())
         .map(|h| h.name.clone())
         .unwrap();
     let away = Pos {
@@ -585,7 +632,7 @@ async fn hero_attack(w: &mut GameWorld, player: u8, attack: i32) {
         .players
         .iter()
         .find(|p| p.id == player)
-        .and_then(|p| p.hero.as_ref())
+        .and_then(|p| p.first_hero())
         .expect("a hero");
     assert_eq!(i32::from(h.attack), attack, "the hero's attack");
 }
@@ -1455,7 +1502,7 @@ async fn garrison_transfer(
         .players
         .iter()
         .find(|p| p.id == player)
-        .and_then(|p| p.hero.as_ref())
+        .and_then(|p| p.first_hero())
         .and_then(|h| h.army.iter().find(|s| s.unit.kind == unit))
         .map(|s| s.count)
         .or_else(|| {
@@ -1674,7 +1721,7 @@ async fn army_holds_stack(w: &mut GameWorld, name: String, kind: String) {
     let hero = m
         .players
         .iter()
-        .filter_map(|p| p.hero.as_ref())
+        .filter_map(|p| p.first_hero())
         .find(|h| h.name == name)
         .expect("hero in the match");
     assert!(
@@ -1693,7 +1740,7 @@ async fn army_holds_no_stack(w: &mut GameWorld, name: String, kind: String) {
     let hero = m
         .players
         .iter()
-        .filter_map(|p| p.hero.as_ref())
+        .filter_map(|p| p.first_hero())
         .find(|h| h.name == name)
         .expect("hero in the match");
     assert!(
@@ -1858,8 +1905,8 @@ async fn hero_on_xp(w: &mut GameWorld, name: String, _player: u8, xp: u64) {
     let hero = game
         .players
         .iter_mut()
-        .find(|p| p.hero.as_ref().map(|h| h.name == name).unwrap_or(false))
-        .and_then(|p| p.hero.as_mut())
+        .find(|p| p.first_hero().map(|h| h.name == name).unwrap_or(false))
+        .and_then(|p| p.first_hero_mut())
         .expect("hero in the match");
     hero.xp = xp;
 }
@@ -1878,8 +1925,8 @@ async fn hero_knowledge(w: &mut GameWorld, name: String, _player: u8, knowledge:
     let hero = game
         .players
         .iter_mut()
-        .find(|p| p.hero.as_ref().map(|h| h.name == name).unwrap_or(false))
-        .and_then(|p| p.hero.as_mut())
+        .find(|p| p.first_hero().map(|h| h.name == name).unwrap_or(false))
+        .and_then(|p| p.first_hero_mut())
         .expect("hero in the match");
     hero.knowledge = knowledge;
 }
@@ -1890,8 +1937,8 @@ async fn hero_spends_all_mana(w: &mut GameWorld, name: String, _player: u8) {
     let hero = game
         .players
         .iter_mut()
-        .find(|p| p.hero.as_ref().map(|h| h.name == name).unwrap_or(false))
-        .and_then(|p| p.hero.as_mut())
+        .find(|p| p.first_hero().map(|h| h.name == name).unwrap_or(false))
+        .and_then(|p| p.first_hero_mut())
         .expect("hero in the match");
     hero.mana = 0;
 }
@@ -1902,7 +1949,7 @@ async fn hero_mana_cap(w: &mut GameWorld, name: String, cap: u16) {
     let hero = game
         .players
         .iter()
-        .filter_map(|p| p.hero.as_ref())
+        .filter_map(|p| p.first_hero())
         .find(|h| h.name == name)
         .expect("hero in the match");
     assert_eq!(hero.mana_max(), cap, "{name}'s spell-point cap");
@@ -1914,7 +1961,7 @@ async fn hero_mana_is(w: &mut GameWorld, name: String, mana: u16) {
     let hero = game
         .players
         .iter()
-        .filter_map(|p| p.hero.as_ref())
+        .filter_map(|p| p.first_hero())
         .find(|h| h.name == name)
         .expect("hero in the match");
     assert_eq!(hero.mana, mana, "{name}'s spell points");
@@ -1926,7 +1973,7 @@ async fn hero_stats_are(w: &mut GameWorld, name: String, atk: u8, def: u8) {
     let hero = game
         .players
         .iter()
-        .filter_map(|p| p.hero.as_ref())
+        .filter_map(|p| p.first_hero())
         .find(|h| h.name == name)
         .expect("hero in the match");
     assert_eq!(
@@ -1972,7 +2019,7 @@ fn hero_named<'a>(
 ) -> &'a rustlands_core::game::Hero {
     game.players
         .iter()
-        .filter_map(|p| p.hero.as_ref())
+        .filter_map(|p| p.first_hero())
         .find(|h| h.name == name)
         .expect("hero in the match")
 }
@@ -1985,8 +2032,8 @@ async fn hero_pending_offer(w: &mut GameWorld, name: String, _player: u8, a: Str
     let hero = game
         .players
         .iter_mut()
-        .find(|p| p.hero.as_ref().map(|h| h.name == name).unwrap_or(false))
-        .and_then(|p| p.hero.as_mut())
+        .find(|p| p.first_hero().map(|h| h.name == name).unwrap_or(false))
+        .and_then(|p| p.first_hero_mut())
         .expect("hero in the match");
     hero.pending.push(rustlands_core::game::LevelUpOffer {
         level: hero.level + 1,
@@ -2010,8 +2057,8 @@ async fn hero_pending_skill_offer(
     let hero = game
         .players
         .iter_mut()
-        .find(|p| p.hero.as_ref().map(|h| h.name == name).unwrap_or(false))
-        .and_then(|p| p.hero.as_mut())
+        .find(|p| p.first_hero().map(|h| h.name == name).unwrap_or(false))
+        .and_then(|p| p.first_hero_mut())
         .expect("hero in the match");
     hero.pending.push(rustlands_core::game::LevelUpOffer {
         level: hero.level + 1,
@@ -2132,7 +2179,7 @@ async fn hero_level_xp(w: &mut GameWorld, name: String, level: u16, xp: u64) {
     let hero = game
         .players
         .iter()
-        .filter_map(|p| p.hero.as_ref())
+        .filter_map(|p| p.first_hero())
         .find(|h| h.name == name)
         .expect("hero in the match");
     assert_eq!(hero.level, level, "{name}'s level");
@@ -2156,8 +2203,8 @@ async fn hero_skill_rank(w: &mut GameWorld, name: String, _player: u8, skill: St
     let hero = game
         .players
         .iter_mut()
-        .find(|p| p.hero.as_ref().map(|h| h.name == name).unwrap_or(false))
-        .and_then(|p| p.hero.as_mut())
+        .find(|p| p.first_hero().map(|h| h.name == name).unwrap_or(false))
+        .and_then(|p| p.first_hero_mut())
         .expect("hero in the match");
     let kind = skill_named(&skill);
     hero.skills.retain(|s| s.kind != kind);
@@ -2170,8 +2217,8 @@ async fn hero_all_skills(w: &mut GameWorld, name: String, _player: u8, rank: u8)
     let hero = game
         .players
         .iter_mut()
-        .find(|p| p.hero.as_ref().map(|h| h.name == name).unwrap_or(false))
-        .and_then(|p| p.hero.as_mut())
+        .find(|p| p.first_hero().map(|h| h.name == name).unwrap_or(false))
+        .and_then(|p| p.first_hero_mut())
         .expect("hero in the match");
     hero.skills = rustlands_core::game::ALL_SKILLS
         .iter()
@@ -2445,7 +2492,10 @@ async fn eliminated_check(w: &mut GameWorld, player: u8) {
     let p = game.players.iter().find(|p| p.id == player).unwrap();
     assert!(!p.alive, "an eliminated player must not be alive");
     // The hero and every board trace of the loser go with the match's end.
-    assert!(p.hero.is_none(), "an eliminated player must have no hero");
+    assert!(
+        p.heroes.is_empty(),
+        "an eliminated player must have no hero"
+    );
 }
 
 // --- M12-T1 hero spells ---
@@ -2527,7 +2577,7 @@ async fn hero_visits_town(w: &mut GameWorld, player: u8) {
         .players
         .iter()
         .find(|p| p.id == player)
-        .and_then(|p| p.hero.as_ref())
+        .and_then(|p| p.first_hero())
         .expect("the seat fields a hero")
         .name
         .clone();
@@ -2568,8 +2618,7 @@ fn book_of(w: &GameWorld, player: u8) -> Vec<String> {
         .iter()
         .find(|p| p.id == player)
         .unwrap()
-        .hero
-        .as_ref()
+        .first_hero()
         .expect("the seat fields a hero");
     hero.spells
         .iter()
@@ -2598,7 +2647,7 @@ async fn hero_knows_one(w: &mut GameWorld, player: u8, spell: String) {
     game.players
         .iter_mut()
         .find(|p| p.id == player)
-        .and_then(|p| p.hero.as_mut())
+        .and_then(|p| p.first_hero_mut())
         .expect("the seat fields a hero")
         .learn_spell(kind);
 }
@@ -2616,7 +2665,7 @@ async fn hero_walks_away(w: &mut GameWorld, player: u8) {
         .players
         .iter()
         .find(|p| p.id == player)
-        .and_then(|p| p.hero.as_ref())
+        .and_then(|p| p.first_hero())
         .expect("the seat fields a hero")
         .name
         .clone();
@@ -2661,7 +2710,7 @@ async fn hero_stands_home(w: &mut GameWorld, player: u8) {
         .players
         .iter()
         .find(|p| p.id == player)
-        .and_then(|p| p.hero.as_ref())
+        .and_then(|p| p.first_hero())
         .expect("the seat fields a hero");
     assert_eq!(hero.pos, town, "the hero is not standing in its town");
 }
@@ -2936,8 +2985,7 @@ async fn hero_does_not_know(w: &mut GameWorld, player: u8, spell: String) {
         .iter()
         .find(|p| p.id == player)
         .unwrap()
-        .hero
-        .as_ref()
+        .first_hero()
         .unwrap();
     assert!(!hero.knows(kind), "player {player} knows {spell}");
 }
@@ -2951,8 +2999,7 @@ async fn hero_learns_twice(w: &mut GameWorld, player: u8, spell: String) {
         .iter_mut()
         .find(|p| p.id == player)
         .unwrap()
-        .hero
-        .as_mut()
+        .first_hero_mut()
         .unwrap();
     hero.learn_spell(kind);
     hero.learn_spell(kind);
@@ -3066,8 +3113,7 @@ async fn hero_mana(w: &mut GameWorld, player: u8, mana: u16) {
         .iter()
         .find(|p| p.id == player)
         .unwrap()
-        .hero
-        .as_ref()
+        .first_hero()
         .unwrap();
     assert_eq!(hero.mana, mana, "hero mana");
 }
@@ -3080,8 +3126,7 @@ async fn hero_mana_max(w: &mut GameWorld, player: u8, max: u16) {
         .iter()
         .find(|p| p.id == player)
         .unwrap()
-        .hero
-        .as_ref()
+        .first_hero()
         .unwrap();
     assert_eq!(hero.mana_max(), max, "hero mana max");
 }
@@ -3098,8 +3143,7 @@ async fn hero_reaches_knowledge(w: &mut GameWorld, player: u8, knowledge: u8) {
         .iter_mut()
         .find(|p| p.id == player)
         .unwrap()
-        .hero
-        .as_mut()
+        .first_hero_mut()
         .unwrap()
         .knowledge = knowledge;
 }

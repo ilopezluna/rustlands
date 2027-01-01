@@ -1071,7 +1071,10 @@ pub fn mana_max(knowledge: u8) -> u16 {
 }
 
 /// The names a hired hero can take, in order; the first one nobody fields wins.
-pub const HERO_NAMES: [&str; 4] = ["Ash", "Bolt", "Cinder", "Dune"];
+// M27-T1: a roster of three per seat needs room for six names.
+pub const HERO_NAMES: [&str; 8] = [
+    "Ash", "Bolt", "Cinder", "Dune", "Ember", "Flint", "Grit", "Harrow",
+];
 
 /// M15-T3: the next free hero name, so two seats never share one.
 fn hero_name(players: &[Player]) -> &'static str {
@@ -1080,7 +1083,7 @@ fn hero_name(players: &[Player]) -> &'static str {
         .find(|n| {
             !players
                 .iter()
-                .filter_map(|p| p.hero.as_ref())
+                .flat_map(|p| p.heroes.iter())
                 .any(|h| h.name == **n)
         })
         .copied()
@@ -1415,6 +1418,10 @@ pub enum Reject {
     NoTown,
     /// M15-T3: the seat already fields a hero.
     HasHero,
+    /// M27-T1: the seat's roster is full.
+    HeroCap,
+    /// M27-T2: the two heroes are not standing together.
+    NotTogether,
     /// M11-T2: a 7-stack army with no stack of that kind to merge into.
     ArmyFull,
     /// M17-T2: no level-up is waiting for a pick.
@@ -1447,10 +1454,32 @@ pub struct Player {
     pub cells: u16,
     pub components: u16,
     pub alive: bool,
-    pub hero: Option<Hero>,
+    /// M27-T1: the seat's roster — up to `MAX_HEROES`, addressed by name.
+    pub heroes: Vec<Hero>,
 }
 
+/// M27-T1: a seat fields a roster, not a pawn.
+pub const MAX_HEROES: usize = 3;
+
 impl Player {
+    /// The seat's first hero — what every single-hero code path means.
+    pub fn first_hero(&self) -> Option<&Hero> {
+        self.heroes.first()
+    }
+
+    pub fn first_hero_mut(&mut self) -> Option<&mut Hero> {
+        self.heroes.first_mut()
+    }
+
+    /// M27-T1: the hero with this name, if this seat owns it.
+    pub fn hero(&self, name: &str) -> Option<&Hero> {
+        self.heroes.iter().find(|h| h.name == name)
+    }
+
+    pub fn hero_mut(&mut self, name: &str) -> Option<&mut Hero> {
+        self.heroes.iter_mut().find(|h| h.name == name)
+    }
+
     pub fn stock(&self, resource: Resource) -> u16 {
         match resource {
             Resource::Scrap => self.scrap,
@@ -1664,6 +1693,46 @@ pub struct TownView {
     pub available: Vec<HeroStackView>,
 }
 
+/// M27-T1: one hero as a seat sees it. `owner` decides what is private: the
+/// book, the bag, the skills and the level-up offers.
+fn hero_view(h: &Hero, owner: bool) -> HeroView {
+    HeroView {
+        name: h.name.clone(),
+        pos: h.pos,
+        movement_points: h.movement_points,
+        level: h.level,
+        xp: h.xp,
+        mana: h.mana,
+        mana_max: h.mana_max(),
+        attack: h.attack,
+        defense: h.defense,
+        power: h.power,
+        knowledge: h.knowledge,
+        skills: if owner { h.skills.clone() } else { vec![] },
+        artifacts: if owner { h.artifacts.clone() } else { vec![] },
+        spells: if owner { h.spells.clone() } else { vec![] },
+        pending: if owner {
+            h.pending
+                .iter()
+                .map(|o| LevelUpOfferView {
+                    level: o.level,
+                    options: o.options,
+                })
+                .collect()
+        } else {
+            vec![]
+        },
+        army: h
+            .army
+            .iter()
+            .map(|s| HeroStackView {
+                kind: s.unit.kind.to_string(),
+                count: s.count,
+            })
+            .collect(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayerView {
     pub id: u8,
@@ -1671,6 +1740,10 @@ pub struct PlayerView {
     #[serde(default)]
     pub faction: String,
     pub alive: bool,
+    /// M27-T1: the whole roster; `hero` below stays as the first of them so
+    /// older readers (and the client before the strip) keep working.
+    #[serde(default)]
+    pub heroes: Vec<HeroView>,
     pub scrap: u16,
     pub cells: u16,
     pub components: u16,
@@ -1848,6 +1921,7 @@ impl MatchView {
                     id: 1,
                     faction: Faction::Settlers.name().to_string(),
                     alive: true,
+                    heroes: vec![],
                     scrap: 0,
                     cells: 0,
                     components: 0,
@@ -1857,6 +1931,7 @@ impl MatchView {
                     id: 2,
                     faction: Faction::Settlers.name().to_string(),
                     alive: true,
+                    heroes: vec![],
                     scrap: 0,
                     cells: 0,
                     components: 0,
@@ -1906,7 +1981,7 @@ impl Match {
                     cells: 400,
                     components: 100,
                     alive: true,
-                    hero: Some(hero_starter("Ash", 1, P1_START, Faction::Settlers)),
+                    heroes: vec![hero_starter("Ash", 1, P1_START, Faction::Settlers)],
                 },
                 Player {
                     id: 2,
@@ -1915,7 +1990,7 @@ impl Match {
                     cells: 400,
                     components: 100,
                     alive: true,
-                    hero: Some(hero_starter("Bolt", 2, P2_START, Faction::Swarm)),
+                    heroes: vec![hero_starter("Bolt", 2, P2_START, Faction::Swarm)],
                 },
             ],
             neutrals: vec![],
@@ -1974,7 +2049,7 @@ impl Match {
             .chain(
                 self.players
                     .iter()
-                    .filter_map(|p| p.hero.as_ref())
+                    .flat_map(|p| p.heroes.iter())
                     .filter(|h| h.owner == player_id)
                     .map(|h| (h.pos, HERO_SIGHT + h.skill_rank(SkillKind::Scouting))),
             );
@@ -2061,7 +2136,7 @@ impl Match {
             || self
                 .players
                 .iter()
-                .filter_map(|p| p.hero.as_ref())
+                .flat_map(|p| p.heroes.iter())
                 .any(|h| h.pos == pos)
     }
 
@@ -2070,9 +2145,10 @@ impl Match {
     }
 
     pub fn hero(&self, name: &str) -> &Hero {
+        // M27-T1: every hero on every seat, not just the seat's first.
         self.players
             .iter()
-            .filter_map(|p| p.hero.as_ref())
+            .flat_map(|p| p.heroes.iter())
             .find(|h| h.name == name)
             .unwrap()
     }
@@ -2081,7 +2157,7 @@ impl Match {
     pub fn hero_mut(&mut self, name: &str) -> &mut Hero {
         self.players
             .iter_mut()
-            .filter_map(|p| p.hero.as_mut())
+            .flat_map(|p| p.heroes.iter_mut())
             .find(|h| h.name == name)
             .unwrap()
     }
@@ -2171,7 +2247,7 @@ impl Match {
         self.place_neutral(RAIDER, 4, Pos { x: 5, y: 2 });
         // M3: standard armies carry a ranged element too (composition T1).
         for p in &mut self.players {
-            if let Some(h) = p.hero.as_mut() {
+            if let Some(h) = p.first_hero_mut() {
                 h.army.push(HeroStack {
                     unit: crate::game::ARCHER,
                     count: 4,
@@ -2370,7 +2446,7 @@ impl Match {
             .players
             .iter()
             .find(|p| p.id == player)
-            .and_then(|p| p.hero.as_ref())
+            .and_then(|p| p.first_hero())
             .ok_or(Reject::UnknownHero)?;
         if hero.pos != pos {
             return Err(Reject::NotAtDwelling);
@@ -2397,7 +2473,7 @@ impl Match {
         }
         let p = self.players.iter_mut().find(|p| p.id == player).unwrap();
         Self::pay(p, &[(Resource::Cells, total)]);
-        let hero = p.hero.as_mut().ok_or(Reject::UnknownHero)?;
+        let hero = p.first_hero_mut().ok_or(Reject::UnknownHero)?;
         let unit = crate::battle::unit_kind(kind);
         match hero.army.iter_mut().find(|s| s.unit.kind == kind) {
             Some(stack) => stack.count += count,
@@ -2465,7 +2541,7 @@ impl Match {
             .players
             .iter_mut()
             .find(|p| p.id == pending.player)
-            .and_then(|p| p.hero.as_mut())
+            .and_then(|p| p.first_hero_mut())
             .ok_or(Reject::NoPendingArena)?;
         if pick == 0 {
             hero.attack += 2;
@@ -2505,7 +2581,7 @@ impl Match {
             .iter()
             .position(|p| p.id == id)
             .ok_or(Reject::UnknownHero)?;
-        let hero = self.players[idx].hero.as_ref().ok_or(Reject::UnknownHero)?;
+        let hero = self.players[idx].first_hero().ok_or(Reject::UnknownHero)?;
         if !hero.knows(kind) {
             return Err(Reject::UnknownSpell);
         }
@@ -2518,7 +2594,7 @@ impl Match {
             // Town portal: the hero goes home, the only teleport we have.
             SpellKind::TownPortal => {
                 let home = town.ok_or(Reject::NoTown)?;
-                let hero = self.players[idx].hero.as_mut().unwrap();
+                let hero = self.players[idx].first_hero_mut().unwrap();
                 hero.mana -= spec.cost;
                 hero.pos = home;
                 let name = hero.name.clone();
@@ -2531,7 +2607,7 @@ impl Match {
             // Far sight: a disc of the map stays remembered, for good.
             SpellKind::FarSight => {
                 let at = target.expect("tile spells demand a target above");
-                let hero = self.players[idx].hero.as_mut().unwrap();
+                let hero = self.players[idx].first_hero_mut().unwrap();
                 hero.mana -= spec.cost;
                 self.seen[idx][tile_index(at.x, at.y)] = true;
                 const FAR_SIGHT_RADIUS: i16 = 4;
@@ -2566,7 +2642,7 @@ impl Match {
             .iter_mut()
             .find(|p| p.id == id)
             .ok_or(Reject::UnknownHero)?;
-        let hero = player.hero.as_mut().ok_or(Reject::UnknownHero)?;
+        let hero = player.first_hero_mut().ok_or(Reject::UnknownHero)?;
         let offer = *hero.pending.first().ok_or(Reject::NoPendingLevelUp)?;
         let picked = *offer
             .options
@@ -2628,62 +2704,18 @@ impl Match {
                     scrap: p.scrap,
                     cells: p.cells,
                     components: p.components,
+                    // M27-T1: the roster, each hero by the same fog rule.
+                    heroes: p
+                        .heroes
+                        .iter()
+                        .filter(|h| p.id == you || visible[at(h.pos)])
+                        .map(|h| hero_view(h, p.id == you))
+                        .collect(),
                     // Your own hero always; an enemy hero only while in sight.
                     hero: p
-                        .hero
-                        .as_ref()
+                        .first_hero()
                         .filter(|h| p.id == you || visible[at(h.pos)])
-                        .map(|h| HeroView {
-                            name: h.name.clone(),
-                            pos: h.pos,
-                            movement_points: h.movement_points,
-                            level: h.level,
-                            xp: h.xp,
-                            mana: h.mana,
-                            mana_max: h.mana_max(),
-                            attack: h.attack,
-                            defense: h.defense,
-                            power: h.power,
-                            knowledge: h.knowledge,
-                            // M17-T3: skills are the owner's business too.
-                            skills: if p.id == you {
-                                h.skills.clone()
-                            } else {
-                                vec![]
-                            },
-                            // M18-T1: and so is what the hero carries.
-                            artifacts: if p.id == you {
-                                h.artifacts.clone()
-                            } else {
-                                vec![]
-                            },
-                            // M19-T1: the book is the owner's business too.
-                            spells: if p.id == you {
-                                h.spells.clone()
-                            } else {
-                                vec![]
-                            },
-                            // M17-T2: an offer is the owner's business alone.
-                            pending: if p.id == you {
-                                h.pending
-                                    .iter()
-                                    .map(|o| LevelUpOfferView {
-                                        level: o.level,
-                                        options: o.options,
-                                    })
-                                    .collect()
-                            } else {
-                                vec![]
-                            },
-                            army: h
-                                .army
-                                .iter()
-                                .map(|s| HeroStackView {
-                                    kind: s.unit.kind.to_string(),
-                                    count: s.count,
-                                })
-                                .collect(),
-                        }),
+                        .map(|h| hero_view(h, p.id == you)),
                 })
                 .collect(),
             // Static things are remembered once seen; moving stacks only while
@@ -2844,7 +2876,7 @@ impl Match {
                 .players
                 .iter()
                 .find(|p| p.id == you)
-                .and_then(|p| p.hero.as_ref())
+                .and_then(|p| p.first_hero())
                 .map(|h| {
                     h.spells
                         .iter()
@@ -2881,7 +2913,7 @@ impl Match {
             let h = self
                 .players
                 .iter()
-                .filter_map(|p| p.hero.as_ref())
+                .flat_map(|p| p.heroes.iter())
                 .find(|h| h.name == name);
             let h = h.ok_or(Reject::UnknownHero)?;
             if h.owner != self.current_player() {
@@ -2896,7 +2928,7 @@ impl Match {
         };
         let mut blocked = vec![];
         for p in &self.players {
-            if let Some(h) = &p.hero {
+            if let Some(h) = p.first_hero() {
                 if h.name != name {
                     blocked.push(h.pos);
                 }
@@ -3000,7 +3032,7 @@ impl Match {
             let defender = self
                 .players
                 .iter()
-                .filter_map(|p| p.hero.as_ref())
+                .flat_map(|p| p.heroes.iter())
                 .find(|h| h.pos == to)
                 .map(|h| h.owner);
             if defender.is_some() && defender != Some(owner) {
@@ -3193,7 +3225,7 @@ impl Match {
             .players
             .iter_mut()
             .find(|p| p.id == player_id)
-            .and_then(|p| p.hero.as_mut())
+            .and_then(|p| p.first_hero_mut())
         else {
             return vec![];
         };
@@ -3233,7 +3265,7 @@ impl Match {
         if let Some(h) = self
             .players
             .get_mut(old)
-            .and_then(|p| p.hero.as_mut())
+            .and_then(|p| p.first_hero_mut())
             .filter(|h| !h.pending.is_empty())
         {
             while !h.pending.is_empty() {
@@ -3248,7 +3280,7 @@ impl Match {
         if wrapped {
             self.day += 1;
             for p in &mut self.players {
-                if let Some(h) = &mut p.hero {
+                if let Some(h) = p.first_hero_mut() {
                     h.movement_points = h.daily_allowance();
                     h.mana = h.daily_mana(); // M17-T1 cap + M17-T3 mysticism
                 }
@@ -3320,7 +3352,7 @@ impl Match {
                 .players
                 .iter()
                 .filter_map(|p| {
-                    let h = p.hero.as_ref()?;
+                    let h = p.first_hero()?;
                     self.towns
                         .iter()
                         .any(|t| t.owner == p.id && t.pos == h.pos)
@@ -3351,7 +3383,7 @@ impl Match {
     /// The 7-slot cap holds: survivors come from ≤ 7 battle stacks already.
     pub fn set_army(&mut self, player_id: u8, army: Vec<HeroStack>) {
         if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
-            if let Some(h) = p.hero.as_mut() {
+            if let Some(h) = p.first_hero_mut() {
                 h.army = army;
             }
         }
@@ -3361,7 +3393,7 @@ impl Match {
     /// spent whether the battle was won or lost).
     pub fn set_mana(&mut self, player_id: u8, mana: u16) {
         if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
-            if let Some(h) = p.hero.as_mut() {
+            if let Some(h) = p.first_hero_mut() {
                 h.mana = mana.min(h.mana_max());
             }
         }
@@ -3370,7 +3402,7 @@ impl Match {
     /// Adds units to a hero's army, merging by kind (one stack per kind, cap 7).
     pub fn add_units(&mut self, player_id: u8, unit: Unit, count: u16) {
         if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
-            if let Some(h) = p.hero.as_mut() {
+            if let Some(h) = p.first_hero_mut() {
                 if let Some(e) = h.army.iter_mut().find(|e| e.unit.kind == unit.kind) {
                     e.count += count;
                 } else if h.army.len() < 7 {
@@ -3590,7 +3622,7 @@ impl Match {
             .players
             .iter()
             .find(|p| p.id == player_id)
-            .and_then(|p| p.hero.as_ref())
+            .and_then(|p| p.first_hero())
             .ok_or(Reject::UnknownHero)?;
         if hero.pos != town_pos {
             return Err(Reject::NotInTown);
@@ -3613,7 +3645,7 @@ impl Match {
         }
         let player = self.players.iter_mut().find(|p| p.id == player_id).unwrap();
         Self::pay(player, &[(Resource::Scrap, total)]);
-        let hero = player.hero.as_mut().ok_or(Reject::UnknownHero)?;
+        let hero = player.first_hero_mut().ok_or(Reject::UnknownHero)?;
         // Take the count off the old stack (dropping it when it empties) and
         // merge the new kind in, one stack per kind like `add_units`.
         if let Some(i) = hero.army.iter().position(|s| s.unit.kind == kind) {
@@ -3744,7 +3776,7 @@ impl Match {
             .players
             .iter()
             .find(|p| p.id == player_id)
-            .and_then(|p| p.hero.as_ref())
+            .and_then(|p| p.first_hero())
             .map(|h| h.pos)
             .ok_or(Reject::UnknownHero)?;
         let town_pos = self
@@ -3764,7 +3796,7 @@ impl Match {
                 .players
                 .iter_mut()
                 .find(|p| p.id == player_id)
-                .and_then(|p| p.hero.as_mut())
+                .and_then(|p| p.first_hero_mut())
                 .ok_or(Reject::UnknownHero)?;
             let (_, moved) =
                 Self::take_stacks(&mut hero.army, unit_kind, count).ok_or(Reject::UnknownUnit)?;
@@ -3780,7 +3812,7 @@ impl Match {
                     .players
                     .iter()
                     .find(|p| p.id == player_id)
-                    .and_then(|p| p.hero.as_ref())
+                    .and_then(|p| p.first_hero())
                     .ok_or(Reject::UnknownHero)?;
                 hero.army.len() >= 7 && !hero.army.iter().any(|s| s.unit.kind == unit_kind)
             };
@@ -3832,7 +3864,7 @@ impl Match {
             .players
             .iter_mut()
             .find(|p| p.id == player_id)
-            .and_then(|p| p.hero.as_mut())
+            .and_then(|p| p.first_hero_mut())
         else {
             return events;
         };
@@ -3889,14 +3921,15 @@ impl Match {
         if self.current_player() != player_id {
             return Err(Reject::NotYourTurn);
         }
+        // M27-T1: a seat fields a roster — the cap, not the first hero, is the
+        // gate. `HasHero` stays for the older "one hero" callers.
         if self
             .players
             .iter()
             .find(|p| p.id == player_id)
-            .and_then(|p| p.hero.as_ref())
-            .is_some()
+            .is_some_and(|p| p.heroes.len() >= MAX_HEROES)
         {
-            return Err(Reject::HasHero);
+            return Err(Reject::HeroCap);
         }
         let Some(pos) = self
             .towns
@@ -3914,7 +3947,7 @@ impl Match {
         }
         Self::pay(player, &cost);
         let hero = Hero::new(&name, player_id, pos);
-        player.hero = Some(hero);
+        player.heroes.push(hero);
         Ok(vec![Event::HeroHired {
             player: player_id,
             hero: name,
@@ -3923,15 +3956,53 @@ impl Match {
 
     /// Removes the hero of `player_id` (it lost a battle) and applies elimination.
     pub fn kill_hero(&mut self, player_id: u8) -> Vec<Event> {
+        let name = self
+            .players
+            .iter()
+            .find(|p| p.id == player_id)
+            .and_then(|p| p.first_hero())
+            .map(|h| h.name.clone());
+        match name {
+            Some(name) => self.kill_hero_named(&name),
+            None => {
+                let mut events = vec![];
+                events.extend(self.settle_alive(player_id));
+                events
+            }
+        }
+    }
+
+    /// M27-T1: one hero falls; the seat lives on with the rest of its roster.
+    pub fn kill_hero_named(&mut self, name: &str) -> Vec<Event> {
+        let mut events = vec![];
+        let owner = self
+            .players
+            .iter()
+            .find(|p| p.hero(name).is_some())
+            .map(|p| p.id);
+        if let Some(p) = self.players.iter_mut().find(|p| p.hero(name).is_some()) {
+            p.heroes.retain(|h| h.name != name);
+            events.push(Event::HeroLost {
+                hero: name.to_string(),
+            });
+        }
+        if let Some(player_id) = owner {
+            events.extend(self.settle_alive(player_id));
+        }
+        events
+    }
+
+    #[allow(dead_code)]
+    fn kill_hero_legacy(&mut self, player_id: u8) -> Vec<Event> {
         let mut events = vec![];
         let name = self
             .players
             .iter()
             .find(|p| p.id == player_id)
-            .and_then(|p| p.hero.as_ref())
+            .and_then(|p| p.first_hero())
             .map(|h| h.name.clone());
         if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
-            p.hero = None;
+            p.heroes.clear();
         }
         if let Some(name) = name {
             events.push(Event::HeroLost { hero: name });
@@ -3947,7 +4018,7 @@ impl Match {
             .players
             .iter()
             .find(|p| p.id == player_id)
-            .is_some_and(|p| p.hero.is_some());
+            .is_some_and(|p| !p.heroes.is_empty());
         let has_town = self.towns.iter().any(|t| t.owner == player_id);
         if has_hero || has_town {
             return vec![];
@@ -4124,7 +4195,7 @@ mod numeric_bounds_tests {
         let mut m = Match::new_two_players();
         m.seed_standard();
         for p in &m.players {
-            if let Some(h) = &p.hero {
+            if let Some(h) = p.first_hero() {
                 assert_eq!(
                     h.movement_points,
                     h.daily_allowance(),
