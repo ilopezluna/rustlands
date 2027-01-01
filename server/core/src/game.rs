@@ -1589,8 +1589,9 @@ pub struct Match {
 /// M28-T1: the goal a scenario is played against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Objective {
-    /// Take the town standing on this tile (whoever holds it now).
-    CaptureTown(Pos),
+    /// Take the town at `pos` from `from` — the seat that must lose it wins the
+    /// match for whoever ends up holding it.
+    CaptureTown { pos: Pos, from: u8 },
 }
 
 /// Level thresholds for hero XP: cumulative 50 x triangular (50, 150, 300...).
@@ -2290,6 +2291,12 @@ impl Match {
     /// Standard deterministic encounter seeding for live matches; tests that need
     /// precise boards keep using `new_two_players()` + explicit placement.
     pub fn seed_standard(&mut self) {
+        // M28-T2: every seeded match is a scenario — a goal and a month.
+        self.objective = Some(Objective::CaptureTown {
+            pos: P2_START,
+            from: 2,
+        });
+        self.day_limit = Some(30);
         self.place_pile(Resource::Cells, 50, Pos { x: 5, y: 5 });
         self.place_pile(Resource::Cells, 50, Pos { x: 10, y: 10 });
         self.place_pile(Resource::Scrap, 30, Pos { x: 4, y: 10 });
@@ -4020,9 +4027,12 @@ impl Match {
         if self.winner.is_some() {
             return vec![];
         }
-        if let Some(Objective::CaptureTown(at)) = self.objective {
+        if let Some(Objective::CaptureTown { pos: at, from }) = self.objective {
             if let Some(t) = self.towns.iter().find(|t| t.pos == at) {
                 let owner = t.owner;
+                if owner == from {
+                    return vec![]; // still theirs: nothing has been taken
+                }
                 self.winner = Some(owner);
                 self.win_reason = Some("you took the town".to_string());
                 return vec![Event::ObjectiveMet {
@@ -4076,7 +4086,7 @@ impl Match {
     pub fn objective_text(&self) -> Option<String> {
         let obj = self.objective?;
         Some(match obj {
-            Objective::CaptureTown(at) => format!("take the town at ({},{})", at.x, at.y),
+            Objective::CaptureTown { .. } => "take the enemy town".to_string(),
         })
     }
 

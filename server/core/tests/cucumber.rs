@@ -397,8 +397,11 @@ async fn scrap_exactly(w: &mut GameWorld, player: u8, scrap: u16) {
 
 #[given(regex = r"^the objective is to capture the town at \((\d+),(\d+)\)$")]
 async fn objective_capture(w: &mut GameWorld, x: u8, y: u8) {
-    w.game.as_mut().unwrap().objective =
-        Some(rustlands_core::game::Objective::CaptureTown(Pos { x, y }));
+    // The town starts with player 2, so player 1 has to take it.
+    w.game.as_mut().unwrap().objective = Some(rustlands_core::game::Objective::CaptureTown {
+        pos: Pos { x, y },
+        from: 2,
+    });
 }
 
 #[given(regex = r"^the day limit is (\d+) days?$")]
@@ -440,6 +443,29 @@ async fn match_has_no_winner(w: &mut GameWorld) {
         w.game.as_ref().unwrap().winner.is_none(),
         "a winner already"
     );
+}
+
+#[then(regex = r#"^the objective reads "([^"]+)"$"#)]
+async fn objective_reads(w: &mut GameWorld, want: String) {
+    let got = w
+        .game
+        .as_ref()
+        .unwrap()
+        .objective_text()
+        .unwrap_or_default();
+    assert_eq!(got, want, "the scenario's line");
+}
+
+#[then(regex = r"^the day limit is (\d+)$")]
+async fn day_limit_is(w: &mut GameWorld, days: u32) {
+    assert_eq!(w.game.as_ref().unwrap().day_limit, Some(days));
+}
+
+#[then(regex = r"^the view carries (\d+) days left$")]
+async fn days_left(w: &mut GameWorld, days: u32) {
+    let m = w.game.as_mut().unwrap();
+    let v = m.view_for("m", 60, 1);
+    assert_eq!(v.days_left, Some(days), "the countdown");
 }
 
 #[then("the view carries no objective")]
