@@ -33,6 +33,10 @@ type View = {
   day: number;
   current_player: number;
   turn_seconds: number;
+  // M28-T1: the scenario's goal, its countdown, and why the match ended.
+  objective?: string | null;
+  days_left?: number | null;
+  win_reason?: string | null;
   winner: number | null;
   map_w?: number;
   map_h?: number;
@@ -288,6 +292,34 @@ function renderLevelUp(): void {
 
 /// M20-T2: the chest question. It does NOT close on ESC — the pick is the
 /// turn's action; the server keeps it waiting until the seat answers.
+/// M28-T3: the goal and the clock, and the screen that says why it ended.
+function renderGoal(): void {
+  const line = document.getElementById("goalLine");
+  const v = state.view;
+  if (line) {
+    const parts: string[] = [];
+    if (v?.objective) parts.push(v.objective);
+    if (v?.days_left !== null && v?.days_left !== undefined) parts.push(`${v.days_left} days left`);
+    line.textContent = parts.join(" · ");
+    line.style.display = parts.length ? "" : "none";
+  }
+  const over = document.getElementById("winBox");
+  if (!over) return;
+  if (v && v.winner !== null && v.winner !== undefined) {
+    over.style.display = "flex";
+    const title = document.getElementById("winTitle");
+    if (title) {
+      const youWon = v.winner === v.you;
+      title.textContent = youWon ? "you won" : "you lost";
+      title.style.color = youWon ? "#6ee7a8" : "#f87171";
+    }
+    const why = document.getElementById("winWhy");
+    if (why) why.textContent = v.win_reason ?? "";
+  } else {
+    over.style.display = "none";
+  }
+}
+
 function renderChest(): void {
   const box = document.getElementById("chestBox");
   if (!box) return;
@@ -2606,6 +2638,7 @@ function render(): void {
   spellButtonsRender();
   adventureHudRender();
   renderChest();
+  renderGoal();
   (window as unknown as { RL: unknown }).RL = {
     view: state.view,
     battle: state.battle,
@@ -2709,6 +2742,8 @@ function connect(): void {
 }
 
 document.getElementById("createBtn")!.onclick = () => startMatch(true);
+// M28-T3: the end screen's button starts a fresh match.
+document.getElementById("winNew")!.onclick = () => startMatch(true);
 document.getElementById("joinBtn")!.onclick = () => startMatch(false);
 // M13-T3: a minimap click looks there (the camera clamps to the map itself).
 document.getElementById("minimap")!.addEventListener("click", (e: MouseEvent) => {

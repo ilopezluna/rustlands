@@ -71,6 +71,12 @@
       <button id="audioBtn" title="Toggle sound">♪ on</button>
       <button id="shootBtn" title="Toggle ranged shooting mode">Shoot</button>
       <span id="spellHud" style="display:contents"></span>
+      <span id="goalLine" style="display:none;color:#9ad0ff"></span>
+      <div id="winBox" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.82);flex-direction:column;align-items:center;justify-content:center;gap:10px;z-index:50">
+        <div id="winTitle" style="font-size:28px"></div>
+        <div id="winWhy" style="font-size:14px;color:#ddd"></div>
+        <button id="winNew" title="Start a fresh match">New match</button>
+      </div>
       <span id="heroStrip" style="display:none"></span>
       <button id="dwellBtn" style="display:none"></button>
       <span id="marketBar" style="display:none"></span>
