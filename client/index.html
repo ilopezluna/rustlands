@@ -16,10 +16,15 @@
       #heroChip { display: flex; gap: 6px; align-items: center; border: 1px solid #555; border-radius: 6px; padding: 2px 8px; background: #151515; cursor: pointer; }
       #heroChip:hover { border-color: #8a6a2b; }
       /* M31-T4: the hero window — HoMM3's own screen, on the same parchment. */
-      #heroCard { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 15; width: 440px; display: none; flex-direction: column; gap: 8px; background: rgba(24, 20, 12, 0.97); border: 2px solid #8a6a2b; border-radius: 10px; padding: 14px 16px; color: #f0e2bd; text-shadow: 1px 1px 0 #1c1408; }
+      #heroCard { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 15; width: 470px; display: none; flex-direction: column; gap: 8px; background: rgba(24, 20, 12, 0.97); border: 2px solid #8a6a2b; border-radius: 10px; padding: 14px 16px; color: #f0e2bd; text-shadow: 1px 1px 0 #1c1408; box-shadow: inset 0 0 0 1px #2a2014, inset 0 0 18px #000; }
       #heroCard .hcHead { display: flex; gap: 14px; }
-      #heroCard .hcPortrait { width: 96px; height: 96px; flex: none; border: 2px solid #6b532b; border-radius: 6px; background: #191307 url("ui/panelIn_brown.png"); background-size: cover; display: flex; align-items: center; justify-content: center; image-rendering: pixelated; }
-      #heroCard .hcPortrait img { width: 96px; height: 96px; image-rendering: pixelated; }
+      /* Until a painted CC0 portrait is chosen (issue #224), the avatar at 4x in
+         an ornate frame: double rim, corner studs, inset parchment. */
+      #heroCard .hcPortrait { position: relative; width: 136px; height: 136px; flex: none; border: 3px solid #c9a05a; border-radius: 8px; background: #191307 url("ui/panelIn_brown.png"); background-size: cover; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 0 0 2px #2a2014, 0 0 0 1px #1c1408; image-rendering: pixelated; }
+      #heroCard .hcPortrait::before, #heroCard .hcPortrait::after { content: ""; position: absolute; width: 7px; height: 7px; background: #c9a05a; border-radius: 50%; box-shadow: 0 0 0 1px #1c1408; }
+      #heroCard .hcPortrait::before { left: -5px; top: -5px; }
+      #heroCard .hcPortrait::after { right: -5px; bottom: -5px; }
+      #heroCard .hcPortrait img { width: 128px; height: 128px; image-rendering: pixelated; }
       #heroCard .hcId { flex: 1; display: flex; flex-direction: column; gap: 3px; }
       #heroCard #hcName { font-size: 16px; color: #ffd27a; }
       #heroCard #hcLevel { color: #c9a05a; font-size: 12px; }
