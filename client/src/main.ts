@@ -43,9 +43,15 @@ function tileDiamond(cx: number, cy: number, grow = 0): { x: number; y: number }
 const HOME_VIEW = 16;
 let MAP = HOME_VIEW;
 let MAPH = HOME_VIEW;
-const ROWH = 36;
+const ROWH = 28;
 const B_COLS = 15;
 const B_ROWS = 11;
+// M31-T3: the battle field keeps its own hex size — narrower than the map tile
+// so a two-hex-wide creature (64 px) still fits inside the 576 px board, and
+// centred so the edge columns' sprites are not clipped by the canvas.
+const HEXW = 32;
+const HEX_X0 = (B_COLS * TILE + TILE - (B_COLS * HEXW + HEXW)) / 2;
+const BATTLE_TOP = 96;
 // M13-T3: the core's HERO_SIGHT, mirrored so the client can tell the three fog
 // states apart (seen-but-out-of-sight vs visible right now).
 const HERO_SIGHT = 5;
@@ -1624,14 +1630,6 @@ const NEUTRAL_FALLBACK: Record<string, number> = {
   ghouls: 0x86efac,
 };
 
-function terrainSprite(base: string, x: number, y: number, scene: Phaser.Scene): SpriteKey {
-  // Deterministic variant pick (no randomness): odd hash tiles take variant B.
-  const variant = `${base}_b` as SpriteKey;
-  return (x * 7 + y * 13) % 2 === 1 && scene.textures.exists(variant)
-    ? variant
-    : (base as SpriteKey);
-}
-
 // M9-T2 board dressing: a standing prop on every Nth clear tile. Pure
 // decoration — never enters step_cost or blocks a route. Deterministic.
 const PROPS: SpriteKey[] = ["prop_tree_green", "prop_tree_orange", "prop_pine", "prop_cactus"];
@@ -1643,7 +1641,24 @@ function propFor(x: number, y: number): SpriteKey | null {
 
 // ---- map + battle scenes ----
 function hexCenter(col: number, row: number): { x: number; y: number } {
-  return { x: col * TILE + (row % 2) * (TILE / 2) + TILE / 2, y: row * ROWH + ROWH - 10 };
+  return {
+    x: HEX_X0 + col * HEXW + (row % 2) * (HEXW / 2) + HEXW / 2,
+    y: row * ROWH + BATTLE_TOP,
+  };
+}
+
+// M31-T3: a POINTY-TOP hex of the field's own width — radius x = HEXW/2,
+// radius y = HEXW/sqrt(3) — so offset rows pack into a honeycomb instead of
+// leaving the brick-shaped gaps the old 18/18 outline did.
+function hexPoints(cx: number, cy: number, scale = 1): { x: number; y: number }[] {
+  const rx = (HEXW / 2) * scale;
+  const ry = (HEXW / Math.sqrt(3)) * scale;
+  const pts: { x: number; y: number }[] = [];
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI / 180) * (60 * i - 90);
+    pts.push({ x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) });
+  }
+  return pts;
 }
 
 function hexDistance(a: Hex, b: Hex): number {
@@ -1662,7 +1677,7 @@ function hexAt(worldX: number, worldY: number): Hex | null {
   for (let row = 0; row < B_ROWS; row++) {
     for (let col = 0; col < B_COLS; col++) {
       const c = hexCenter(col, row);
-      if (Math.abs(worldX - c.x) <= 17 && Math.abs(worldY - c.y) <= 16) return { col, row };
+      if (Math.abs(worldX - c.x) <= HEXW / 2 && Math.abs(worldY - c.y) <= ROWH / 2) return { col, row };
     }
   }
   return null;
@@ -2497,37 +2512,53 @@ function drawBattle(): void {
     state.hover = null;
     battlePrev.clear();
     const W = B_COLS * TILE + TILE;
-    const H = B_ROWS * ROWH + 30;
+    const H = BATTLE_TOP + B_ROWS * ROWH + 76;
     const bg = scene.add.graphics().setDepth(0).setName("btl:bg");
-    bg.fillStyle(0x181818, 1);
+    bg.fillStyle(0x12100c, 1);
     bg.fillRect(0, 0, W, H);
-    // Ground: the encounter's own terrain class, per-hex textured tiles
-    // with the map's deterministic variant hash (M9-T1) — no more washed
-    // 0.35-alpha tiling. The dark base stays under the hex gaps.
+    // Ground: the encounter's own terrain class, painted per hex (M31-T3) —
+    // one muted palette per class, three shades picked by the hex's own hash,
+    // and a lit north-west facet, so the field stops reading as the 32 px
+    // grass icon tiled 165 times.
     const hero = state.view?.players.find((p) => p.id === state.view?.you)?.hero;
     const mark = hero ? ((state.view?.terrain ?? "")[hero.pos.x * MAP + hero.pos.y] ?? ".") : ".";
-    const base = mark === "=" ? "terrain_rough" : mark === "x" ? "terrain_blocked" : "terrain_clear";
+    const ground =
+      mark === "="
+        ? [0x54472f, 0x5e5136, 0x4a3e29]
+        : mark === "x"
+        ? [0x3a3a35, 0x43443d, 0x31322d]
+        : [0x4a5a33, 0x53643a, 0x42512c];
+    const field = scene.add.graphics().setDepth(0).setName("btl:ground");
     for (let row = 0; row < B_ROWS; row++) {
       for (let col = 0; col < B_COLS; col++) {
         const c = hexCenter(col, row);
-        if (scene.textures.exists(base as SpriteKey)) {
-          scene.add
-            .image(c.x, c.y, terrainSprite(base, col, row, scene))
-            .setDisplaySize(TILE, TILE)
-            .setOrigin(0.5, 0.5)
-            .setDepth(0)
-            .setName(`bgr:${col}-${row}`);
-        }
-      }
-    }
-    const grid = scene.add.graphics().setDepth(0).setName("btl:grid");
-    for (let row = 0; row < B_ROWS; row++) {
-      for (let col = 0; col < B_COLS; col++) {
-        const c = hexCenter(col, row);
-        drawHex(grid, c.x, c.y);
+        const outline = hexPoints(c.x, c.y).map((p) => new Phaser.Math.Vector2(p.x, p.y));
+        const h = col * 7 + row * 13;
+        field.fillStyle(ground[h % 3], 1);
+        field.fillPoints(outline, true);
+        // Lit north-west facet.
+        field.fillStyle(0xffffff, 0.06);
+        field.fillPoints(
+          hexPoints(c.x - 1, c.y - 2, 0.82).map((p) => new Phaser.Math.Vector2(p.x, p.y)),
+          true,
+        );
+        // Ground grain: two deterministic specks per hex, so the field reads as
+        // trodden earth instead of flat colour.
+        field.fillStyle(0x000000, 0.1);
+        field.fillEllipse(c.x - 8 + (h % 5) * 3, c.y - 4 + (h % 4) * 3, 7, 3);
+        field.fillStyle(0xffffff, 0.05);
+        field.fillEllipse(c.x + 5 - (h % 3) * 3, c.y + 3 + (h % 5) * 2, 6, 3);
+        field.lineStyle(1, 0x000000, 0.22);
+        field.strokePoints(outline, true);
       }
     }
     scene.add.graphics().setDepth(5).setName("btl:line");
+    // A stone lip around the plinth, the same brown the DOM frame uses, so the
+    // board reads as a battlefield laid into the screen (M31-T3).
+    bg.lineStyle(3, 0x6b532b, 1);
+    bg.strokeRect(1.5, 1.5, W - 3, H - 3);
+    bg.lineStyle(1, 0x2a2014, 1);
+    bg.strokeRect(5, 5, W - 10, H - 10);
   }
   reconcileBattle(scene, b);
 }
@@ -2575,7 +2606,7 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
       // Slide to the new hex (ending exactly on the snapshot position);
       // hex-bound plates and marks snap instantly — the newer snapshot wins
       // over any in-flight tween.
-      for (const suffix of [":plate", ":plate:txt", ":mark"]) {
+      for (const suffix of [":plate", ":plate:txt", ":mark", ":shadow"]) {
         const o = scene.children.getByName(`${k}${suffix}`);
         if (o) o.destroy();
       }
@@ -2586,16 +2617,26 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
       }
     }
     const mine = s.side === b.your_side;
-    ensureSprite(
+    const img = ensureSprite(
       scene,
       `${k}:img`,
       c.x,
       c.y,
       neutralSprite(s.kind),
       mine ? COL.p1 : COL.p2,
-      56,
+      64,
       mine ? 0xffd27a : 0x9dd3ff,
-    ).setOrigin(0.5, 0.8); // tall units STAND on the hex (pitch 36 caps up top)
+    ).setOrigin(0.5, 0.82); // tall units STAND on the hex (pitch 32 caps up top)
+    // M31-T3: a stand shadow under every stack, so a creature twice the hex
+    // reads as standing on it instead of floating over the row above.
+    want.add(`${k}:shadow`);
+    if (!scene.children.getByName(`${k}:shadow`)) {
+      const sh = scene.add.graphics().setDepth(c.y - 1).setName(`${k}:shadow`);
+      sh.fillStyle(0x000000, 0.32);
+      sh.fillEllipse(0, 0, 38, 12);
+      sh.setPosition(c.x, c.y + 3);
+    }
+    img.setDepth(c.y);
     // HoMM3 count plate at the hex's bottom-right.
     ensurePlate(scene, `${k}:plate`, c.x + 6, c.y + 9);
     // M12: a buffed stack carries an upward arrow next to its count; M19-T2 adds
@@ -2717,13 +2758,13 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
   }
   (b.queue ?? []).forEach((entry, i) => {
     const x = 10 + i * 30;
-    const y = B_ROWS * ROWH + 30 + 12;
+    const y = BATTLE_TOP + B_ROWS * ROWH + 10;
     const me = entry.side === b.your_side;
     const isActing = b.acting === entry.kind && b.acting_side === entry.side;
     const plate = scene.add.graphics().setDepth(2).setName(`bq:${i}`);
-    plate.fillStyle(0x0c0c0c, 0.92);
+    plate.fillStyle(0x2a2014, 0.95);
     plate.fillRect(x, y, 22, 22);
-    plate.lineStyle(2, isActing ? 0xf5b942 : me ? 0xffd27a : 0x334455, 1);
+    plate.lineStyle(2, isActing ? 0xf5b942 : me ? 0xc9a05a : 0x4a3b22, 1);
     plate.strokeRect(x, y, 22, 22);
     if (scene.textures.exists(neutralSprite(entry.kind))) {
       scene.add
@@ -2798,14 +2839,9 @@ function battlePanelsRender(): void {
 }
 
 function drawHex(g: Phaser.GameObjects.Graphics, cx: number, cy: number): void {
-  const pts: { x: number; y: number }[] = [];
-  for (let i = 0; i < 6; i++) {
-    const a = (Math.PI / 180) * (60 * i);
-    pts.push({ x: cx + 18 * Math.cos(a), y: cy + 18 * Math.sin(a) });
-  }
   g.lineStyle(1, 0x2f2f2f, 0.6);
   g.strokePoints(
-    pts.map((p) => new Phaser.Math.Vector2(p.x, p.y)),
+    hexPoints(cx, cy).map((p) => new Phaser.Math.Vector2(p.x, p.y)),
     true,
   );
 }
