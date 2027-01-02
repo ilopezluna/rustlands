@@ -1458,11 +1458,13 @@ function ensurePlate(scene: Phaser.Scene, name: string, x: number, y: number): v
     return;
   }
   // Depth 1 keeps the plaque over any late-landing sprite (falling back from
-  // a rectangle to the real texture appends the image last).
+  // a rectangle to the real texture appends the image last). Warm parchment
+  // brown, not near-black: the M31-T3 battle HUD is parchment, like the town's
+  // cards (the numbers stay white — HoMM3's own plates are dark on the rim).
   const g = scene.add.graphics().setDepth(1).setName(name);
-  g.fillStyle(0x111111, 0.9);
+  g.fillStyle(0x3a2c1a, 0.94);
   g.fillRect(x, y, 16, 9);
-  g.lineStyle(1, 0x555555, 1);
+  g.lineStyle(1, 0x8a6a2b, 1);
   g.strokeRect(x, y, 16, 9);
 }
 
@@ -1647,16 +1649,15 @@ function hexCenter(col: number, row: number): { x: number; y: number } {
   };
 }
 
-// M31-T3: a POINTY-TOP hex of the field's own width — radius x = HEXW/2,
-// radius y = HEXW/sqrt(3) — so offset rows pack into a honeycomb instead of
-// leaving the brick-shaped gaps the old 18/18 outline did.
+// M31-T3: a POINTY-TOP hex of the field's own width — circumradius
+// r = HEXW/sqrt(3), so the flat left/right vertices sit r*cos(30) = HEXW/2 from
+// the centre and same-row hexes meet exactly (no background seams).
 function hexPoints(cx: number, cy: number, scale = 1): { x: number; y: number }[] {
-  const rx = (HEXW / 2) * scale;
-  const ry = (HEXW / Math.sqrt(3)) * scale;
+  const r = (HEXW / Math.sqrt(3)) * scale;
   const pts: { x: number; y: number }[] = [];
   for (let i = 0; i < 6; i++) {
     const a = (Math.PI / 180) * (60 * i - 90);
-    pts.push({ x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) });
+    pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) });
   }
   return pts;
 }
@@ -1674,13 +1675,23 @@ function hexDistance(a: Hex, b: Hex): number {
 }
 
 function hexAt(worldX: number, worldY: number): Hex | null {
+  // The Voronoi cell of a regular honeycomb IS the hexagon, so the nearest
+  // centre is the hex under the pointer — an axis-aligned box is not, and
+  // resolved clicks near a tip to the wrong neighbour.
+  let best: Hex | null = null;
+  let bestD = Infinity;
   for (let row = 0; row < B_ROWS; row++) {
     for (let col = 0; col < B_COLS; col++) {
       const c = hexCenter(col, row);
-      if (Math.abs(worldX - c.x) <= HEXW / 2 && Math.abs(worldY - c.y) <= ROWH / 2) return { col, row };
+      const d = (worldX - c.x) ** 2 + (worldY - c.y) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = { col, row };
+      }
     }
   }
-  return null;
+  const r = HEXW / Math.sqrt(3);
+  return bestD <= r * r ? best : null;
 }
 
 function actingStack(b: BattleView): BattleView["stacks"][number] | null {
@@ -2606,7 +2617,7 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
       // Slide to the new hex (ending exactly on the snapshot position);
       // hex-bound plates and marks snap instantly — the newer snapshot wins
       // over any in-flight tween.
-      for (const suffix of [":plate", ":plate:txt", ":mark", ":shadow"]) {
+      for (const suffix of [":plate", ":plate:txt", ":mark"]) {
         const o = scene.children.getByName(`${k}${suffix}`);
         if (o) o.destroy();
       }
@@ -2627,16 +2638,26 @@ function reconcileBattle(scene: Phaser.Scene, b: BattleView): void {
       64,
       mine ? 0xffd27a : 0x9dd3ff,
     ).setOrigin(0.5, 0.82); // tall units STAND on the hex (pitch 32 caps up top)
+    // A late-landing texture rises above the rings; a fallback rectangle must
+    // stay UNDER the depth-5 overlay or it hides its own ring, hp strip and count.
+    if (img.type === "Image") img.setDepth(c.y);
     // M31-T3: a stand shadow under every stack, so a creature twice the hex
-    // reads as standing on it instead of floating over the row above.
+    // reads as standing on it. It is created where the sprite stands NOW and
+    // tweens with it on a move — recreating it at the destination left the
+    // sliding creature footless and an oval behind.
     want.add(`${k}:shadow`);
-    if (!scene.children.getByName(`${k}:shadow`)) {
-      const sh = scene.add.graphics().setDepth(c.y - 1).setName(`${k}:shadow`);
+    let sh = scene.children.getByName(`${k}:shadow`) as Phaser.GameObjects.Graphics | null;
+    if (!sh) {
+      sh = scene.add.graphics().setDepth(c.y - 1).setName(`${k}:shadow`);
       sh.fillStyle(0x000000, 0.32);
       sh.fillEllipse(0, 0, 38, 12);
-      sh.setPosition(c.x, c.y + 3);
+      sh.setPosition(img.x, img.y + 3);
     }
-    img.setDepth(c.y);
+    if (d.posChanged) {
+      scene.tweens.killTweensOf(sh);
+      sh.setDepth(c.y - 1);
+      scene.tweens.add({ targets: sh, x: c.x, y: c.y + 3, duration: 300, ease: "Sine.easeInOut" });
+    }
     // HoMM3 count plate at the hex's bottom-right.
     ensurePlate(scene, `${k}:plate`, c.x + 6, c.y + 9);
     // M12: a buffed stack carries an upward arrow next to its count; M19-T2 adds
