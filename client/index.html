@@ -13,7 +13,29 @@
       #dayLabel { color: #8c8; }
       #turnBanner { padding: 3px 10px; border: 1px solid #555; border-radius: 6px; color: #999; }
       #turnBanner.mine { background: #243; color: #ffd27a; border: 1px solid #f5b942; font-weight: bold; }
-      #heroChip { display: flex; gap: 6px; align-items: center; border: 1px solid #555; border-radius: 6px; padding: 2px 8px; background: #151515; }
+      #heroChip { display: flex; gap: 6px; align-items: center; border: 1px solid #555; border-radius: 6px; padding: 2px 8px; background: #151515; cursor: pointer; }
+      #heroChip:hover { border-color: #8a6a2b; }
+      /* M31-T4: the hero window — HoMM3's own screen, on the same parchment. */
+      #heroCard { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 15; width: 470px; display: none; flex-direction: column; gap: 8px; background: rgba(24, 20, 12, 0.97); border: 2px solid #8a6a2b; border-radius: 10px; padding: 14px 16px; color: #f0e2bd; text-shadow: 1px 1px 0 #1c1408; box-shadow: inset 0 0 0 1px #2a2014, inset 0 0 18px #000; }
+      #heroCard .hcHead { display: flex; gap: 14px; }
+      /* Until a painted CC0 portrait is chosen (issue #224), the avatar at 4x in
+         an ornate frame: double rim, corner studs, inset parchment. */
+      #heroCard .hcPortrait { position: relative; width: 136px; height: 136px; flex: none; border: 3px solid #c9a05a; border-radius: 8px; background: #191307 url("ui/panelIn_brown.png"); background-size: cover; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 0 0 2px #2a2014, 0 0 0 1px #1c1408; image-rendering: pixelated; }
+      #heroCard .hcPortrait::before, #heroCard .hcPortrait::after { content: ""; position: absolute; width: 7px; height: 7px; background: #c9a05a; border-radius: 50%; box-shadow: 0 0 0 1px #1c1408; }
+      #heroCard .hcPortrait::before { left: -5px; top: -5px; }
+      #heroCard .hcPortrait::after { right: -5px; bottom: -5px; }
+      #heroCard .hcPortrait img { width: 128px; height: 128px; image-rendering: pixelated; }
+      #heroCard .hcId { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+      #heroCard #hcName { font-size: 16px; color: #ffd27a; }
+      #heroCard #hcLevel { color: #c9a05a; font-size: 12px; }
+      #heroCard .hcBar { height: 7px; background: #1a1409; border: 1px solid #6b532b; border-radius: 4px; overflow: hidden; }
+      #heroCard .hcBar i { display: block; height: 100%; background: linear-gradient(#d8b25a, #8a6a2b); }
+      #heroCard .hcSmall { color: #b9a884; font-size: 11px; }
+      #heroCard .hcLabel { color: #c9a05a; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; border-bottom: 1px solid #4a3b22; }
+      #heroCard .hcRow { display: flex; gap: 6px; flex-wrap: wrap; min-height: 34px; }
+      #heroCard .slot { width: 34px; height: 34px; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 1px solid #4a3b22; border-radius: 5px; background: #191307; font-size: 10px; }
+      #heroCard .slot.empty { border-style: dashed; opacity: 0.5; }
+      #heroCard .slot img { width: 22px; height: 22px; image-rendering: pixelated; }
       #heroChip img { width: 20px; height: 20px; image-rendering: pixelated; }
       #heroChip span { color: #aad8ff; }
       #mpChip { color: #f5b942 !important; }
@@ -115,6 +137,25 @@
           <button id="levelup0">1</button>
           <button id="levelup1">2</button>
         </div>
+      </div>
+      <div id="heroCard">
+        <div class="hcHead">
+          <div class="hcPortrait"><img src="sprites/hero_avatar.png" alt="hero portrait" /></div>
+          <div class="hcId">
+            <div id="hcName">—</div>
+            <div id="hcLevel">—</div>
+            <div class="hcBar"><i id="hcXp" style="width:0%"></i></div>
+            <div id="hcXpText" class="hcSmall">—</div>
+            <div id="hcStats">—</div>
+            <div id="hcPool" class="hcSmall">—</div>
+          </div>
+        </div>
+        <div class="hcLabel">secondary skills</div>
+        <div id="hcSkills" class="hcRow"></div>
+        <div class="hcLabel">army</div>
+        <div id="hcArmy" class="hcRow"></div>
+        <div class="hcLabel">carried</div>
+        <div id="hcItems" class="hcRow"></div>
       </div>
     </div>
     <div id="log">rustlands M6 — look &amp; feel</div>
