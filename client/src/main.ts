@@ -67,6 +67,33 @@ type Hex = { col: number; row: number };
 // way the core's `Offer` serializes.
 type Offer = { kind: "stat"; stat: string } | { kind: "skill"; skill: string; rank: number };
 
+// M31-T4: one hero as the wire ships it. The same full shape rides the seat's
+// `hero` (the first) and EVERY entry of `heroes` (M27-T1), so the hero window
+// can show any member of the roster without a second payload.
+type Hero = {
+  name: string;
+  pos: Pos;
+  movement_points: number;
+  level?: number;
+  xp?: number;
+  attack?: number;
+  defense?: number;
+  power?: number;
+  knowledge?: number;
+  mana?: number;
+  mana_max?: number;
+  // M17-T2: levels waiting for this seat's pick (owner-only on the wire).
+  pending?: { level: number; options: Offer[] }[];
+  // M17-T3: learned secondary skills (owner-only, like the offer).
+  skills?: { kind: string; rank: number }[];
+  // M18-T1: what the hero carries (owner-only on the wire).
+  artifacts?: string[];
+  // M19-T3: the book the hero's mage guild taught (owner-only, like skills).
+  spells?: string[];
+  army: { kind: string; count: number }[];
+  machines?: string[];
+};
+
 type View = {
   match_id: string;
   you: number;
@@ -89,36 +116,9 @@ type View = {
     scrap: number;
     cells: number;
     components: number;
-    hero: {
-      name: string;
-      pos: Pos;
-      movement_points: number;
-      level?: number;
-      // M17-T1: the four primary stats (attack · defense · power · knowledge).
-      attack?: number;
-      defense?: number;
-      power?: number;
-      knowledge?: number;
-      // M17-T2: levels waiting for this seat's pick (owner-only on the wire).
-      pending?: { level: number; options: Offer[] }[];
-      // M17-T3: learned secondary skills (owner-only, like the offer).
-      skills?: { kind: string; rank: number }[];
-      // M18-T1: what the hero carries (owner-only on the wire).
-      artifacts?: string[];
-      // M19-T3: the book the hero's mage guild taught (owner-only, like skills).
-      spells?: string[];
-      army: { kind: string; count: number }[];
-      machines?: string[];
-    } | null;
+    hero: Hero | null;
     // M27-T3: the whole roster; `hero` above is the first of them.
-    heroes?: {
-      name: string;
-      pos: Pos;
-      movement_points: number;
-      level?: number;
-      army: { kind: string; count: number }[];
-      machines?: string[];
-    }[];
+    heroes?: Hero[];
   }[];
   piles: { pos: Pos; resource: string; amount: number }[];
   // M18-T1: artefacts this seat has seen. They are not obstacles: the advisory
@@ -232,6 +232,8 @@ const state = {
   pointerInside: false,
   // M27-T3: which hero the map moves (a name, or null for the seat's first).
   activeHero: null as string | null,
+  // M31-T4: the hero window is open (H, the top-bar chip or a click on it).
+  heroCard: false,
 };
 
 function log(text: string): void {
@@ -397,6 +399,20 @@ document.addEventListener("keydown", (e) => {
   if (pick === null) return;
   send({ type: "levelup", pick });
   box.style.display = "none";
+});
+
+// M31-T4: the hero window's keys — H opens and closes it anywhere (map, town
+// or battle), ESC closes it like every other panel. Typing in the match-id box
+// must never toggle it.
+document.addEventListener("keydown", (e) => {
+  if (e.target instanceof HTMLInputElement) return;
+  if (e.key === "h" || e.key === "H") {
+    state.heroCard = !state.heroCard;
+    render();
+  } else if (e.key === "Escape" && state.heroCard) {
+    state.heroCard = false;
+    render();
+  }
 });
 
 function hud(): string {
@@ -2893,6 +2909,113 @@ function camFrame(): void {
   }
 }
 
+/// M31-T4: the hero window — HoMM3's own screen. Portrait, level and the
+/// experience bar, the four primary stats, mana and movement, the secondary
+/// skills, the army in seven slots and what the hero carries. Every value comes
+/// from the snapshot; the only client-side rule is the experience thresholds,
+/// which mirror the core's `level_for_xp` (level L opens at 25*L*(L+1)).
+function heroCardRender(): void {
+  const card = document.getElementById("heroCard");
+  if (!card) return;
+  card.style.display = state.heroCard ? "flex" : "none";
+  if (!state.heroCard) return;
+  const v = state.view;
+  const me = v?.players.find((p) => p.id === v?.you);
+  const roster = me?.heroes?.length ? me.heroes : me?.hero ? [me.hero] : [];
+  // The strip (M27-T3) picks who the card shows; a lone hero is the card.
+  const hero = roster.find((h) => h.name === state.activeHero) ?? roster[0] ?? null;
+  const set = (id: string, text: string): void => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  };
+  type Slot = { img?: string; text: string; title?: string };
+  const slots = (host: HTMLElement, entries: Slot[]): void => {
+    host.replaceChildren();
+    for (const e of entries) {
+      const slot = document.createElement("div");
+      slot.className = e.img ? "slot" : "slot empty";
+      if (e.title) slot.title = e.title;
+      if (e.img) {
+        const img = document.createElement("img");
+        img.src = e.img;
+        img.alt = e.text;
+        slot.append(img);
+      }
+      const label = document.createElement("span");
+      label.textContent = e.text;
+      slot.append(label);
+      host.append(slot);
+    }
+  };
+  const armyHost = document.getElementById("hcArmy");
+  const itemHost = document.getElementById("hcItems");
+  const skillHost = document.getElementById("hcSkills");
+  const bar = document.getElementById("hcXp");
+  if (!armyHost || !itemHost || !skillHost || !bar) return;
+  if (!hero) {
+    set("hcName", "no hero");
+    set("hcLevel", "");
+    set("hcXpText", "");
+    set("hcStats", "");
+    set("hcPool", "");
+    bar.style.width = "0%";
+    skillHost.replaceChildren();
+    armyHost.replaceChildren();
+    itemHost.replaceChildren();
+    return;
+  }
+  const level = hero.level ?? 1;
+  const xp = hero.xp ?? 0;
+  set("hcName", hero.name);
+  set("hcLevel", `Level ${level}`);
+  const floor = 25 * level * (level + 1);
+  const next = 25 * (level + 1) * (level + 2);
+  const span = next - floor;
+  const pct = span > 0 ? Math.max(0, Math.min(100, Math.round(((xp - floor) * 100) / span))) : 100;
+  bar.style.width = `${pct}%`;
+  set("hcXpText", `${xp} / ${next} experience`);
+  set(
+    "hcStats",
+    `ATK ${hero.attack ?? 0} · DEF ${hero.defense ?? 0} · POW ${hero.power ?? 0} · KNW ${hero.knowledge ?? 0}`,
+  );
+  set(
+    "hcPool",
+    `Mana ${hero.mana ?? 0}/${hero.mana_max ?? 0} · Movement ${hero.movement_points} · at (${hero.pos.x},${hero.pos.y})`,
+  );
+  skillHost.replaceChildren();
+  const skills = hero.skills ?? [];
+  if (skills.length) {
+    for (const s of skills) {
+      const chip = document.createElement("span");
+      chip.className = "slot";
+      chip.title = s.kind;
+      chip.textContent = `${SKILL_LABEL[s.kind] ?? s.kind} ${pips(s.rank)}`;
+      skillHost.append(chip);
+    }
+  } else {
+    const none = document.createElement("span");
+    none.className = "hcSmall";
+    none.textContent = "none learned";
+    skillHost.append(none);
+  }
+  const armyCells: Slot[] = hero.army.map((s) => ({
+    img: `sprites/${neutralSprite(s.kind)}.png`,
+    text: `${s.count}`,
+    title: s.kind,
+  }));
+  while (armyCells.length < 7) armyCells.push({ text: "" });
+  slots(armyHost, armyCells);
+  const items: Slot[] = [
+    ...(hero.artifacts ?? []).map((kind) => {
+      const look = artifactLook(kind);
+      // Same placeholder crate the top bar uses until artefact art exists.
+      return { img: "sprites/pile_cells.png", text: look.short, title: look.name };
+    }),
+    ...(hero.machines ?? []).map((kind) => ({ text: `⚙ ${kind.slice(0, 4)}`, title: kind })),
+  ];
+  slots(itemHost, items.length ? items : [{ text: "nothing carried" }]);
+}
+
 function render(): void {
   if (state.battle) drawBattle();
   else drawMap();
@@ -2913,6 +3036,7 @@ function render(): void {
   battlePanelsRender();
   spellButtonsRender();
   adventureHudRender();
+  heroCardRender();
   renderChest();
   renderGoal();
   (window as unknown as { RL: unknown }).RL = {
@@ -3038,6 +3162,12 @@ document.getElementById("shootBtn")!.onclick = () => {
   state.shootMode = !state.shootMode;
   log(`shoot mode ${state.shootMode ? "on" : "off"}`);
   document.getElementById("turninfo")!.textContent = hud();
+};
+// M31-T4: the top-bar chip is the hero window's other door — it stays in reach
+// over the town screen too, which is where a player looks at a hero.
+document.getElementById("heroChip")!.onclick = () => {
+  state.heroCard = !state.heroCard;
+  render();
 };
 document.getElementById("waitBtn")!.onclick = () => send({ type: "battlewait" });
 document.getElementById("defendBtn")!.onclick = () => send({ type: "battledefend" });
