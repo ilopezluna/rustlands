@@ -71,6 +71,9 @@ pub enum Payload {
     BattleDefend,
     /// M3: quick resolve the rest of the battle with the greedy bot.
     BattleAuto,
+    /// M32-T1: leave the field — the other side wins, the hero survives with no
+    /// army and walks home to the seat's nearest town.
+    Retreat,
     /// M12: the hero casts a spell at a hex (once per round, from its mana).
     BattleSpell {
         spell: String,

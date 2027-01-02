@@ -189,6 +189,8 @@ type BattleView = {
   can_cast?: boolean;
   // M19-T1: the casting side's book — name, school, level, price and aim.
   your_spells?: { kind: string; name: string; school: string; level: number; cost: number; target: string }[];
+  // M32-T1: true only for a side that brought a hero — the seat may walk away.
+  retreatable?: boolean;
 };
 
 const state = {
@@ -3037,9 +3039,13 @@ function render(): void {
   else drawMap();
   camFrame();
   if (!state.battle && state.inTown && state.townScene) twRender(state.townScene);
-  for (const id of ["shootBtn", "waitBtn", "defendBtn", "autoBtn"]) {
+  for (const id of ["shootBtn", "waitBtn", "defendBtn", "autoBtn", "retreatBtn"]) {
     (document.getElementById(id) as HTMLElement).style.display = state.battle ? "" : "none";
   }
+  // M32-T1: the door only exists for a side that brought a hero (the snapshot
+  // says so), so a garrison's or a neutral's battle never offers it.
+  const retreat = document.getElementById("retreatBtn") as HTMLButtonElement | null;
+  if (retreat) retreat.disabled = !state.battle?.retreatable || state.battle.winner !== null;
   // M19-T1: the spell bar is a container now, and it owns its own buttons.
   const bar = document.getElementById("spellBar") as HTMLElement | null;
   if (bar) bar.style.display = state.battle ? "contents" : "none";
@@ -3192,6 +3198,8 @@ document.getElementById("waitBtn")!.onclick = () => send({ type: "battlewait" })
 document.getElementById("defendBtn")!.onclick = () => send({ type: "battledefend" });
 // M19-T1: the spell bar's buttons arm themselves in `spellButtonsRender`.
 document.getElementById("autoBtn")!.onclick = () => send({ type: "battleauto" });
+// M32-T1: leaving forfeits the fight — the server decides where the hero lands.
+document.getElementById("retreatBtn")!.onclick = () => send({ type: "retreat" });
 setInterval(() => {
   if (state.view || state.battle) document.getElementById("turninfo")!.textContent = hud();
   if (state.inTown && state.townScene) twRender(state.townScene);
