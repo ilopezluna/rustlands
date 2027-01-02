@@ -403,17 +403,24 @@ document.addEventListener("keydown", (e) => {
 
 // M31-T4: the hero window's keys — H opens and closes it anywhere (map, town
 // or battle), ESC closes it like every other panel. Typing in the match-id box
-// must never toggle it.
-document.addEventListener("keydown", (e) => {
-  if (e.target instanceof HTMLInputElement) return;
-  if (e.key === "h" || e.key === "H") {
-    state.heroCard = !state.heroCard;
-    render();
-  } else if (e.key === "Escape" && state.heroCard) {
-    state.heroCard = false;
-    render();
-  }
-});
+// must never toggle it. CAPTURE phase on window: this listener is registered
+// before Phaser's keyboard manager, so an ESC that closes the card is consumed
+// here and never also closes the town screen behind it.
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.target instanceof HTMLInputElement) return;
+    if (e.key === "h" || e.key === "H") {
+      state.heroCard = !state.heroCard;
+      render();
+    } else if (e.key === "Escape" && state.heroCard) {
+      state.heroCard = false;
+      render();
+      e.stopPropagation();
+    }
+  },
+  true,
+);
 
 function hud(): string {
   if (state.battle) return battleHud();
@@ -1026,6 +1033,9 @@ class TownScene extends Phaser.Scene {
     state.townScene = this;
     this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => townClick(this, pointer.worldX, pointer.worldY));
     this.input.keyboard?.on("keydown-ESC", () => {
+      // M31-T4: the hero window sits over the town; ESC belongs to whichever is
+      // on top (Phaser's own keyboard manager runs before the DOM listener).
+      if (state.heroCard) return;
       state.inTown = false;
       this.scene.stop("town");
     });
@@ -2922,6 +2932,11 @@ function heroCardRender(): void {
   const v = state.view;
   const me = v?.players.find((p) => p.id === v?.you);
   const roster = me?.heroes?.length ? me.heroes : me?.hero ? [me.hero] : [];
+  // A hero that left the roster (defeated, or the seat hired another) must not
+  // keep the map's selection: the strip and the move intent read the same field.
+  if (state.activeHero && !roster.some((h) => h.name === state.activeHero)) {
+    state.activeHero = roster[0]?.name ?? null;
+  }
   // The strip (M27-T3) picks who the card shows; a lone hero is the card.
   const hero = roster.find((h) => h.name === state.activeHero) ?? roster[0] ?? null;
   const set = (id: string, text: string): void => {
@@ -2968,12 +2983,13 @@ function heroCardRender(): void {
   const xp = hero.xp ?? 0;
   set("hcName", hero.name);
   set("hcLevel", `Level ${level}`);
-  const floor = 25 * level * (level + 1);
-  const next = 25 * (level + 1) * (level + 2);
+  const floor = 25 * (level - 1) * level;
+  // Level 30 is the core's cap (`level_for_xp` stops there), so there is no next.
+  const next = level >= 30 ? 0 : 25 * level * (level + 1);
   const span = next - floor;
-  const pct = span > 0 ? Math.max(0, Math.min(100, Math.round(((xp - floor) * 100) / span))) : 100;
+  const pct = next > floor ? Math.max(0, Math.min(100, Math.round(((xp - floor) * 100) / span))) : 100;
   bar.style.width = `${pct}%`;
-  set("hcXpText", `${xp} / ${next} experience`);
+  set("hcXpText", next ? `${xp} / ${next} experience` : `${xp} experience · max level`);
   set(
     "hcStats",
     `ATK ${hero.attack ?? 0} · DEF ${hero.defense ?? 0} · POW ${hero.power ?? 0} · KNW ${hero.knowledge ?? 0}`,
@@ -3043,6 +3059,9 @@ function render(): void {
     view: state.view,
     battle: state.battle,
     scene: state.scene,
+    // The client's own flags (inTown, heroCard, hero selection) — the snapshot
+    // copies above cannot show them, and the e2e probes them.
+    state,
     // Live handles survive reconnects (a rendered snapshot is not required).
     get ws() {
       return state.ws;
