@@ -42,6 +42,11 @@ pub struct BattleView {
     /// client builds its spell bar from this instead of fixed buttons.
     #[serde(default)]
     pub your_spells: Vec<BattleSpellView>,
+    /// M32-T1: whether the side reading this view has a hero that can leave the
+    /// field. Set by the transport: a town garrison and a neutral have nobody
+    /// to save, so their side never offers the door.
+    #[serde(default)]
+    pub retreatable: bool,
 }
 
 /// M19-T1: one spell of the casting side's book as the board serves it.
@@ -780,6 +785,9 @@ impl Battle {
                     }
                 })
                 .collect(),
+            // The transport decides who can walk away (M32-T1); the board only
+            // knows stacks, not the heroes standing behind them.
+            retreatable: false,
         }
     }
 

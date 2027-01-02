@@ -4405,6 +4405,53 @@ impl Match {
         }
     }
 
+    /// M32-T1: a hero that leaves a battle keeps its skin and loses its army —
+    /// it lands on the seat's NEAREST owned town (Manhattan, ties by x then y,
+    /// so the destination is deterministic). With no town there is nowhere to
+    /// go, so the hero dies and `settle_alive` decides the seat, exactly like a
+    /// lost battle.
+    pub fn retreat_hero(&mut self, player_id: u8) -> Vec<Event> {
+        let from = self
+            .players
+            .iter()
+            .find(|p| p.id == player_id)
+            .and_then(|p| p.first_hero())
+            .map(|h| h.pos);
+        let Some(from) = from else {
+            return self.settle_alive(player_id);
+        };
+        let dest = self
+            .towns
+            .iter()
+            .filter(|t| t.owner == player_id)
+            .map(|t| t.pos)
+            .min_by_key(|p| (p.x.abs_diff(from.x) + p.y.abs_diff(from.y), p.x, p.y));
+        let Some(dest) = dest else {
+            let name = self
+                .players
+                .iter()
+                .find(|p| p.id == player_id)
+                .and_then(|p| p.first_hero())
+                .map(|h| h.name.clone())
+                .expect("retreat_hero read a hero above");
+            return self.kill_hero_named(&name);
+        };
+        let mut events = vec![];
+        if let Some(p) = self.players.iter_mut().find(|p| p.id == player_id) {
+            if let Some(h) = p.first_hero_mut() {
+                h.army.clear();
+                h.pos = dest;
+                events.push(Event::HeroMoved {
+                    hero: h.name.clone(),
+                    walked: vec![],
+                    mp_left: h.movement_points,
+                });
+            }
+        }
+        self.reveal();
+        events
+    }
+
     /// M27-T1: one hero falls; the seat lives on with the rest of its roster.
     pub fn kill_hero_named(&mut self, name: &str) -> Vec<Event> {
         let mut events = vec![];
@@ -4583,6 +4630,51 @@ fn default_map_dim() -> u8 {
 
 fn visited_blocked(p: Pos, blocked: &[Pos]) -> bool {
     blocked.contains(&p)
+}
+
+#[cfg(test)]
+mod retreat_tests {
+    use super::*;
+
+    #[test]
+    fn a_retreat_goes_home_empty_to_an_owned_town() {
+        // M32-T1: the hero keeps its skin, loses its army, and lands on a town
+        // its seat owns.
+        let mut m = Match::new_two_players();
+        let town = m
+            .towns
+            .iter()
+            .find(|t| t.owner == 1)
+            .map(|t| t.pos)
+            .expect("player 1 starts with a town");
+        let name = m.players[0].heroes[0].name.clone();
+        m.hero_mut(&name).pos = Pos { x: 9, y: 4 };
+        let events = m.retreat_hero(1);
+        let hero = m.hero(&name);
+        assert!(hero.army.is_empty(), "the army is lost, the hero is not");
+        assert_eq!(hero.pos, town, "the hero walks home");
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::HeroMoved { hero: h, .. } if h == &name)),
+            "the seat is told the hero walked: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_landless_retreat_kills_the_hero() {
+        // With no town there is nowhere to run: the hero dies and a seat with
+        // nothing else is out, exactly like a lost battle.
+        let mut m = Match::new_two_players();
+        m.towns.retain(|t| t.owner != 1);
+        let name = m.players[0].heroes[0].name.clone();
+        let events = m.retreat_hero(1);
+        assert!(
+            m.players[0].heroes.iter().all(|h| h.name != name),
+            "no town, no hero: {events:?}"
+        );
+        assert!(!m.players[0].alive, "a seat with nothing left is out");
+    }
 }
 
 #[cfg(test)]

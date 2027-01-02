@@ -145,7 +145,10 @@ fn broadcast(lm: &mut LiveMatch, events: Vec<Event>) {
         let view = lm.game.view_for(&id, lm.turn_seconds, *player);
         let bv = lm.battle.as_ref().map(|bs| {
             let side = if bs.attacker_player == *player { 0 } else { 1 };
-            bs.battle.view(side)
+            let mut view = bs.battle.view(side);
+            // M32-T1: the door exists only for a side that brought a hero.
+            view.retreatable = bs.attacker_player == *player || bs.defender_player == Some(*player);
+            view
         });
         send(
             tx,
@@ -294,7 +297,8 @@ fn handle_intent(
         | Payload::BattleShoot { .. }
         | Payload::BattleSpell { .. }
         | Payload::BattleStrike { .. }
-        | Payload::BattleWait => handle_battle(lm, my_player, payload),
+        | Payload::BattleWait
+        | Payload::Retreat => handle_battle(lm, my_player, payload),
         Payload::Build { .. }
         | Payload::Upgrade { .. }
         | Payload::GarrisonTransfer { .. }
@@ -384,7 +388,28 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
     if let Some(winner) = lm.battle.as_ref().unwrap().battle.winner {
         // The auto-played side finished the battle before the human could act.
         let bs = lm.battle.take().unwrap();
-        let events = battle_aftermath(lm, bs, winner);
+        let events = battle_aftermath(lm, bs, winner, None);
+        broadcast(lm, events);
+        return None;
+    }
+    if matches!(payload, Payload::Retreat) {
+        // M32-T1: only a participant with a HERO can walk away; a neutral's or a
+        // garrison's side has nobody to save.
+        let Some(bs) = lm.battle.as_ref() else {
+            return Some(error("NoBattle"));
+        };
+        let has_hero = bs.attacker_player == my_player || bs.defender_player == Some(my_player);
+        if !has_hero {
+            return Some(error("NoHero"));
+        }
+        let my_side = if bs.attacker_player == my_player {
+            0
+        } else {
+            1
+        };
+        let bs = lm.battle.take().unwrap();
+        // Leaving forfeits the fight: the other side wins it.
+        let events = battle_aftermath(lm, bs, my_side ^ 1, Some(my_player));
         broadcast(lm, events);
         return None;
     }
@@ -394,7 +419,7 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
         let mut bs = bs;
         bs.battle.autoplay();
         let winner = bs.battle.winner.unwrap_or(0);
-        let events = battle_aftermath(lm, bs, winner);
+        let events = battle_aftermath(lm, bs, winner, None);
         broadcast(lm, events);
         return None;
     }
@@ -444,7 +469,7 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
     }
     if let Some(winner) = lm.battle.as_ref().unwrap().battle.winner {
         let bs = lm.battle.take().unwrap();
-        let events = battle_aftermath(lm, bs, winner);
+        let events = battle_aftermath(lm, bs, winner, None);
         broadcast(lm, events);
         return None;
     }
@@ -453,7 +478,12 @@ fn handle_battle(lm: &mut LiveMatch, my_player: u8, payload: Payload) -> Option<
 }
 
 /// Applies battle aftermath to the adventure: survivor effects and eliminations.
-fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Event> {
+fn battle_aftermath(
+    lm: &mut LiveMatch,
+    bs: BattleState,
+    winner: u8,
+    retreat_by: Option<u8>,
+) -> Vec<Event> {
     let mut events = vec![];
     // M12: spell points are spent whether the battle was won or lost, so both
     // heroes carry their remainder back to the adventure map.
@@ -463,6 +493,15 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
     }
     // Survivor effects and eliminations.
     let survivors = bs.battle.survivors(winner);
+    // M32-T1: a retreat is a loss the hero SURVIVES — it goes home empty
+    // instead of dying, and only the seat named here gets that treatment.
+    let exit = |lm: &mut LiveMatch, player: u8| -> Vec<Event> {
+        if retreat_by == Some(player) {
+            lm.game.retreat_hero(player)
+        } else {
+            lm.game.kill_hero(player)
+        }
+    };
     // XP: the loser's deployment pool, one point per 10 (issue #38).
     let loser_side = if winner == 0 { 1 } else { 0 };
     let dead_pool: u64 = bs
@@ -497,7 +536,7 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
                 lm.game.finish_move(&bs.attacker_hero, pos);
                 charge_entry(lm, &bs.attacker_hero, pos);
             } else {
-                events.extend(lm.game.kill_hero(bs.attacker_player));
+                events.extend(exit(lm, bs.attacker_player));
             }
         }
         Encounter::Neutral { pos } => {
@@ -507,7 +546,7 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
                 lm.game.finish_move(&bs.attacker_hero, pos);
                 charge_entry(lm, &bs.attacker_hero, pos);
             } else {
-                events.extend(lm.game.kill_hero(bs.attacker_player));
+                events.extend(exit(lm, bs.attacker_player));
             }
         }
         Encounter::GuardPost { pos } => {
@@ -521,18 +560,18 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
                 lm.game.finish_move(&bs.attacker_hero, pos);
                 charge_entry(lm, &bs.attacker_hero, pos);
             } else {
-                events.extend(lm.game.kill_hero(bs.attacker_player));
+                events.extend(exit(lm, bs.attacker_player));
             }
         }
         Encounter::EnemyHero { player, pos } => {
             if winner == 0 {
                 lm.game.set_army(bs.attacker_player, survivors.clone());
-                events.extend(lm.game.kill_hero(player));
+                events.extend(exit(lm, player));
                 lm.game.finish_move(&bs.attacker_hero, pos);
                 charge_entry(lm, &bs.attacker_hero, pos);
             } else {
                 lm.game.set_army(player, survivors);
-                events.extend(lm.game.kill_hero(bs.attacker_player));
+                events.extend(exit(lm, bs.attacker_player));
             }
         }
         Encounter::Town { pos, .. } => {
@@ -545,7 +584,7 @@ fn battle_aftermath(lm: &mut LiveMatch, bs: BattleState, winner: u8) -> Vec<Even
                 lm.game.finish_move(&bs.attacker_hero, pos);
                 charge_entry(lm, &bs.attacker_hero, pos);
             } else {
-                events.extend(lm.game.kill_hero(bs.attacker_player));
+                events.extend(exit(lm, bs.attacker_player));
             }
         }
     }
@@ -610,7 +649,7 @@ fn run_bot_turn(lm: &mut LiveMatch) {
         let mut bs = build_battle(lm, &hero_name, BOT_SEAT, pos, kind);
         bs.battle.autoplay();
         let winner = bs.battle.winner.unwrap_or(0);
-        all.extend(battle_aftermath(lm, bs, winner));
+        all.extend(battle_aftermath(lm, bs, winner, None));
     }
     broadcast(lm, all);
     // The bot's EndTurn handed the turn back: a fresh clock for the human.
@@ -1017,7 +1056,7 @@ mod unit {
             .map(|s| format!("{} {}", s.count, s.unit.kind))
             .collect();
         assert_eq!(defenders, vec!["2 raiders".to_string()]);
-        let events = battle_aftermath(&mut lm, bs, 0);
+        let events = battle_aftermath(&mut lm, bs, 0, None);
         assert!(
             events
                 .iter()
@@ -1040,7 +1079,7 @@ mod unit {
             pos,
         );
         let bs = build_battle(&lm, "Ash", 1, pos, EncounterKind::GuardPost);
-        battle_aftermath(&mut lm, bs, 1);
+        battle_aftermath(&mut lm, bs, 1, None);
         assert!(
             lm.game.guard_posts.iter().all(|p| !p.breached),
             "the pass opened on a loss"
@@ -1052,7 +1091,7 @@ mod unit {
         let mut lm = live_match();
         let pos = seed_garrison(&mut lm, 2, 1);
         let bs = build_battle(&lm, "Ash", 1, pos, EncounterKind::EnemyTown);
-        let events = battle_aftermath(&mut lm, bs, 0);
+        let events = battle_aftermath(&mut lm, bs, 0, None);
         assert!(
             events
                 .iter()
@@ -1070,7 +1109,7 @@ mod unit {
         let mut lm = live_match();
         let pos = seed_garrison(&mut lm, 2, 9);
         let bs = build_battle(&lm, "Ash", 1, pos, EncounterKind::EnemyTown);
-        battle_aftermath(&mut lm, bs, 1);
+        battle_aftermath(&mut lm, bs, 1, None);
         let town = lm.game.towns.iter().find(|t| t.pos == pos).unwrap();
         assert_eq!(town.owner, 2, "the town stays with its owner");
         assert_eq!(town.garrison.len(), 1, "the defenders survive on paper");
